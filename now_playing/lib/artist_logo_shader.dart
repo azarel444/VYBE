@@ -134,7 +134,6 @@ TextStyle artistLogoFallbackStyle(TextStyle base, {
   final lit = Color.lerp(tint, Colors.white, .38)!;
   final dark = Color.lerp(tint, Colors.black, .75)!;
   final radius = 2.0 + edge*4.0;
-  final extent = 2.0 + depth*6.0;
   final shadows = <Shadow>[
     const Shadow(color: Color(0xE0000000), offset: Offset(1, 2), blurRadius: 3),
   ];
@@ -152,12 +151,24 @@ TextStyle artistLogoFallbackStyle(TextStyle base, {
       }
       shadows.add(Shadow(color: tint.withOpacity(.9), blurRadius: radius));
       break;
-    case 3: // 3D: contiguous solid shadow extrusion
-      face = lit;
-      for (var i=extent.ceil(); i>=1; i--) {
-        shadows.add(Shadow(color: dark, offset: Offset(i*.78, i.toDouble())));
+    case 3: // Solid upper-right extrusion, no diffuse glow.
+      face = Color.lerp(tint, Colors.white, .32)!;
+      final glyphSize = base.fontSize ?? 48.0;
+      final extent = (glyphSize * (.10 + .23 * depth)).clamp(3.0, 34.0).toDouble();
+      final steps = (extent * 1.4).ceil().clamp(5, 48).toInt();
+      final upper = Color.lerp(tint, Colors.white, .13)!;
+      final side = Color.lerp(tint, Colors.black, .67)!;
+      // Draw far-to-near opaque slices, with a hard upper highlight on each
+      // slice. The original text face is always painted last.
+      for (var i=steps; i>=1; i--) {
+        final d = extent * i / steps;
+        final offset = Offset(d*.82, -d*.57);
+        shadows.add(Shadow(color: upper, offset: offset + const Offset(0,-.8)));
+        shadows.add(Shadow(color: side, offset: offset));
       }
-      shadows.add(Shadow(color: Colors.white.withOpacity(.7), offset: const Offset(-1,-1)));
+      shadows.add(Shadow(color: Color.lerp(face, Colors.white, .55)!,
+          offset: const Offset(-.65,-.65)));
+      shadows.add(Shadow(color: dark, offset: const Offset(.7,.7)));
       break;
     case 4: // emboss: compact raised rim, distinct from long extrusion
       face = Color.lerp(tint, Colors.white, .24)!;

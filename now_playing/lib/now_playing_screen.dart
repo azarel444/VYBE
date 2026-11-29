@@ -5869,6 +5869,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   bool get _headUnitControls => widget.driveHost ? settings.headUnitDevice :
       VybeLink.instance.deviceType == 'head_unit';
 
+  double _artistFxPadX(double size) => settings.artistLogoFx == 3
+      ? math.max(16.0, size * 1.45 * .36) : 16.0;
+  double _artistFxPadY(double size) => settings.artistLogoFx == 3
+      ? math.max(13.0, size * 1.45 * .27) : 13.0;
+
   Widget _artistText(double size, {Color? color, String? letteringOverride,
       bool logoTreatment = true}) {
     final lettering = (letteringOverride ?? _artistStr).toUpperCase();
@@ -5975,6 +5980,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // The GPU reads this entire composited wordmark as one alpha mask,
     // not separately illuminated characters. Padding preserves room for
     // silhouette contour lighting, emboss shadow and outer neon spill.
+    final fxPadding = EdgeInsets.symmetric(horizontal: _artistFxPadX(size), vertical: _artistFxPadY(size));
     return ArtistLogoShaderLayer(
       repaint: _tick,
       clock: () => _artistLogoPhase,
@@ -5989,11 +5995,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       colorStrength: settings.artistLogoColor,
       compatibilityMode: _headUnitControls && (VybeLink.instance.directAndroidSdk == 0 || VybeLink.instance.directAndroidSdk <= 28),
       fallback: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        padding: fxPadding,
         child: buildWordmark(fallback: true),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        padding: fxPadding,
         child: buildWordmark(),
       ),
     );
@@ -6029,7 +6035,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // Calculate widths with the SAME optical overlaps as the approved glyphs.
   // Width measurement is cached so visualizer frames don't repeatedly measure.
   double _artistRunWidth(String lettering, double size) {
-    final key = size.toStringAsFixed(2) + '|' + lettering;
+    final key = '${settings.artistLogoFx}|${model.active}|' + size.toStringAsFixed(2) + '|' + lettering;
     final saved = _artistWidthCache[key];
     if (saved != null) return saved;
     final fontSize = size * 1.45;
@@ -6070,10 +6076,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     }
     final measured = math.max(x, maxX) - minX;
     if (_artistWidthCache.length > 256) _artistWidthCache.clear();
-    // Match the 16px per-side alpha-mask margin so the artist wrap/marquee
-    // calculations include the stronger three-stage shader glow.
+    // Match the actual effect padding, including the deeper 3D walls.
     final visualWidth = measured +
-        (settings.artistLogoFx > 0 && model.active ? 32.0 : 0.0);
+        (settings.artistLogoFx > 0 && model.active ? 2 * _artistFxPadX(size) : 0.0);
     _artistWidthCache[key] = visualWidth;
     return visualWidth;
   }
@@ -6420,7 +6425,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // the whole name as one horizontally scrolling row instead.
       final rowHeight = fontSize * 1.45 * _riotWordInitialScale;
       final twoRowsHeight = rowHeight * 1.47 +
-          (settings.artistLogoFx > 0 && model.active ? 26.0 : 0.0);
+          (settings.artistLogoFx > 0 && model.active ? 2 * _artistFxPadY(fontSize) : 0.0);
       if (_textPortrait && lines.length > 1 &&
           box.maxHeight.isFinite &&
           twoRowsHeight > box.maxHeight - 2.0) {

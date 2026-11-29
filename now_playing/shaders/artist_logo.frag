@@ -21,7 +21,7 @@ float sat(float x) { return clamp(x, 0.0, 1.0); }
 vec3 sat3(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }
 float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
 float maskAt(vec2 uv) {
-  // The 16px text padding prevents this from sampling adjacent content.
+  // Wordmark padding (proportional for 3D) keeps all samples inside its layer.
   return texture(u_texture, clamp(uv, vec2(0.001), vec2(0.999))).a;
 }
 float compass(vec2 uv, vec2 delta) {
@@ -40,6 +40,80 @@ vec3 artColor(float x, vec3 a, vec3 b, vec3 c) {
   return t < .5 ? mix(a,b,smoothstep(0.0,.5,t))
                 : mix(b,c,smoothstep(.5,1.0,t));
 }
+vec4 solid3D(vec2 uv, vec2 size, vec3 a, vec3 b, vec3 c,
+             float depth, float edge, float phase) {
+  vec2 px = 1.0 / size;
+  float alpha = sat(maskAt(uv));
+  // The wordmark has proportional padding in Flutter. Extrude toward the
+  // upper right, showing the top and right walls like solid block lettering.
+  vec2 axis = normalize(vec2(0.88,-0.62));
+  float lengthPx = size.y * mix(.075,.225,depth);
+  vec2 travel = axis * lengthPx * px;
+  float solid = 0.0;
+  float hit = 0.0;
+  float found = 0.0;
+  if (alpha < .999) {
+    // Nearest occupied slice is the visible side surface. Dense, fixed
+    // sampling preserves fine strokes and holes without a stack of outlines.
+    for (int i = 1; i <= 40; i++) {
+      float t = float(i)/40.0;
+      float m = maskAt(uv-travel*t);
+      solid = max(solid,m);
+      if (found < .5 && m > .35) {
+        hit = t;
+        found = 1.0;
+      }
+    }
+    if (found > .5) {
+      float lo = max(0.0,hit-1.0/40.0);
+      float hi = hit;
+      for (int j = 0; j < 4; j++) {
+        float m = (lo+hi)*.5;
+        if (maskAt(uv-travel*m) > .35) hi = m;
+        else lo = m;
+      }
+      hit = hi;
+    }
+  }
+  vec2 surface = uv - travel*hit;
+  vec2 delta = px*1.5;
+  vec2 sideNormal = vec2(
+      maskAt(surface-vec2(delta.x,0.0))-maskAt(surface+vec2(delta.x,0.0)),
+      maskAt(surface-vec2(0.0,delta.y))-maskAt(surface+vec2(0.0,delta.y)));
+  sideNormal /= max(length(sideNormal),.001);
+  // Light from above-left. Top-facing walls are bright, right-facing walls
+  // are deliberately much darker. Diagonal contours receive their own value.
+  float topFacing = max(-sideNormal.y,0.0);
+  float leftFacing = max(-sideNormal.x,0.0);
+  float sideLight = clamp(.19+.59*topFacing+.20*leftFacing,.16,.85);
+  vec3 tint = artColor(sat(surface.x),a,b,c);
+  tint = mix(tint,vec3(.82,.86,.91),.18);
+  vec3 wall = tint * sideLight;
+  // Thin back edge and a subtle depth falloff; no fake metal grain or bloom.
+  wall *= mix(1.0,.85,hit);
+  wall += vec3(.07)*topFacing*smoothstep(.92,1.0,hit)*edge;
+  // Separate the front face from the side wall with a sharp directional bevel.
+  vec3 frontTint = mix(artColor(sat(uv.x),a,b,c),vec3(.90,.93,.97),.32);
+  vec3 front = frontTint * mix(.94,.70,uv.y);
+  vec2 bd = px * mix(1.0,2.6,edge);
+  float l = maskAt(uv-vec2(bd.x,0.0));
+  float r = maskAt(uv+vec2(bd.x,0.0));
+  float t = maskAt(uv-vec2(0.0,bd.y));
+  float btm = maskAt(uv+vec2(0.0,bd.y));
+  float bevel = sat((alpha-min(min(l,r),min(t,btm)))*1.45);
+  vec2 faceNormal = vec2(l-r,t-btm);
+  faceNormal /= max(length(faceNormal),.001);
+  float light = dot(faceNormal,normalize(vec2(-.54,-.84)));
+  front += vec3(.48)*bevel*max(light,0.0);
+  front -= vec3(.33)*bevel*max(-light,0.0);
+  // A very soft moving light, not a scanline, never changes the solid form.
+  front += vec3(.035)*sin(phase*.45+uv.x*3.0);
+  float wallAlpha = sat(solid)*(1.0-alpha);
+  float outAlpha = sat(alpha+wallAlpha);
+  vec3 rgb = sat3(front)*alpha + sat3(wall)*wallAlpha;
+  return vec4(min(rgb,vec3(outAlpha)),outAlpha);
+}
+
 void main() {
   vec2 size = max(u_size, vec2(1.0));
   vec2 p = FlutterFragCoord().xy;
@@ -79,6 +153,10 @@ void main() {
   vec3 a = mix(vec3(.86), sat3(u_colorA), chroma);
   vec3 b = mix(vec3(.86), sat3(u_colorB), chroma);
   vec3 c = mix(vec3(.86), sat3(u_colorC), chroma);
+  if (mode > 2.5 && mode < 3.5) {
+    fragColor = solid3D(uv,size,a,b,c,d,edge,phase);
+    return;
+  }
   float x = uv.x;
   float y = uv.y;
   vec3 gradient = artColor(sat(x*.96 + .04),a,b,c);
@@ -126,17 +204,6 @@ void main() {
     farHaze = (.07+.23*edge)*halo2;
     extrusion = .09*d;
     extrudeColor = rimColor*.14;
-  } else if (mode < 3.5) {
-    // Solid extruded 3D lettering: sculpted face, sharply separated side walls.
-    vec3 base = artColor(sat(x*.30+y*.70),a,b,c);
-    face = mix(base*.48,base*.88+vec3(.12),1.0-y);
-    face += vec3(.52)*bevel*highlight;
-    face -= vec3(.38)*bevel*shadowSide;
-    glowTint = mix(rimColor,vec3(.08),.45);
-    ring = (.32+.30*edge)*outline;
-    haze = .025*halo1;
-    extrusion = 1.0;
-    extrudeColor = mix(vec3(.035,.045,.08),base*.32,.62);
   } else if (mode < 4.5) {
     // DEEP EMBOSS: bold SOLID album-colored face, hard highlight
     // from upper left, dark opposing bevel and thick visible backing.
@@ -194,14 +261,6 @@ void main() {
   float back = max(max(maskAt(uv - px*vec2(2.5+7.0*d,3.0+6.5*d)),
                        maskAt(uv - px*vec2(1.1+4.0*d,1.5+3.5*d))),
                        maskAt(uv - px*vec2(.8+2.0*d,.9+2.2*d)));
-  if (mode > 2.5 && mode < 3.5) {
-    float lengthPx = 3.0+9.0*d;
-    back = 0.0;
-    for (int i=1; i<=12; i++) {
-      float stepPx = float(i)*lengthPx/12.0;
-      back = max(back,maskAt(uv-px*vec2(stepPx*.80,stepPx)));
-    }
-  }
   float solidBack = sat(back-alpha)*extrusion;
 
   // Output MUST be premultiplied. Never reuse the input RGBA's old white
