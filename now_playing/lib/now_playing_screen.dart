@@ -2362,9 +2362,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   Widget _cinematicLayout(double w, double h) {
     final portrait = h > w * 1.1;
-    final coverSize = portrait ? math.min(w * 0.22, h * 0.15) :
-        math.min(h * 0.22, w * 0.16);
-    final textWidth = portrait ? w * 0.57 : w * 0.34;
+    // Bigfan landscape: enlarge the square sleeve downward to the album
+    // plaque baseline. Reserve the old overall info width, so the enlarged
+    // cover does not push the metadata into the visualizer.
+    final oldCoverSize = math.min(h * .22, w * .16);
+    final coverSize = math.min(h * .31, w * .20);
+    final textWidth = portrait ? w * .57 :
+        w * .34 - (coverSize - oldCoverSize);
     final titleSize = portrait ? w * 0.052 : h * 0.065;
     final swap = settings.layoutSwap && !portrait;
     final textAlign = swap ? Alignment.centerRight : Alignment.centerLeft;
@@ -2378,13 +2382,33 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         if (_showAlbumLabel)
           _metadataText(_VybeTextRole.album, textAlign),
       ]));
-    final cover = GestureDetector(
-      key: _artKey,
-      behavior: HitTestBehavior.opaque,
-      onTap: _openPlayer, child: _artCard(coverSize));
+    // The plaque's painted lower stroke is at 90% of its layout height.
+    // Match that visible edge instead of the invisible widget boundary.
+    double coverBottomInset = 0.0;
+    if (!portrait && _showAlbumLabel) {
+      final labelSize = _albumFontSize(0);
+      final painter = TextPainter(
+        text: TextSpan(text: _albumDisplayName,
+            style: _albumLabelTextStyle(labelSize)),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final frameHeight = math.max(painter.height + 8.0, 24.0) +
+          labelSize * .48;
+      painter.dispose();
+      final strokeWidth = math.max(1.4, frameHeight * .045);
+      coverBottomInset = math.max(0.0, frameHeight * .10 - strokeWidth / 2);
+    }
+    final cover = Padding(
+      padding: EdgeInsets.only(bottom: coverBottomInset),
+      child: GestureDetector(
+        key: _artKey,
+        behavior: HitTestBehavior.opaque,
+        onTap: _openPlayer, child: _artCard(coverSize)));
     final spacing = SizedBox(width: portrait ? w * 0.025 : w * 0.018);
     final info = Row(mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.end,
       children: swap ? [details, spacing, cover] : [cover, spacing, details]);
     final waveHeight = portrait ? h * 0.14 : h * 0.25;
     final wave = settings.visualizer ? IgnorePointer(child: CustomPaint(
