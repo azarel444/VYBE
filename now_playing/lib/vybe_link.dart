@@ -205,6 +205,7 @@ class VybeLink extends ChangeNotifier {
         title.trim().isEmpty || artist.length > 1024 || title.length > 1024 ||
         !const ['album', 'fanart', 'clearlogo'].contains(kind)) return;
     final socket = _socket;
+    if (socket == null) return;
     final bytes = base64Decode(data['art'] as String);
     if (bytes.isEmpty || bytes.length > _maxTransferImageBytes) return;
     if (kind == 'album') {
@@ -2244,6 +2245,9 @@ class VybeLink extends ChangeNotifier {
     final changed = track != _lastTrack;
     if (changed) {
       _lastTrack = track;
+      _prefetchSent.remove('album|${_prefetchSongKey(model.artist, model.title)}');
+      _prefetchSent.remove('fanart|${_prefetchArtistKey(model.artist)}');
+      _prefetchSent.remove('clearlogo|${_prefetchArtistKey(model.artist)}');
       _lastArtHash = 0;
       _artSentTrack = '';
       _artGeneration++;
@@ -2594,7 +2598,7 @@ class VybeLink extends ChangeNotifier {
             notifyListeners();
           });
         }
-        final incomingArtist = data['artist'] is String ? data['artist'] as String : '';
+        final incomingArtist = data['artist'] is String ? (data['artist'] as String).trim() : '';
         final artistKey = _prefetchArtistKey(incomingArtist);
         if (incomingArtist != receivedFanartArtist) {
           receivedFanart = _receivedPreparedFanart.remove(artistKey);
@@ -2676,9 +2680,11 @@ class VybeLink extends ChangeNotifier {
         lyricsTransferStatus = 'Received ${parsed.length} synchronized lines';
         notifyListeners();
       } else if (data['kind'] == 'fanart' && data['art'] is String &&
-          data['artist'] == receivedFanartArtist) {
+          data['artist'] is String &&
+          _prefetchArtistKey(data['artist'] as String) == _prefetchArtistKey(receivedFanartArtist)) {
         try {
           final incoming = base64Decode(data['art'] as String);
+          if (receivedFanart != null && listEquals(receivedFanart, incoming)) return;
           receivedFanart = incoming;
           // The separate Drive Flutter engine can't see this singleton's
           // memory. Publish the same artist-matched image via app storage.
@@ -2687,14 +2693,17 @@ class VybeLink extends ChangeNotifier {
           notifyListeners();
         } catch (_) { artworkErrors++; }
       } else if (data['kind'] == 'clearlogo' && data['art'] is String &&
-          data['artist'] == receivedClearLogoArtist) {
+          data['artist'] is String &&
+          _prefetchArtistKey(data['artist'] as String) == _prefetchArtistKey(receivedClearLogoArtist)) {
         try {
           final incoming = base64Decode(data['art'] as String);
           if (incoming.isEmpty) return;
-          receivedClearLogo = incoming;
-          unawaited(LinkArtistArtworkCache.save(
-              receivedClearLogoArtist, 'clearlogo', incoming));
-          notifyListeners();
+          if (receivedClearLogo == null || !listEquals(receivedClearLogo, incoming)) {
+            receivedClearLogo = incoming;
+            unawaited(LinkArtistArtworkCache.save(
+                receivedClearLogoArtist, 'clearlogo', incoming));
+            notifyListeners();
+          }
           // Explicit confirmation prevents an unsuccessful send being
           // permanently suppressed after reconnect or dropped packets.
           try {

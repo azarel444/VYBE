@@ -347,11 +347,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       _clearLogoRetryCount = 0;
       setState(() => _clearLogoBytes = logo);
     }
-    if (link.receivedFanartArtist != model.artist ||
-        (_fanartGalleryIsLocal && _fanartArtist == model.artist && _fanartGallery.isNotEmpty)) return;
+    if (link.receivedFanartArtist != artist ||
+        (_fanartGalleryIsLocal && _fanartArtist == artist && _fanartGallery.isNotEmpty)) return;
     final incoming = link.receivedFanart;
     if (!identical(incoming, _fanartBytes)) {
-      _fanartArtist = model.artist;
+      _fanartArtist = artist;
       _fanartBytes = incoming;
       setState(() {});
     }

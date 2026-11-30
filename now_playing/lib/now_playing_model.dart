@@ -1307,6 +1307,12 @@ class NowPlayingModel extends ChangeNotifier {
 
   void applyLinkArtwork(Uint8List bytes) {
     if (!_linkReceiverActive || bytes.isEmpty) return;
+    if (art != null && listEquals(art!.bytes, bytes)) {
+      artworkSource = 'VYBE Connect current artwork';
+      artworkStatus = 'Current artwork confirmed';
+      notifyListeners();
+      return;
+    }
     _setArt(bytes);
     notifyListeners();
   }
