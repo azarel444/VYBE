@@ -610,7 +610,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       model.setVisualizer(settings.visualizer);
     }
     _syncFxGovernor();
-    if (!_autoQualityRequested) _fxTier = 2;
+    _fxTier = _autoQualityRequested ? _fxGovernor.tier : 2;
     model.setArtLookup(settings.artLookup);
     _scheduleSmartPrefetch();
     // The lyric-led Typo theme must request synced lyrics even when the
