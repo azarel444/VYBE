@@ -14,6 +14,12 @@ import 'vybe_link_discovery.dart';
 import 'local_artwork.dart';
 import 'vybe_link_artist_art_cache.dart';
 
+// Encode large future-art messages off the Flutter UI isolate.
+String _encodePreparedArtwork(Map<String, Object> message) {
+  final bytes = message['art'] as Uint8List;
+  return jsonEncode({...message, 'art': base64Encode(bytes)});
+}
+
 /// Local-network beta. Pair a receiver once, then rediscover its IP across
 /// sessions. A reachable IP network is still required (LAN, Wi-Fi Direct or
 /// USB tethering); this code does not establish that underlying network.
@@ -174,9 +180,11 @@ class VybeLink extends ChangeNotifier {
         if (kind != 'album' && artistKey == _prefetchArtistKey(model.artist)) continue;
         _prefetchSendingSocket = socket;
         try {
-          final payload = jsonEncode({'v': 2, 'kind': 'prefetch', 'track': track,
+          final payload = await compute(_encodePreparedArtwork, <String, Object>{
+            'v': 2, 'kind': 'prefetch', 'track': track,
             'asset': kind, 'artist': entry.artist, 'title': entry.title,
-            'art': base64Encode(bytes)});
+            'art': bytes,
+          });
           if (!identical(socket, _socket) || !_senderReceiverIdentityVerified ||
               _lastTrack != track) return;
           socket.write('$payload\n');
@@ -2444,6 +2452,18 @@ class VybeLink extends ChangeNotifier {
     return null;
   }
 
+  Socket? _failedFanartSocket;
+  int? _failedFanartHash;
+  String _failedFanartArtist = '';
+  final Stopwatch _fanartRetryClock = Stopwatch();
+
+  void _deferFanartRetry(Socket socket, String artist, int hash) {
+    _failedFanartSocket = socket;
+    _failedFanartArtist = artist;
+    _failedFanartHash = hash;
+    _fanartRetryClock..reset()..start();
+  }
+
   void sendFanart(String artist, Uint8List? bytes) {
     final socket = _socket;
     if (artist != _currentSenderArtist) return;
@@ -2453,6 +2473,8 @@ class VybeLink extends ChangeNotifier {
     if (bytes == null || bytes.isEmpty) return;
     final hash = Object.hash(bytes.length, bytes[0], bytes[bytes.length ~/ 2], bytes.last);
     if (_sentFanartArtist == artist && _sentFanartHash == hash) return;
+    if (identical(_failedFanartSocket, socket) && _failedFanartArtist == artist &&
+        _failedFanartHash == hash && _fanartRetryClock.elapsedMilliseconds < 10000) return;
     _sentFanartArtist = artist; _sentFanartHash = hash;
     final token = ++_fanartGeneration;
     () async {
@@ -2462,6 +2484,7 @@ class VybeLink extends ChangeNotifier {
             artist != _currentSenderArtist) return;
         if (transfer == null) {
           artworkStatus = 'Fanart too large to send at supported quality';
+          _deferFanartRetry(socket, artist, hash);
           _sentFanartArtist = '';
           _sentFanartHash = 0;
           notifyListeners();
@@ -2479,6 +2502,7 @@ class VybeLink extends ChangeNotifier {
           _sentFanartArtist = '';
           _sentFanartHash = 0;
           artworkStatus = 'Fanart transfer error: $e';
+          _deferFanartRetry(socket, artist, hash);
           notifyListeners();
         }
       }

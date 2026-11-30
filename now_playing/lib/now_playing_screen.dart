@@ -69,6 +69,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   Timer? _smartPrefetchTimer;
   String _smartPrefetchSignature = '';
   int _smartPrefetchGeneration = 0;
+  bool _smartPrefetchRunning = false;
+  Timer? _linkArtworkReplayTimer;
   static String _smartArtistKey(String artist) => artist.toLowerCase().trim();
 
   Uint8List? _fanartBytes;
@@ -104,9 +106,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   late final Ticker _ticker;
   Duration _last = Duration.zero;
   bool _sceneCovered = false;
-  bool _sceneOffstage = false;
   bool _appResumed = true;
-  Widget? _lastVisibleScene;
 
   bool get _autoQualityRequested => settings.fxPerformanceMode == 0 &&
       settings.autoFxQuality && !settings.performance;
@@ -115,46 +115,21 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _fxGovernor.enabled = _appResumed && !_sceneCovered && _autoQualityRequested;
   }
 
-  // A fully opaque library/settings page needs no live backdrop. Keep the
-  // original scene mounted (including video state) but suspend its clock,
-  // child tickers, and painting. Quick Customize deliberately stays live.
+  // Let Navigator own route visibility and child ticker muting. Pause only
+  // our independent scene clock while an opaque menu covers Now Playing.
   Future<void> _pushOpaqueMenu(WidgetBuilder builder) async {
     if (!mounted || _sceneCovered) return;
-    final route = MaterialPageRoute<void>(builder: builder);
-    setState(() {
-      _sceneCovered = true;
-      _sceneOffstage = false;
-    });
+    _sceneCovered = true;
     _ticker.stop();
     _syncFxGovernor();
-    void onStatus(AnimationStatus status) {
-      if (!mounted || !_sceneCovered) return;
-      final hidden = status == AnimationStatus.completed;
-      if (hidden != _sceneOffstage) {
-        setState(() => _sceneOffstage = hidden);
-      }
-    }
-    Animation<double>? animation;
     try {
-      final popped = Navigator.of(context).push(route);
-      animation = route.animation;
-      animation?.addStatusListener(onStatus);
-      if (animation != null) onStatus(animation.status);
-      await popped;
-      // Do not resume the expensive scene during the outgoing transition.
-      await route.completed;
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: builder));
     } finally {
-      animation?.removeStatusListener(onStatus);
       if (mounted) {
-        setState(() {
-          _sceneCovered = false;
-          _sceneOffstage = false;
-        });
+        _sceneCovered = false;
         _last = Duration.zero;
         if (!_ticker.isActive) _ticker.start();
         _syncFxGovernor();
-        // Apply all visual changes made while the FX library was covered
-        // in one pass, without rebuilding the scene for every slider event.
         _onSettings();
       }
     }
@@ -339,6 +314,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _clockTimer?.cancel();
     _fanartCycleTimer?.cancel();
     _smartPrefetchTimer?.cancel();
+    _linkArtworkReplayTimer?.cancel();
     _smartPrefetchGeneration++;
     _fanartRetryTimer?.cancel();
     _clearLogoRetryTimer?.cancel();
@@ -380,14 +356,24 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       setState(() => settings.headUnitDevice = head);
     }
     if (link.role == 'sender') {
-      // Replay the current images after verified metadata on reconnect.
-      if (_fanartArtist == model.artist.trim() && _fanartBytes != null) {
-        link.setFanartArtist(_fanartArtist);
-        link.sendFanart(_fanartArtist, _fanartBytes);
-      }
-      if (settings.useArtistClearLogo &&
-          _clearLogoArtist == model.artist.trim()) {
-        link.sendClearLogo(_clearLogoArtist, _clearLogoBytes);
+      // Transfer notifications include failures. Never immediately resend
+      // from a failure notification: coalesce them into one bounded retry.
+      if (link.enabled && _linkArtworkReplayTimer == null) {
+        _linkArtworkReplayTimer = Timer(const Duration(seconds: 2), () {
+          try {
+            if (!mounted || !link.enabled || link.role != 'sender') return;
+            if (_fanartArtist == model.artist.trim() && _fanartBytes != null) {
+              link.setFanartArtist(_fanartArtist);
+              link.sendFanart(_fanartArtist, _fanartBytes);
+            }
+            if (settings.useArtistClearLogo &&
+                _clearLogoArtist == model.artist.trim()) {
+              link.sendClearLogo(_clearLogoArtist, _clearLogoBytes);
+            }
+          } finally {
+            _linkArtworkReplayTimer = null;
+          }
+        });
       }
       return;
     }
@@ -501,6 +487,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final signature = '${model.artist}|${model.title}|' +
         next.map((e) => '${e.id}:${e.slot}:${e.artist}:${e.title}').join('|');
     if (signature == _smartPrefetchSignature) return;
+    // Do not overlap image decoding/network jobs when the queue changes.
+    if (_smartPrefetchRunning) {
+      if (_smartPrefetchSignature.isNotEmpty) ++_smartPrefetchGeneration;
+      _smartPrefetchSignature = '';
+      return;
+    }
     _smartPrefetchSignature = signature;
     final generation = ++_smartPrefetchGeneration;
     _smartPrefetchTimer?.cancel();
@@ -524,6 +516,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   Future<void> _runSmartPrefetch(
       List<CoverflowCover> upcoming, int generation) async {
+    if (_smartPrefetchRunning || !_smartPrefetchAllowed(generation)) return;
+    _smartPrefetchRunning = true;
     try {
       // The current song must finish its own cover load before background
       // network work starts, especially on the 2 GB A5L.
@@ -551,6 +545,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       }
     } catch (error) {
       debugPrint('VYBE Smart Prefetch unavailable: $error');
+    } finally {
+      _smartPrefetchRunning = false;
+      if (mounted && generation != _smartPrefetchGeneration) {
+        _scheduleSmartPrefetch();
+      }
     }
   }
 
@@ -881,21 +880,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   @override
   Widget build(BuildContext context) {
-    // Reuse the scene widget while covered, so model/link/settings events
-    // can continue in the background without recreating all shader layers.
-    if (!_sceneCovered || _lastVisibleScene == null) {
-      _lastVisibleScene = _buildScene(context);
-    }
-    return TickerMode(
-      enabled: !_sceneCovered,
-      child: Offstage(
-        offstage: _sceneOffstage,
-        child: _lastVisibleScene!,
-      ),
-    );
-  }
-
-  Widget _buildScene(BuildContext context) {
     final vhs = _vhsOn;
     final fx = vhs ? settings.vhsEffects : 0.0;
     final heavy = true; // FX budget governs layers; never freeze the scene.
