@@ -93,6 +93,33 @@ class NowPlayingModel extends ChangeNotifier {
   // doesn't supply its own artwork. Normal media-session covers still win.
   final Map<String, ArtAssets> _smartPrefetchedAlbums = {};
   final Set<String> _smartPrefetchInFlight = {};
+  final Map<String, ArtAssets> _linkPreparedAlbums = {};
+  int _linkPreparedGeneration = 0;
+
+  Uint8List? preparedQueueAlbum(CoverflowCover entry) =>
+      _smartPrefetchedAlbums[_smartPrefetchKey(entry.artist, entry.title)]?.bytes;
+
+  void resetLinkPrefetch() {
+    _linkPreparedGeneration++;
+    _linkPreparedAlbums.clear();
+  }
+
+  Future<bool> cacheLinkPrefetchedAlbum(String artistName, String titleName,
+      Uint8List bytes) async {
+    if (!_linkReceiverActive || bytes.isEmpty || bytes.length > 6 * 1024 * 1024) return false;
+    final generation = _linkPreparedGeneration;
+    final key = _smartPrefetchKey(artistName, titleName);
+    final prepared = await ArtAssets.load(bytes);
+    if (_disposed || !_linkReceiverActive || generation != _linkPreparedGeneration ||
+        prepared == null || prepared.flat ||
+        key == _smartPrefetchKey(artist, title)) return false;
+    _linkPreparedAlbums.remove(key);
+    _linkPreparedAlbums[key] = prepared;
+    while (_linkPreparedAlbums.length > 3) {
+      _linkPreparedAlbums.remove(_linkPreparedAlbums.keys.first);
+    }
+    return true;
+  }
   static String _smartPrefetchKey(String artistName, String titleName) =>
       '${artistName.trim().toLowerCase()}|${titleName.trim().toLowerCase()}';
 
@@ -1201,6 +1228,7 @@ class NowPlayingModel extends ChangeNotifier {
       _linkDisconnectTimer = null;
       if (!_linkReceiverActive) return;
       _linkReceiverActive = false;
+      resetLinkPrefetch();
       _linkInactiveTimer?.cancel();
       _linkInactiveTimer = null;
       _clearAll();
@@ -1256,6 +1284,19 @@ class NowPlayingModel extends ChangeNotifier {
     active = isActive; playing = isPlaying;
     durationMs = duration; _posMs = position; _stamp = DateTime.now();
     _trackKey = key; _albumKey = '${artist.toLowerCase()}|${album.toLowerCase()}';
+    if (changed) {
+      final prepared = _linkPreparedAlbums.remove(_smartPrefetchKey(artist, title));
+      if (prepared != null) {
+        art = prepared;
+        _albumArtPriorityPending = false;
+        artworkSource = 'VYBE Connect Smart Prefetch';
+        artworkStatus = 'Prepared cover displayed at track change';
+        artworkLookupState = 'Ready before track started';
+        artworkFailure = 'None';
+        _checkCoverflowRepeatedArtwork();
+      }
+    }
+    // Actual current-track media/local art can always replace the preview.
     if (artwork != null && (changed || art == null || !listEquals(art!.bytes, artwork))) {
       _setArt(artwork);
     }

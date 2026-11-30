@@ -323,7 +323,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       setState(() => settings.headUnitDevice = head);
     }
     if (link.role == 'sender') {
-      // Replay the current logo after initial metadata is sent on reconnect.
+      // Replay the current images after verified metadata on reconnect.
+      if (_fanartArtist == model.artist.trim() && _fanartBytes != null) {
+        link.setFanartArtist(_fanartArtist);
+        link.sendFanart(_fanartArtist, _fanartBytes);
+      }
       if (settings.useArtistClearLogo &&
           _clearLogoArtist == model.artist.trim()) {
         link.sendClearLogo(_clearLogoArtist, _clearLogoBytes);
@@ -471,14 +475,22 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         if (!model.albumArtPriorityPending && model.art != null) break;
         await Future<void>.delayed(const Duration(milliseconds: 500));
       }
-      if (!_smartPrefetchAllowed(generation) ||
-          model.albumArtPriorityPending || model.art == null) return;
+      if (!_smartPrefetchAllowed(generation)) return;
+      if (model.albumArtPriorityPending || model.art == null) {
+        _smartPrefetchSignature = ''; // allow retry when the active cover resolves
+        return;
+      }
       for (final entry in upcoming.take(2)) {
         if (!_smartPrefetchAllowed(generation)) return;
         // Sequential requests avoid overwhelming the network and VYBE Link.
         await model.prefetchQueueAlbum(entry);
         if (!_smartPrefetchAllowed(generation)) return;
         await _prefetchArtistAssets(entry.artist, generation);
+        if (!_smartPrefetchAllowed(generation)) return;
+        final key = _smartArtistKey(entry.artist);
+        VybeLink.instance.registerPreparedArtist(entry.artist,
+            fanart: _smartPrefetchFanart[key],
+            clearlogo: _smartPrefetchLogos[key]);
       }
     } catch (error) {
       debugPrint('VYBE Smart Prefetch unavailable: $error');
@@ -522,6 +534,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     }
     if (!_smartPrefetchAllowed(generation)) return;
     if (logo != null && logo.isNotEmpty) {
+      logo = await _trimClearLogoPadding(logo);
+      if (!_smartPrefetchAllowed(generation)) return;
       _retainPreparedArtist(_smartPrefetchLogos, key, logo);
       debugPrint('VYBE Smart Prefetch: ready clearlogo for $artist');
     }
@@ -1195,6 +1209,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // Show prepared logo immediately, then allow a manual local replacement.
       final preparedLogo = _smartPrefetchLogos[_smartArtistKey(artist)];
       if (mounted) setState(() => _clearLogoBytes = preparedLogo);
+      if (!widget.driveHost && VybeLink.instance.role == 'sender' && preparedLogo != null) {
+        VybeLink.instance.sendClearLogo(artist, preparedLogo);
+      }
     }
     _clearLogoLoadingArtist = artist;
     final request = ++_clearLogoRequest;
@@ -1448,6 +1465,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _fanartArtist = artist;
     // Prepared fanart is immediately available without asynchronous disk I/O.
     _fanartBytes = _smartPrefetchFanart[_smartArtistKey(artist)];
+    if (linkSender && _fanartBytes != null) link.sendFanart(artist, _fanartBytes);
     _fanartLoadingArtist = artist;
     final request = ++_fanartRequest;
     try {

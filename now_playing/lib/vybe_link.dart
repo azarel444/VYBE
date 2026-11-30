@@ -95,6 +95,131 @@ class VybeLink extends ChangeNotifier {
   List<LyricLine>? _lastSentLyrics;
   int _lastSentCoverflowRevision = -1;
   String coverflowTransferStatus = 'Not transferred';
+  String prefetchTransferStatus = 'Waiting for real upcoming tracks';
+  int prefetchAssetsReceived = 0;
+  final Map<String, Uint8List> _preparedFanart = {};
+  final Map<String, Uint8List> _preparedLogos = {};
+  final Map<String, Uint8List> _receivedPreparedFanart = {};
+  final Map<String, Uint8List> _receivedPreparedLogos = {};
+  final Map<String, Uint8List> _prefetchSent = {};
+  Socket? _prefetchSendingSocket;
+  String _artSentTrack = '';
+  static String _prefetchArtistKey(String value) => value.trim().toLowerCase();
+  static String _prefetchSongKey(String artist, String title) =>
+      '${_prefetchArtistKey(artist)}|${title.trim().toLowerCase()}';
+
+  void _retainPrefetch(Map<String, Uint8List> cache, String key, Uint8List bytes) {
+    if (key.isEmpty || bytes.isEmpty || bytes.length > 6 * 1024 * 1024) return;
+    cache.remove(key);
+    cache[key] = bytes;
+    while (cache.length > 3) { cache.remove(cache.keys.first); }
+  }
+
+  // Called only for actual positive queue slots by Smart Prefetch.
+  void registerPreparedArtist(String artist, {Uint8List? fanart, Uint8List? clearlogo}) {
+    if (!enabled || role != 'sender') return;
+    final key = _prefetchArtistKey(artist);
+    if (fanart != null) _retainPrefetch(_preparedFanart, key, fanart);
+    if (clearlogo != null) _retainPrefetch(_preparedLogos, key, clearlogo);
+  }
+
+  void _resetReceivedPrefetch() {
+    _receivedPreparedFanart.clear();
+    _receivedPreparedLogos.clear();
+    _model?.resetLinkPrefetch();
+    prefetchAssetsReceived = 0;
+    prefetchTransferStatus = 'Waiting for prepared assets from phone';
+    lastReceivedTrack = 'None';
+    _rxGeneration++;
+  }
+
+  void _senderTick() {
+    _send();
+    unawaited(_sendNextPreparedAsset());
+  }
+
+  Future<void> _sendNextPreparedAsset() async {
+    final socket = _socket, model = _model;
+    if (socket == null || model == null || !enabled || role != 'sender' ||
+        !_senderReceiverIdentityVerified || !model.active || !model.playing ||
+        model.albumArtPriorityPending || model.art == null ||
+        _artSentTrack != _lastTrack || identical(_prefetchSendingSocket, socket)) return;
+    final track = _lastTrack;
+    if (track != '${model.title}|${model.artist}|${model.album}') return;
+    final queue = model.smartPrefetchQueue;
+    if (queue.isEmpty) {
+      _prefetchSent.clear();
+      return;
+    }
+    final valid = <String>{};
+    for (final entry in queue) {
+      final artistKey = _prefetchArtistKey(entry.artist);
+      valid.add('album|${_prefetchSongKey(entry.artist, entry.title)}');
+      valid.add('fanart|$artistKey');
+      valid.add('clearlogo|$artistKey');
+    }
+    _prefetchSent.removeWhere((key, _) => !valid.contains(key));
+    for (final entry in queue) {
+      final artistKey = _prefetchArtistKey(entry.artist);
+      final songKey = _prefetchSongKey(entry.artist, entry.title);
+      // Current artwork remains first priority; send one future asset per
+      // heartbeat, never an enormous bundle, and flush before the next.
+      for (final kind in const ['album', 'fanart', 'clearlogo']) {
+        final key = kind == 'album' ? '$kind|$songKey' : '$kind|$artistKey';
+        final bytes = kind == 'album' ? model.preparedQueueAlbum(entry)
+            : (kind == 'fanart' ? _preparedFanart[artistKey] : _preparedLogos[artistKey]);
+        if (bytes == null || bytes.isEmpty ||
+            bytes.length > _maxTransferImageBytes ||
+            identical(_prefetchSent[key], bytes)) continue;
+        if (kind != 'album' && artistKey == _prefetchArtistKey(model.artist)) continue;
+        _prefetchSendingSocket = socket;
+        try {
+          final payload = jsonEncode({'v': 2, 'kind': 'prefetch', 'track': track,
+            'asset': kind, 'artist': entry.artist, 'title': entry.title,
+            'art': base64Encode(bytes)});
+          if (!identical(socket, _socket) || !_senderReceiverIdentityVerified ||
+              _lastTrack != track) return;
+          socket.write('$payload\n');
+          await socket.flush();
+          if (identical(socket, _socket)) {
+            _prefetchSent[key] = bytes;
+            prefetchTransferStatus = 'Prepared $kind sent ahead: ${entry.artist} — ${entry.title}';
+          }
+        } catch (error) {
+          debugPrint('VYBE Connect prefetch transfer: $error');
+        } finally {
+          if (identical(_prefetchSendingSocket, socket)) _prefetchSendingSocket = null;
+        }
+        if (identical(socket, _socket)) notifyListeners();
+        return;
+      }
+    }
+  }
+
+  Future<void> _receivePreparedAsset(Map data, String track) async {
+    if (track != lastReceivedTrack || data['art'] is! String) return;
+    final kind = data['asset'];
+    final artist = data['artist'];
+    final title = data['title'];
+    if (artist is! String || title is! String || artist.trim().isEmpty ||
+        title.trim().isEmpty || artist.length > 1024 || title.length > 1024 ||
+        !const ['album', 'fanart', 'clearlogo'].contains(kind)) return;
+    final socket = _socket;
+    final bytes = base64Decode(data['art'] as String);
+    if (bytes.isEmpty || bytes.length > _maxTransferImageBytes) return;
+    if (kind == 'album') {
+      final cached = await _model?.cacheLinkPrefetchedAlbum(artist, title, bytes);
+      if (cached != true || !identical(socket, _socket)) return;
+    } else {
+      final key = _prefetchArtistKey(artist);
+      if (key == _prefetchArtistKey(_model?.artist ?? '')) return;
+      _retainPrefetch(kind == 'fanart' ? _receivedPreparedFanart : _receivedPreparedLogos,
+          key, bytes);
+    }
+    prefetchAssetsReceived++;
+    prefetchTransferStatus = 'Cached $kind ahead: $artist — $title';
+    notifyListeners();
+  }
   int lyricsReceived = 0;
   String lyricsTransferStatus = 'Not transferred';
   int _lastArtHash = 0;
@@ -752,6 +877,7 @@ class VybeLink extends ChangeNotifier {
     _lastMetadataState = ''; _lastMetadataSentAt = 0;
     _lastSentLyricsTrack = ''; _lastSentLyrics = null;
     _lastSentCoverflowRevision = -1;
+    _prefetchSent.clear(); _artSentTrack = '';
     _artGeneration++; _fanartGeneration++; _clearLogoGeneration++;
     _sentFanartArtist = ''; _sentFanartHash = 0;
     _sentClearLogoArtist = ''; _sentClearLogoHash = 0;
@@ -804,7 +930,7 @@ class VybeLink extends ChangeNotifier {
             await p.setString('link_direct_receiver_id', id);
             await p.setString('link_address', address);
           }));
-          _sendTimer = Timer.periodic(const Duration(seconds: 2), (_) => _send());
+          _sendTimer = Timer.periodic(const Duration(seconds: 2), (_) => _senderTick());
           _send(); notifyListeners(); return;
         }
         if (data['kind'] == 'ping') {
@@ -877,6 +1003,7 @@ class VybeLink extends ChangeNotifier {
             activeTransport = 'Wi-Fi Direct';
             status = 'Connected to VYBE phone';
             directStatus = status;
+            _resetReceivedPrefetch();
             _model?.setLinkReceiverActive(true);
             peer.writeln(jsonEncode({'v': 2, 'kind': 'hello', 'id': localDeviceId}));
             notifyListeners();
@@ -1718,6 +1845,7 @@ class VybeLink extends ChangeNotifier {
     _lastSentLyricsTrack = '';
     _lastSentLyrics = null;
     _lastSentCoverflowRevision = -1;
+    _prefetchSent.clear(); _artSentTrack = '';
     _senderReceiverIdentityVerified = false;
     _artGeneration++; _rxGeneration++;
     _sentFanartArtist = ''; _currentSenderArtist = '';
@@ -1766,6 +1894,7 @@ class VybeLink extends ChangeNotifier {
           activeTransport = overUsb ? 'USB tethering' : 'Wi-Fi / LAN';
           if (overUsb) wiredStatus = 'Connected over USB';
           status = 'Connected via $activeTransport to ${client.remoteAddress.address}';
+          _resetReceivedPrefetch();
           _model?.setLinkReceiverActive(true);
           notifyListeners();
           // Optional non-blocking identity message, useful for future
@@ -2055,7 +2184,7 @@ class VybeLink extends ChangeNotifier {
       } catch (_) {}
     }, onDone: () => _senderDisconnected(peer),
         onError: (_) => _senderDisconnected(peer), cancelOnError: true);
-    _sendTimer = Timer.periodic(const Duration(seconds: 2), (_) => _send());
+    _sendTimer = Timer.periodic(const Duration(seconds: 2), (_) => _senderTick());
     // The verified hello callback starts metadata delivery. 
     // Send cached clearlogos only after the first metadata packet, so the
     // receiver already knows which artist a logo belongs to.
@@ -2116,6 +2245,7 @@ class VybeLink extends ChangeNotifier {
     if (changed) {
       _lastTrack = track;
       _lastArtHash = 0;
+      _artSentTrack = '';
       _artGeneration++;
       _lastSentLyricsTrack = '';
       _lastSentLyrics = null;
@@ -2172,6 +2302,7 @@ class VybeLink extends ChangeNotifier {
       }
     }
     final art = model.art?.bytes;
+    if (model.albumArtPriorityPending) return;
     if (art == null || art.isEmpty) {
       _sendCoverflowQueue(socket, track, model);
       return;
@@ -2253,6 +2384,7 @@ class VybeLink extends ChangeNotifier {
         return;
       }
       socket.write('${jsonEncode({'v': 2, 'kind': 'art', 'track': track, 'art': base64Encode(transfer)})}\n');
+      _artSentTrack = track;
       artworkStatus = identical(transfer, bytes)
           ? 'Original album artwork sent (${(transfer.length / 1024).round()} KB)'
           : 'Album artwork resized to fit transfer (${(transfer.length / 1024).round()} KB)';
@@ -2311,7 +2443,9 @@ class VybeLink extends ChangeNotifier {
   void sendFanart(String artist, Uint8List? bytes) {
     final socket = _socket;
     if (artist != _currentSenderArtist) return;
-    if (socket == null || !enabled || role != 'sender' || artist.isEmpty) return;
+    if (socket == null || !enabled || role != 'sender' || artist.isEmpty ||
+        !_senderReceiverIdentityVerified || _model?.artist.trim() != artist ||
+        _lastTrack != '${_model?.title}|${_model?.artist}|${_model?.album}') return;
     if (bytes == null || bytes.isEmpty) return;
     final hash = Object.hash(bytes.length, bytes[0], bytes[bytes.length ~/ 2], bytes.last);
     if (_sentFanartArtist == artist && _sentFanartHash == hash) return;
@@ -2353,6 +2487,8 @@ class VybeLink extends ChangeNotifier {
   void sendClearLogo(String artist, Uint8List? bytes) {
     final socket = _socket;
     if (socket == null || !enabled || role != 'sender' || artist.isEmpty ||
+        !_senderReceiverIdentityVerified || _model?.artist.trim() != artist ||
+        _lastTrack != '${_model?.title}|${_model?.artist}|${_model?.album}' ||
         bytes == null || bytes.isEmpty) return;
     final hash = Object.hash(bytes.length, bytes.first,
         bytes[bytes.length ~/ 2], bytes.last);
@@ -2459,12 +2595,18 @@ class VybeLink extends ChangeNotifier {
           });
         }
         final incomingArtist = data['artist'] is String ? data['artist'] as String : '';
+        final artistKey = _prefetchArtistKey(incomingArtist);
         if (incomingArtist != receivedFanartArtist) {
-          receivedFanart = null; receivedFanartArtist = incomingArtist; notifyListeners();
+          receivedFanart = _receivedPreparedFanart.remove(artistKey);
+          receivedFanartArtist = incomingArtist;
+          final prepared = receivedFanart;
+          if (prepared != null) unawaited(LinkArtistArtworkCache.save(incomingArtist, 'fanart', prepared));
         }
         if (incomingArtist != receivedClearLogoArtist) {
-          receivedClearLogo = null; receivedClearLogoArtist = incomingArtist;
-          notifyListeners();
+          receivedClearLogo = _receivedPreparedLogos.remove(artistKey);
+          receivedClearLogoArtist = incomingArtist;
+          final prepared = receivedClearLogo;
+          if (prepared != null) unawaited(LinkArtistArtworkCache.save(incomingArtist, 'clearlogo', prepared));
         }
         metadataReceived++;
         // The phone's existing VYBE Connect playback state is an Android-
@@ -2487,6 +2629,10 @@ class VybeLink extends ChangeNotifier {
           position: (data['position'] as num?)?.toInt() ?? 0,
         );
         if (changed) notifyListeners();
+      } else if (data['kind'] == 'prefetch' && track == lastReceivedTrack) {
+        unawaited(_receivePreparedAsset(data, track).catchError((Object error) {
+          debugPrint('VYBE Connect prefetch decode: $error');
+        }));
       } else if (data['kind'] == 'queue' && track == lastReceivedTrack &&
           data['covers'] is List) {
         final raw = data['covers'] as List;

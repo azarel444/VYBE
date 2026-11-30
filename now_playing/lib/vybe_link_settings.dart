@@ -224,6 +224,8 @@ class _VybeLinkSettingsState extends State<VybeLinkSettings> {
                 Text('Network / artwork errors: ${link.artworkErrors}'),
                 Text('Last track: ${link.lastReceivedTrack}'),
                 Text('Artwork: ${link.artworkStatus}'),
+                Text('Smart Prefetch: ${link.prefetchTransferStatus}'),
+                if (headUnit) Text('Prepared assets received: ${link.prefetchAssetsReceived}'),
                 if (headUnit) ...[
                   const SizedBox(height: 12),
                   const Text('Android Bluetooth source control'),
