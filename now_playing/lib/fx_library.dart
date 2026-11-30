@@ -59,9 +59,26 @@ class _FxLibraryScreenState extends State<FxLibraryScreen> {
   @override
   void initState() {
     super.initState();
+    widget.settings.fxLibraryEditing = true;
     _load();
     FxProfileStore.load().then((_) { if (mounted) setState(() {}); });
   }
+
+  @override
+  void dispose() {
+    widget.settings.fxLibraryEditing = false;
+    // Also commit a final slider value if the sheet/route was closed mid-drag.
+    widget.settings.save();
+    super.dispose();
+  }
+
+  Widget _preview(int index) => RepaintBoundary(
+    child: SizedBox(width: double.infinity, child: CustomPaint(
+      painter: _FxPainter(index),
+      isComplex: true,
+      willChange: false,
+    )),
+  );
 
   List<bool> get _current => [for (final fx in _effects) fx.enabled(widget.settings)];
 
@@ -121,7 +138,8 @@ class _FxLibraryScreenState extends State<FxLibraryScreen> {
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (context) => AnimatedBuilder(
         animation: widget.settings,
-        builder: (context, _) => SafeArea(
+        child: SizedBox(height: 130, child: _preview(index)),
+        builder: (context, preview) => SafeArea(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.88),
             child: SingleChildScrollView(
@@ -131,7 +149,7 @@ class _FxLibraryScreenState extends State<FxLibraryScreen> {
                 Switch(activeColor: _cyan, value: fx.enabled(widget.settings), onChanged: (v)=>_setOne(index,v))]),
               Text(fx.description, style: const TextStyle(color: Colors.white60)),
               const SizedBox(height: 14),
-              SizedBox(height: 130, width: double.infinity, child: CustomPaint(painter: _FxPainter(index))),
+              preview!,
               const SizedBox(height: 16),
               Text('Intensity ${(fx.intensity(widget.settings)*100).round()}%'),
               Slider(value: fx.intensity(widget.settings).clamp(0.0,1.0).toDouble(), activeColor: _cyan,
@@ -289,7 +307,7 @@ class _FxLibraryScreenState extends State<FxLibraryScreen> {
                     border: Border.all(color: active ? _cyan.withOpacity(.8):Colors.white12)),
                     child: Column(children: [
                       Expanded(child: ClipRRect(borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-                        child: SizedBox(width: double.infinity,child: CustomPaint(painter: _FxPainter(index))))),
+                        child: _preview(index))),
                       Padding(padding: const EdgeInsets.fromLTRB(9,5,4,5), child: Row(children: [
                         Expanded(child: Text(fx.name, maxLines: 1,overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 13,fontWeight: FontWeight.w500))),

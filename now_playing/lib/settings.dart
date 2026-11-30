@@ -234,6 +234,8 @@ class AppSettings extends ChangeNotifier {
   }
   int fxPerformanceMode = 0; // 0 auto, 1 performance, 2 maximum visuals
   bool autoFxQuality = true; // live frame-time quality governor
+  // UI-only flag, never persisted. Sliders commit the final profile on release.
+  bool fxLibraryEditing = false;
   bool burnIn = true;
   bool artLookup = true; // search online when a player sends no cover
   bool lyrics = false; // synced lyrics from LRCLIB
@@ -977,7 +979,7 @@ class AppSettings extends ChangeNotifier {
     if (theme != before) {
       _switchAppearance(theme);
       if (persist) _persistedTheme = theme;
-    } else {
+    } else if (persist || !fxLibraryEditing) {
       _rememberAppearance();
     }
     notifyListeners();

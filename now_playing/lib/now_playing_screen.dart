@@ -103,6 +103,62 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   final _slow = ValueNotifier<int>(0); // about 10 times a second
   late final Ticker _ticker;
   Duration _last = Duration.zero;
+  bool _sceneCovered = false;
+  bool _sceneOffstage = false;
+  bool _appResumed = true;
+  Widget? _lastVisibleScene;
+
+  bool get _autoQualityRequested => settings.fxPerformanceMode == 0 &&
+      settings.autoFxQuality && !settings.performance;
+
+  void _syncFxGovernor() {
+    _fxGovernor.enabled = _appResumed && !_sceneCovered && _autoQualityRequested;
+  }
+
+  // A fully opaque library/settings page needs no live backdrop. Keep the
+  // original scene mounted (including video state) but suspend its clock,
+  // child tickers, and painting. Quick Customize deliberately stays live.
+  Future<void> _pushOpaqueMenu(WidgetBuilder builder) async {
+    if (!mounted || _sceneCovered) return;
+    final route = MaterialPageRoute<void>(builder: builder);
+    setState(() {
+      _sceneCovered = true;
+      _sceneOffstage = false;
+    });
+    _ticker.stop();
+    _syncFxGovernor();
+    void onStatus(AnimationStatus status) {
+      if (!mounted || !_sceneCovered) return;
+      final hidden = status == AnimationStatus.completed;
+      if (hidden != _sceneOffstage) {
+        setState(() => _sceneOffstage = hidden);
+      }
+    }
+    Animation<double>? animation;
+    try {
+      final popped = Navigator.of(context).push(route);
+      animation = route.animation;
+      animation?.addStatusListener(onStatus);
+      if (animation != null) onStatus(animation.status);
+      await popped;
+      // Do not resume the expensive scene during the outgoing transition.
+      await route.completed;
+    } finally {
+      animation?.removeStatusListener(onStatus);
+      if (mounted) {
+        setState(() {
+          _sceneCovered = false;
+          _sceneOffstage = false;
+        });
+        _last = Duration.zero;
+        if (!_ticker.isActive) _ticker.start();
+        _syncFxGovernor();
+        // Apply all visual changes made while the FX library was covered
+        // in one pass, without rebuilding the scene for every slider event.
+        _onSettings();
+      }
+    }
+  }
   double _time = 0;
   double _artistLogoPhase = 0; // integrated, continuous when speed changes
   final _artworkMotionPhase = ValueNotifier<double>(0);
@@ -210,7 +266,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _fxGovernor.start();
     FxProfileStore.load();
     _fxProfiler.signature = () {
-      if (!mounted) return null;
+      if (!mounted || _sceneCovered || !_appResumed) return null;
       final size = MediaQuery.maybeSizeOf(context);
       if (size == null) return null;
       return FxProfileStore.signature(settings, size.width, size.height);
@@ -226,6 +282,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       VybeLink.instance.initialize(model);
     }
     _ticker = createTicker(_onTick)..start();
+    _syncFxGovernor();
     if (widget.driveHost) {
       _dirTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
         final a = await Native.navActive();
@@ -296,9 +353,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _fxGovernor.enabled = false;
-    if (state == AppLifecycleState.resumed) {
-      _fxGovernor.enabled = settings.fxPerformanceMode == 0 && !settings.performance;
+    _appResumed = state == AppLifecycleState.resumed;
+    _syncFxGovernor();
+    if (_appResumed) {
       model.refresh();
       if (!widget.driveHost) VybeLink.instance.onResumed();
       // The Drive window may have changed the theme while VYBE was away.
@@ -421,7 +478,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _scheduleSmartPrefetch();
     _loadArtistArtAfterCover();
     if (widget.driveHost) unawaited(_syncDriveConnectArt());
-    setState(() {});
+    if (!_sceneCovered) setState(() {});
   }
 
   /// Smart Prefetch uses real Android Up Next entries, never inferred
@@ -543,14 +600,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   void _onSettings() {
     if (!mounted) return;
+    // FX-only edits do not need to reconfigure Android media capture,
+    // launch rules, artwork timers, or hidden scene widgets on every drag.
+    if (_sceneCovered && settings.fxLibraryEditing) return;
     // A material change adds/removes padding around the synthetic logo.
     // Recompute wrap/marquee measurements so no old widths are reused.
     _artistWidthCache.clear();
     if (model.visualizerEnabled != settings.visualizer) {
       model.setVisualizer(settings.visualizer);
     }
-    _fxGovernor.enabled = settings.fxPerformanceMode == 0;
-    if (!_fxGovernor.enabled) _fxTier = 2;
+    _syncFxGovernor();
+    if (!_autoQualityRequested) _fxTier = 2;
     model.setArtLookup(settings.artLookup);
     _scheduleSmartPrefetch();
     // The lyric-led Typo theme must request synced lyrics even when the
@@ -654,6 +714,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   void _onTick(Duration elapsed) {
+    if (_sceneCovered) return;
     var dt = (elapsed - _last).inMicroseconds / 1e6;
     if (dt < 0.014) return; // target 60 fps on capable Android displays; adaptive GPU FX handles slower hardware
     _last = elapsed;
@@ -744,10 +805,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   void _openSettings() {
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => SettingsScreen(settings: settings, model: model,
-        onOpenRiotEditor: _openRiotSpacingEditor),
-    ));
+    unawaited(_pushOpaqueMenu((_) => SettingsScreen(settings: settings,
+        model: model, onOpenRiotEditor: _openRiotSpacingEditor)));
   }
 
   void _onRiotSpacingChanged() {
@@ -757,15 +816,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   void _openRiotSpacingEditor() {
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => RiotSpacingEditor(
+    Widget editor(BuildContext _) => RiotSpacingEditor(
         initialText: model.active && model.artist.trim().isNotEmpty
             ? model.artist : 'A.B, C 2026',
         previewBuilder: (text, size) => _artistText(
           size, letteringOverride: text, color: Colors.white,
-          logoTreatment: false),
-      ),
-    ));
+          logoTreatment: false));
+    if (_sceneCovered) {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: editor));
+    } else {
+      unawaited(_pushOpaqueMenu(editor));
+    }
   }
 
   /// Customize is hidden until the floating button is tapped. The bottom
@@ -795,8 +856,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           accent: _palette.a,
           onOpenFx: () {
             Navigator.of(sheetContext).pop();
-            Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => FxLibraryScreen(settings: settings)));
+            unawaited(_pushOpaqueMenu((_) => FxLibraryScreen(settings: settings)));
           },
           onOpenRiotEditor: () {
             Navigator.of(sheetContext).pop();
@@ -821,6 +881,21 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   @override
   Widget build(BuildContext context) {
+    // Reuse the scene widget while covered, so model/link/settings events
+    // can continue in the background without recreating all shader layers.
+    if (!_sceneCovered || _lastVisibleScene == null) {
+      _lastVisibleScene = _buildScene(context);
+    }
+    return TickerMode(
+      enabled: !_sceneCovered,
+      child: Offstage(
+        offstage: _sceneOffstage,
+        child: _lastVisibleScene!,
+      ),
+    );
+  }
+
+  Widget _buildScene(BuildContext context) {
     final vhs = _vhsOn;
     final fx = vhs ? settings.vhsEffects : 0.0;
     final heavy = true; // FX budget governs layers; never freeze the scene.

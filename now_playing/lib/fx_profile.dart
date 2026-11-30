@@ -62,7 +62,10 @@ class FxFrameProfiler {
   double _totalMs=0;
   late final TimingsCallback _listener = (frames) {
     final next = signature?.call();
-    if (next == null) return;
+    if (next == null) {
+      _active = null; _frames = 0; _slow = 0; _totalMs = 0;
+      return;
+    }
     if (_active != next) { _active=next; _frames=0; _slow=0; _totalMs=0; return; }
     for (final f in frames) {
       final ms = (f.buildDuration.inMicroseconds + f.rasterDuration.inMicroseconds)/1000.0;

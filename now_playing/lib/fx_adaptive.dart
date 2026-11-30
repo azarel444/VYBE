@@ -9,7 +9,16 @@ class FxAdaptiveGovernor {
   int _slow = 0;
   int _fastWindows = 0;
   int _windows = 0;
-  bool enabled = true;
+  bool _enabled = true;
+  bool get enabled => _enabled;
+  set enabled(bool value) {
+    if (_enabled == value) return;
+    _enabled = value;
+    _samples = 0;
+    _slow = 0;
+    _windows = 0;
+    _fastWindows = 0;
+  }
   void Function(int)? onTierChanged;
 
   late final TimingsCallback _callback = _onTimings;
