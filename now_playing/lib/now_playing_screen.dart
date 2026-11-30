@@ -393,7 +393,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (link.receivedFanartArtist != artist ||
         (_fanartGalleryIsLocal && _fanartArtist == artist && _fanartGallery.isNotEmpty)) return;
     final incoming = link.receivedFanart;
-    if (!identical(incoming, _fanartBytes)) {
+    if (incoming != null && !identical(incoming, _fanartBytes)) {
       _fanartArtist = artist;
       _fanartBytes = incoming;
       setState(() {});
@@ -519,18 +519,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (_smartPrefetchRunning || !_smartPrefetchAllowed(generation)) return;
     _smartPrefetchRunning = true;
     try {
-      // The current song must finish its own cover load before background
-      // network work starts, especially on the 2 GB A5L.
-      for (var attempt = 0; attempt < 12; attempt++) {
-        if (!_smartPrefetchAllowed(generation)) return;
-        if (!model.albumArtPriorityPending && model.art != null) break;
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-      }
+      // Missing current artwork must not starve the real upcoming queue.
       if (!_smartPrefetchAllowed(generation)) return;
-      if (model.albumArtPriorityPending || model.art == null) {
-        _smartPrefetchSignature = ''; // allow retry when the active cover resolves
-        return;
-      }
       for (final entry in upcoming.take(2)) {
         if (!_smartPrefetchAllowed(generation)) return;
         // Sequential requests avoid overwhelming the network and VYBE Link.
@@ -572,6 +562,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       if (!_smartPrefetchAllowed(generation)) return;
       if (bytes != null && bytes.isNotEmpty) {
         _retainPreparedArtist(_smartPrefetchFanart, key, bytes);
+        VybeLink.instance.registerPreparedArtist(artist, fanart: bytes);
         debugPrint('VYBE Smart Prefetch: ready fanart for $artist');
       }
     }
@@ -593,6 +584,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       logo = await _trimClearLogoPadding(logo);
       if (!_smartPrefetchAllowed(generation)) return;
       _retainPreparedArtist(_smartPrefetchLogos, key, logo);
+      VybeLink.instance.registerPreparedArtist(artist, clearlogo: logo);
       debugPrint('VYBE Smart Prefetch: ready clearlogo for $artist');
     }
   }
@@ -1266,7 +1258,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       _clearLogoArtist = artist;
       _clearLogoIsLocal = false;
       // Show prepared logo immediately, then allow a manual local replacement.
-      final preparedLogo = _smartPrefetchLogos[_smartArtistKey(artist)];
+      final link = VybeLink.instance;
+      final preparedLogo = !widget.driveHost && link.enabled && link.role == 'receiver' &&
+              link.receivedClearLogoArtist == artist
+          ? link.receivedClearLogo
+          : _smartPrefetchLogos[_smartArtistKey(artist)];
       if (mounted) setState(() => _clearLogoBytes = preparedLogo);
       if (!widget.driveHost && VybeLink.instance.role == 'sender' && preparedLogo != null) {
         VybeLink.instance.sendClearLogo(artist, preparedLogo);
@@ -1281,7 +1277,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // Read VYBE Cache BEFORE attempting the local artwork index scan.
       // Missing named local files previously caused a full music-folder
       // rescan before reaching this already-downloaded clearlogo.
-      bytes = await _fanart.getCachedClearLogo(artist);
+      bytes = _clearLogoArtist == artist ? _clearLogoBytes : null;
+      bytes ??= await _fanart.getCachedClearLogo(artist);
       if (bytes != null && bytes.isNotEmpty &&
           mounted && request == _clearLogoRequest &&
           _clearLogoArtist == artist) {
@@ -1456,8 +1453,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         _fanartCycleTimer?.cancel();
         _fanartLoadingArtist = artist;
         final request = ++_fanartRequest;
-        LocalArtwork.instance.fanartGallery(
-            artist, rescanOnMiss: false).then((gallery) {
+        setState(() => _fanartBytes =
+            link.receivedFanartArtist == artist ? link.receivedFanart : null);
+        unawaited(() async {
+          final cached = await _fanart.getCachedFanart(artist);
+          if (!mounted || request != _fanartRequest || _fanartArtist != artist) return;
+          if (_fanartBytes == null && cached != null && cached.isNotEmpty) {
+            setState(() => _fanartBytes = cached);
+          }
+          final gallery = await LocalArtwork.instance.fanartGallery(
+              artist, rescanOnMiss: false);
           if (!mounted || request != _fanartRequest || _fanartArtist != artist) return;
           if (gallery.isNotEmpty) {
             _fanartGallery = gallery;
@@ -1468,7 +1473,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           } else {
             _onLinkFanart();
           }
-        }).whenComplete(() { if (_fanartLoadingArtist == artist) _fanartLoadingArtist = ''; });
+        }().catchError((Object error) {
+          debugPrint('VYBE receiver fanart cache: $error');
+        }).whenComplete(() { if (_fanartLoadingArtist == artist) _fanartLoadingArtist = ''; }));
       } else {
         _onLinkFanart();
       }
@@ -1530,7 +1537,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     try {
       // Cache hits must be visible immediately, not after a potentially
       // expensive scan of the user's music-folder tree.
-      final cached = await _fanart.getCachedFanart(artist);
+      final cached = _smartPrefetchFanart[_smartArtistKey(artist)] ??
+          await _fanart.getCachedFanart(artist);
       if (cached != null && cached.isNotEmpty && mounted &&
           request == _fanartRequest && _fanartArtist == artist) {
         setState(() => _fanartBytes = cached);

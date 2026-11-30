@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
@@ -27,7 +29,23 @@ class LinkArtistArtworkCache {
     return File('${directory.path}/$kind-$hash.png');
   }
 
+  static final Map<String, Future<void>> _writes = {};
   static Future<void> save(String artist, String kind, Uint8List bytes) async {
+    final key = artist.trim().toLowerCase();
+    if (key.isEmpty || bytes.isEmpty || bytes.length > 6 * 1024 * 1024 ||
+        (kind != 'fanart' && kind != 'clearlogo')) return;
+    final id = '$kind|$key';
+    final previous = _writes[id];
+    final pending = () async {
+      if (previous != null) await previous;
+      await _saveFiles(key, kind, bytes);
+    }();
+    _writes[id] = pending;
+    try { await pending; }
+    finally { if (identical(_writes[id], pending)) _writes.remove(id); }
+  }
+
+  static Future<void> _saveFiles(String artist, String kind, Uint8List bytes) async {
     if (bytes.isEmpty || bytes.length > 6 * 1024 * 1024) return;
     if (kind != 'fanart' && kind != 'clearlogo') return;
     final target = await _file(artist, kind);
@@ -38,9 +56,23 @@ class LinkArtistArtworkCache {
       final pending = File('${target.path}.writing');
       await pending.writeAsBytes(bytes, flush: true);
       await pending.rename(target.path);
-    } catch (_) {
-      // Disconnecting a USB drive or storage failure must not affect music.
+    } catch (error) {
+      debugPrint('VYBE Connect private artwork save: $error');
     }
+    // Share the canonical cache with ordinary artist lookup and verification.
+    try {
+      final dir = Directory('${(await getApplicationSupportDirectory()).path}/artist_fanart');
+      await dir.create(recursive: true);
+      final name = base64Url.encode(utf8.encode(artist)).replaceAll('=', '');
+      final suffix = kind == 'fanart' ? '.jpg' : '.clearlogo.png';
+      final file = File('${dir.path}/$name$suffix');
+      final temp = File('${file.path}.link-writing');
+      await temp.writeAsBytes(bytes, flush: false);
+      await temp.rename(file.path);
+    } catch (error) {
+      debugPrint('VYBE Connect artwork cache save: $error');
+    }
+    await PortableMediaCache.put(kind, artist, bytes);
   }
 
   /// Returns only an updated image. Checking the file's metadata first avoids

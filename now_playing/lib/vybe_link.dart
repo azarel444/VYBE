@@ -148,8 +148,7 @@ class VybeLink extends ChangeNotifier {
     final socket = _socket, model = _model;
     if (socket == null || model == null || !enabled || role != 'sender' ||
         !_senderReceiverIdentityVerified || !model.active || !model.playing ||
-        model.albumArtPriorityPending || model.art == null ||
-        _artSentTrack != _lastTrack || identical(_prefetchSendingSocket, socket)) return;
+        identical(_prefetchSendingSocket, socket)) return;
     final track = _lastTrack;
     if (track != '${model.title}|${model.artist}|${model.album}') return;
     final queue = model.smartPrefetchQueue;
@@ -224,6 +223,7 @@ class VybeLink extends ChangeNotifier {
       if (key == _prefetchArtistKey(_model?.artist ?? '')) return;
       _retainPrefetch(kind == 'fanart' ? _receivedPreparedFanart : _receivedPreparedLogos,
           key, bytes);
+      unawaited(LinkArtistArtworkCache.save(artist, kind as String, bytes));
     }
     prefetchAssetsReceived++;
     prefetchTransferStatus = 'Cached $kind ahead: $artist — $title';
@@ -2708,6 +2708,7 @@ class VybeLink extends ChangeNotifier {
           _prefetchArtistKey(data['artist'] as String) == _prefetchArtistKey(receivedFanartArtist)) {
         try {
           final incoming = base64Decode(data['art'] as String);
+          if (incoming.isEmpty || incoming.length > _maxTransferImageBytes) return;
           if (receivedFanart != null && listEquals(receivedFanart, incoming)) return;
           receivedFanart = incoming;
           // The separate Drive Flutter engine can't see this singleton's

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 import 'portable_media_cache.dart';
+import 'vybe_link_artist_art_cache.dart';
 
 /// Fanart.tv client. Receives the development credential from app settings.
 /// Production builds must use a server-side proxy instead.
@@ -248,6 +249,13 @@ class ArtistFanartCache {
           return bytes;
         }
       }
+      final legacy = await LinkArtistArtworkCache.readChanged(key, 'fanart', null);
+      if (legacy != null) {
+        _memory[key] = legacy.bytes;
+        unawaited(LinkArtistArtworkCache.save(key, 'fanart', legacy.bytes));
+        lastStatus = 'Restored existing VYBE Connect artwork';
+        return legacy.bytes;
+      }
       final restored = await PortableMediaCache.get('fanart', key);
       if (restored != null && restored.isNotEmpty) {
         // Show the preserved artwork immediately; refill the fast private
@@ -283,6 +291,13 @@ class ArtistFanartCache {
           lastStatus = 'Internal clearlogo cache hit';
           return bytes;
         }
+      }
+      final legacy = await LinkArtistArtworkCache.readChanged(key, 'clearlogo', null);
+      if (legacy != null) {
+        _logoMemory[key] = legacy.bytes;
+        unawaited(LinkArtistArtworkCache.save(key, 'clearlogo', legacy.bytes));
+        lastStatus = 'Restored existing VYBE Connect artwork';
+        return legacy.bytes;
       }
       final restored = await PortableMediaCache.get('clearlogo', key);
       if (restored != null && restored.isNotEmpty) {

@@ -362,6 +362,7 @@ open class MainActivity : FlutterActivity() {
 
     private val callback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) = push(true)
+        override fun onQueueChanged(queue: MutableList<MediaSession.QueueItem>?) = push(false, queueChanged = true)
         override fun onPlaybackStateChanged(state: PlaybackState?) = push(false)
         override fun onSessionDestroyed() = refresh()
     }
@@ -1545,7 +1546,7 @@ open class MainActivity : FlutterActivity() {
         )
     }
 
-    private fun push(withMeta: Boolean) {
+    private fun push(withMeta: Boolean, queueChanged: Boolean = false) {
         val s = sink ?: return
         val c = controller
         if (c == null) {
@@ -1592,7 +1593,7 @@ open class MainActivity : FlutterActivity() {
         // Song/Video changes can retain the same display title.
         val key = "$title|$artist|$album|$duration" +
             (if (youtube) "|$mediaId|$kind" else "")
-        if (withMeta || key != lastTrackKey) {
+        if (withMeta || queueChanged || key != lastTrackKey) {
             map["queueItems"] = currentCoverflowQueue(c, st, title, artist)
         }
         if (md != null && (withMeta || key != lastTrackKey)) {

@@ -115,6 +115,7 @@ class NowPlayingModel extends ChangeNotifier {
         key == _smartPrefetchKey(artist, title)) return false;
     _linkPreparedAlbums.remove(key);
     _linkPreparedAlbums[key] = prepared;
+    unawaited(MediaCache.putArt(key, bytes));
     while (_linkPreparedAlbums.length > 3) {
       _linkPreparedAlbums.remove(_linkPreparedAlbums.keys.first);
     }
@@ -127,7 +128,7 @@ class NowPlayingModel extends ChangeNotifier {
   /// Does not mutate current-track fields or replace supplied player art.
   Future<void> prefetchQueueAlbum(CoverflowCover entry) async {
     if (_disposed || _linkReceiverActive || !active || !playing ||
-        !artLookupEnabled || albumArtPriorityPending || art == null) return;
+        !artLookupEnabled) return;
     final key = _smartPrefetchKey(entry.artist, entry.title);
     if (entry.artist.trim().isEmpty || entry.title.trim().isEmpty ||
         key == _smartPrefetchKey(artist, title) ||
@@ -449,7 +450,7 @@ class NowPlayingModel extends ChangeNotifier {
           artist: value['artist']?.toString() ?? '',
           artUri: uri, thumb: _coverflowThumbCache[cacheKey]));
     }
-    final signature = entries.map((x) => '${x.id}:${x.slot}:${x.artUri}').join('|');
+    final signature = entries.map((x) => '${x.id}:${x.slot}:${x.title}:${x.artist}:${x.artUri}').join('|');
     if (signature == _coverflowQueueSignature) return;
     _coverflowQueueSignature = signature;
     final token = ++_coverflowToken;
@@ -1294,6 +1295,8 @@ class NowPlayingModel extends ChangeNotifier {
         artworkLookupState = 'Ready before track started';
         artworkFailure = 'None';
         _checkCoverflowRepeatedArtwork();
+      } else {
+        unawaited(_restoreLinkCachedAlbum(key, _smartPrefetchKey(artist, title)));
       }
     }
     // Actual current-track media/local art can always replace the preview.
@@ -1305,15 +1308,48 @@ class NowPlayingModel extends ChangeNotifier {
     if (changed && _missingAlbumTag) _resolveMissingAlbum(key);
   }
 
+  Future<void> _restoreLinkCachedAlbum(String track, String cacheKey) async {
+    final token = _artToken;
+    final bytes = _artCache[cacheKey] ?? await MediaCache.getArt(cacheKey);
+    if (_disposed || !_linkReceiverActive || token != _artToken ||
+        track != _trackKey || bytes == null || bytes.isEmpty) return;
+    final decoded = await ArtAssets.load(bytes);
+    if (_disposed || !_linkReceiverActive || token != _artToken ||
+        track != _trackKey || decoded == null || decoded.flat) return;
+    art = decoded;
+    _albumArtPriorityPending = false;
+    artworkSource = 'VYBE Connect saved cover';
+    artworkStatus = 'Restored from cache before transfer';
+    artworkFailure = 'None';
+    artworkLookupState = 'Ready';
+    notifyListeners();
+    _checkCoverflowRepeatedArtwork();
+  }
+
   void applyLinkArtwork(Uint8List bytes) {
     if (!_linkReceiverActive || bytes.isEmpty) return;
     if (art != null && listEquals(art!.bytes, bytes)) {
+      ++_artToken; // Current transfer wins over a pending disk restore.
+      final key = _smartPrefetchKey(artist, title);
+      if (!identical(_artCache[key], art!.bytes)) {
+        _artCache[key] = art!.bytes;
+        while (_artCache.length > 12) _artCache.remove(_artCache.keys.first);
+        unawaited(MediaCache.putArt(key, art!.bytes));
+      }
       artworkSource = 'VYBE Connect current artwork';
       artworkStatus = 'Current artwork confirmed';
       notifyListeners();
       return;
     }
-    _setArt(bytes);
+    final key = _smartPrefetchKey(artist, title);
+    final track = _trackKey;
+    unawaited(_setArt(bytes).then((_) {
+      if (_disposed || !_linkReceiverActive || track != _trackKey ||
+          art == null || !listEquals(art!.bytes, bytes)) return;
+      _artCache[key] = bytes;
+      while (_artCache.length > 12) _artCache.remove(_artCache.keys.first);
+      unawaited(MediaCache.putArt(key, bytes));
+    }));
     notifyListeners();
   }
 
