@@ -11,6 +11,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
@@ -356,6 +357,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       setState(() => settings.headUnitDevice = head);
     }
     if (link.role == 'sender') {
+      if (_fanartArtist == model.artist.trim() && _fanartGallery.length > 1) {
+        link.registerFanartGallery(_fanartArtist, _fanartGallery);
+      }
       // Transfer notifications include failures. Never immediately resend
       // from a failure notification: coalesce them into one bounded retry.
       if (link.enabled && _linkArtworkReplayTimer == null) {
@@ -392,12 +396,39 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     }
     if (link.receivedFanartArtist != artist ||
         (_fanartGalleryIsLocal && _fanartArtist == artist && _fanartGallery.isNotEmpty)) return;
+    final gallery = link.receivedFanartGallery;
+    if (gallery.length > 1) {
+      _applyReceivedFanartGallery(gallery);
+      return;
+    }
+    // Once we have a slideshow, ordinary phone slide packets no longer
+    // reset its display or interrupt the local 10-second cadence.
+    if (_fanartGallery.length > 1 && _fanartArtist == artist) return;
     final incoming = link.receivedFanart;
     if (incoming != null && !identical(incoming, _fanartBytes)) {
       _fanartArtist = artist;
       _fanartBytes = incoming;
       setState(() {});
     }
+  }
+
+  void _applyReceivedFanartGallery(List<Uint8List> gallery) {
+    if (!mounted || gallery.length < 2 || _fanartGalleryIsLocal) return;
+    if (_fanartGallery.length == gallery.length &&
+        List.generate(gallery.length, (i) =>
+            identical(_fanartGallery[i], gallery[i])).every((same) => same)) return;
+    var index = gallery.indexWhere((bytes) => identical(bytes, _fanartBytes));
+    if (index < 0) {
+      // Cache restore and transfer may produce distinct byte-list objects
+      // for the same slide; preserve the visible image when possible.
+      index = gallery.indexWhere((bytes) => listEquals(bytes, _fanartBytes));
+    }
+    setState(() {
+      _fanartGallery = gallery;
+      _fanartGalleryIndex = index < 0 ? 0 : index;
+      _fanartBytes = gallery[_fanartGalleryIndex];
+    });
+    _startFanartCycle();
   }
 
   /// The Connect receiver belongs to the normal Flutter engine, while Drive
@@ -1367,6 +1398,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   void _startFanartCycle() {
+    final link = VybeLink.instance;
+    if (!widget.driveHost && link.role == 'sender' && _fanartGallery.length > 1) {
+      link.registerFanartGallery(_fanartArtist, _fanartGallery);
+    }
     final seconds = settings.fanartCycleSeconds.clamp(5, 300);
     if (_fanartCycleTimer?.isActive == true && _activeFanartCycleSeconds == seconds) return;
     _fanartCycleTimer?.cancel();
@@ -1460,6 +1495,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           if (!mounted || request != _fanartRequest || _fanartArtist != artist) return;
           if (_fanartBytes == null && cached != null && cached.isNotEmpty) {
             setState(() => _fanartBytes = cached);
+          }
+          final savedSlides = await LinkArtistArtworkCache.readSlides(artist);
+          if (!mounted || request != _fanartRequest || _fanartArtist != artist) return;
+          if (savedSlides.length > 1 && _fanartGallery.length < 2) {
+            _applyReceivedFanartGallery(savedSlides);
           }
           final gallery = await LocalArtwork.instance.fanartGallery(
               artist, rescanOnMiss: false);

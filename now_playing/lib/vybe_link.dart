@@ -109,6 +109,77 @@ class VybeLink extends ChangeNotifier {
   final Map<String, Uint8List> _receivedPreparedLogos = {};
   final Map<String, Uint8List> _prefetchSent = {};
   Socket? _prefetchSendingSocket;
+  static const int maxLinkGallerySlides = 10;
+  String _galleryArtist = '';
+  List<Uint8List> _gallerySource = const [];
+  List<Uint8List> _gallerySlides = const [];
+  Socket? _gallerySocket;
+  final Map<int, Uint8List> _gallerySent = {};
+  final Map<int, Uint8List> _galleryReceived = {};
+  bool _preferGallery = true;
+
+  List<Uint8List> get receivedFanartGallery {
+    final indices = _galleryReceived.keys.toList()..sort();
+    return [for (final i in indices) _galleryReceived[i]!];
+  }
+
+  // Register once per gallery, not once per slideshow tick. A new receiver
+  // receives the images ahead of time and controls its own slide clock.
+  void registerFanartGallery(String artist, List<Uint8List> gallery) {
+    final key = _prefetchArtistKey(artist);
+    if (key.isEmpty || gallery.length < 2) return;
+    if (_galleryArtist == key && identical(_gallerySource, gallery)) return;
+    _galleryArtist = key;
+    _gallerySource = gallery;
+    _gallerySlides = gallery.where((bytes) => bytes.isNotEmpty)
+        .take(maxLinkGallerySlides).toList(growable: false);
+    _gallerySent.clear();
+  }
+
+  Future<bool> _sendNextGallerySlide() async {
+    final socket = _socket, model = _model;
+    if (socket == null || model == null || !enabled || role != 'sender' ||
+        !_senderReceiverIdentityVerified || !model.active ||
+        _galleryArtist != _prefetchArtistKey(model.artist) ||
+        _lastTrack != '${model.title}|${model.artist}|${model.album}' ||
+        identical(_prefetchSendingSocket, socket)) return false;
+    if (!identical(_gallerySocket, socket)) {
+      _gallerySocket = socket;
+      _gallerySent.clear();
+    }
+    final artist = _galleryArtist;
+    final source = _gallerySlides;
+    for (var i = 0; i < source.length; i++) {
+      final bytes = source[i];
+      if (identical(_gallerySent[i], bytes)) continue;
+      _prefetchSendingSocket = socket;
+      try {
+        final transfer = await _imageTransferBytes(bytes);
+        if (transfer == null) {
+          // Skip unsupported slide sizes, not the rest of the gallery.
+          if (identical(source, _gallerySlides)) _gallerySent[i] = bytes;
+          return true;
+        }
+        final payload = await compute(_encodePreparedArtwork, <String, Object>{
+          'v': 2, 'kind': 'fanart_slide', 'artist': artist,
+          'index': i, 'art': transfer,
+        });
+        if (!identical(socket, _socket) || !identical(source, _gallerySlides) ||
+            artist != _prefetchArtistKey(_model?.artist ?? '')) return true;
+        socket.write('$payload\n');
+        await socket.flush();
+        if (identical(socket, _socket) && identical(source, _gallerySlides)) {
+          _gallerySent[i] = bytes;
+        }
+      } catch (error) {
+        debugPrint('VYBE Connect gallery transfer: $error');
+      } finally {
+        if (identical(_prefetchSendingSocket, socket)) _prefetchSendingSocket = null;
+      }
+      return true;
+    }
+    return false;
+  }
   String _artSentTrack = '';
   static String _prefetchArtistKey(String value) => value.trim().toLowerCase();
   static String _prefetchSongKey(String artist, String title) =>
@@ -132,6 +203,7 @@ class VybeLink extends ChangeNotifier {
   void _resetReceivedPrefetch() {
     _receivedPreparedFanart.clear();
     _receivedPreparedLogos.clear();
+    _galleryReceived.clear();
     _model?.resetLinkPrefetch();
     prefetchAssetsReceived = 0;
     prefetchTransferStatus = 'Waiting for prepared assets from phone';
@@ -141,7 +213,14 @@ class VybeLink extends ChangeNotifier {
 
   void _senderTick() {
     _send();
-    unawaited(_sendNextPreparedAsset());
+    // Interleave gallery preparation with upcoming-track assets. Only one
+    // large background transfer is active, even if the link is slow.
+    final galleryTurn = _preferGallery;
+    _preferGallery = !_preferGallery;
+    unawaited(() async {
+      if (galleryTurn && await _sendNextGallerySlide()) return;
+      await _sendNextPreparedAsset();
+    }());
   }
 
   Future<void> _sendNextPreparedAsset() async {
@@ -1860,6 +1939,7 @@ class VybeLink extends ChangeNotifier {
     _sentFanartArtist = ''; _currentSenderArtist = '';
     _sentFanartHash = 0; _fanartGeneration++;
     receivedFanart = null; receivedFanartArtist = '';
+    _galleryReceived.clear();
     receivedClearLogo = null; receivedClearLogoArtist = '';
     _sentClearLogoArtist = ''; _sentClearLogoHash = 0; ++_clearLogoGeneration;
     _encodingClearLogoArtist = ''; _encodingClearLogoHash = 0;
@@ -2625,6 +2705,7 @@ class VybeLink extends ChangeNotifier {
         final incomingArtist = data['artist'] is String ? (data['artist'] as String).trim() : '';
         final artistKey = _prefetchArtistKey(incomingArtist);
         if (incomingArtist != receivedFanartArtist) {
+          _galleryReceived.clear();
           receivedFanart = _receivedPreparedFanart.remove(artistKey);
           receivedFanartArtist = incomingArtist;
           final prepared = receivedFanart;
@@ -2702,6 +2783,18 @@ class VybeLink extends ChangeNotifier {
         _model?.applyLinkLyrics(track, parsed);
         lyricsReceived++;
         lyricsTransferStatus = 'Received ${parsed.length} synchronized lines';
+        notifyListeners();
+      } else if (data['kind'] == 'fanart_slide' && data['art'] is String &&
+          data['artist'] is String &&
+          _prefetchArtistKey(data['artist'] as String) == _prefetchArtistKey(receivedFanartArtist)) {
+        final index = (data['index'] as num?)?.toInt();
+        if (index == null || index < 0 || index >= maxLinkGallerySlides ||
+            receivedFanartArtist.isEmpty) return;
+        final bytes = base64Decode(data['art'] as String);
+        if (bytes.isEmpty || bytes.length > _maxTransferImageBytes ||
+            listEquals(_galleryReceived[index], bytes)) return;
+        _galleryReceived[index] = bytes;
+        unawaited(LinkArtistArtworkCache.saveSlide(receivedFanartArtist, index, bytes));
         notifyListeners();
       } else if (data['kind'] == 'fanart' && data['art'] is String &&
           data['artist'] is String &&

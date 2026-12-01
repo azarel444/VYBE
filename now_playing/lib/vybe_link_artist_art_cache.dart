@@ -75,6 +75,46 @@ class LinkArtistArtworkCache {
     await PortableMediaCache.put(kind, artist, bytes);
   }
 
+  // Gallery slots are separate from the canonical first artist image, so
+  // a complete received slideshow survives app restarts.
+  static Future<void> saveSlide(String artist, int index, Uint8List bytes) async {
+    if (index < 0 || index >= 10 || bytes.isEmpty ||
+        bytes.length > 6 * 1024 * 1024) return;
+    final key = '${artist.trim().toLowerCase()}:$index';
+    try {
+      final target = await _file(key, 'gallery');
+      if (target == null) return;
+      await target.parent.create(recursive: true);
+      final temp = File('${target.path}.${DateTime.now().microsecondsSinceEpoch}.writing');
+      await temp.writeAsBytes(bytes, flush: false);
+      await temp.rename(target.path);
+    } catch (error) {
+      debugPrint('VYBE gallery cache save: $error');
+    }
+    await PortableMediaCache.put('link_fanart_gallery', key, bytes);
+  }
+
+  static Future<List<Uint8List>> readSlides(String artist) async {
+    final result = <Uint8List>[];
+    if (artist.trim().isEmpty) return result;
+    for (var i = 0; i < 10; i++) {
+      final key = '${artist.trim().toLowerCase()}:$i';
+      Uint8List? bytes;
+      try {
+        final target = await _file(key, 'gallery');
+        if (target != null && await target.exists()) bytes = await target.readAsBytes();
+        bytes ??= await PortableMediaCache.get('link_fanart_gallery', key);
+      } catch (_) {}
+      if (bytes != null && bytes.isNotEmpty && bytes.length <= 6 * 1024 * 1024) {
+        result.add(bytes);
+      } else if (i >= result.length + 1) {
+        // Avoid a long series of storage reads for an uncached artist.
+        break;
+      }
+    }
+    return result;
+  }
+
   /// Returns only an updated image. Checking the file's metadata first avoids
   /// decoding the same image every time Drive polls for a new Connect packet.
   static Future<LinkArtistArtworkSnapshot?> readChanged(
