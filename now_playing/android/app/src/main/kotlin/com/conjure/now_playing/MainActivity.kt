@@ -1589,6 +1589,26 @@ open class MainActivity : FlutterActivity() {
         if (youtube) {
             map["youtubeArtworkKind"] = kind
             map["sourceMediaId"] = mediaId
+            fun thumbnailVideoId(raw: String?): String? {
+                if (raw.isNullOrBlank()) return null
+                return try {
+                    val uri = Uri.parse(raw)
+                    val parts = uri.pathSegments
+                    if (uri.host?.lowercase() in listOf("i.ytimg.com", "img.youtube.com") &&
+                        parts.size >= 2 && parts[0] in listOf("vi", "vi_webp", "an_webp") &&
+                        Regex("[A-Za-z0-9_-]{11}").matches(parts[1])) parts[1] else null
+                } catch (_: Exception) { null }
+            }
+            val activeItem = if ((st?.activeQueueItemId ?: -1L) >= 0L) {
+                try { c.queue?.firstOrNull { it.queueId == st?.activeQueueItemId } }
+                catch (_: Exception) { null }
+            } else null
+            map["sourceVideoId"] = thumbnailVideoId(activeItem?.description?.iconUri?.toString())
+                ?: thumbnailVideoId(md?.getString(MediaMetadata.METADATA_KEY_ART_URI))
+                ?: thumbnailVideoId(md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI))
+                ?: thumbnailVideoId(md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI))
+                ?: mediaId.takeIf { Regex("[A-Za-z0-9_-]{11}").matches(it) }
+                ?: ""
         }
         // Song/Video changes can retain the same display title.
         val key = "$title|$artist|$album|$duration" +

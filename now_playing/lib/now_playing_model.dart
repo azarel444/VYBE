@@ -746,6 +746,13 @@ class NowPlayingModel extends ChangeNotifier {
   String _sessionPlayerPackage = '';
   /// Original Android MediaSession package, never the embedded video player.
   String get sourcePlayerPackage => _sessionPlayerPackage;
+  String sourceVideoId = '';
+  bool get isLinkReceiver => _linkReceiverActive;
+  bool linkVideoPlaying = false;
+  int _linkVideoPositionMs = 0;
+  DateTime _linkVideoStamp = DateTime.now();
+  int get linkVideoPositionMs => _linkVideoPositionMs +
+      (linkVideoPlaying ? DateTime.now().difference(_linkVideoStamp).inMilliseconds : 0);
   // Keep the original MediaSession identity distinct from repaired UI tags.
   String sourceTrackTitle = '';
   String sourceTrackArtist = '';
@@ -1248,7 +1255,9 @@ class NowPlayingModel extends ChangeNotifier {
 
   void applyLinkMetadata({required String titleValue, required String artistValue,
       required String albumValue, required bool isPlaying, required bool isActive,
-      required int duration, required int position, Uint8List? artwork}) {
+      required int duration, required int position, Uint8List? artwork,
+      String remoteVideoId = '', bool remoteVideoPlaying = false,
+      int remoteVideoPosition = 0}) {
     if (!_linkReceiverActive) return;
 
     // The sender may briefly report an empty session while Android switches
@@ -1282,6 +1291,11 @@ class NowPlayingModel extends ChangeNotifier {
       lyrics = null; _lyricsToken++;
     }
     title = titleValue; artist = artistValue; album = albumValue;
+    sourceVideoId = RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(remoteVideoId)
+        ? remoteVideoId : '';
+    linkVideoPlaying = remoteVideoPlaying;
+    _linkVideoPositionMs = remoteVideoPosition < 0 ? 0 : remoteVideoPosition;
+    _linkVideoStamp = DateTime.now();
     active = isActive; playing = isPlaying;
     durationMs = duration; _posMs = position; _stamp = DateTime.now();
     _trackKey = key; _albumKey = '${artist.toLowerCase()}|${album.toLowerCase()}';
@@ -1399,6 +1413,9 @@ class NowPlayingModel extends ChangeNotifier {
     // MediaSession to an artistless Video version of the very same track.
     _rememberYtMusicSongRelease();
     _sessionPlayerPackage = (m['sourcePackage'] as String?) ?? '';
+    final incomingVideoId = m['sourceVideoId']?.toString() ?? '';
+    sourceVideoId = RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(incomingVideoId)
+        ? incomingVideoId : '';
     final rawTitle = (m['title'] as String?) ?? '';
     final rawArtist = (m['artist'] as String?) ?? '';
     final rawAlbum = (m['album'] as String?) ?? '';
@@ -1688,6 +1705,9 @@ class NowPlayingModel extends ChangeNotifier {
   void _clearAll() {
     sourceTrackTitle = '';
     sourceTrackArtist = '';
+    sourceVideoId = '';
+    linkVideoPlaying = false;
+    _linkVideoPositionMs = 0;
     _ytmArtworkKind = 'unknown';
     _ytmSourceMediaId = '';
     _ytmMatchedVideoToSongRelease = false;

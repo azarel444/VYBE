@@ -181,6 +181,22 @@ class VybeLink extends ChangeNotifier {
     return false;
   }
   String _artSentTrack = '';
+  String _embedTrack = '';
+  String _embedId = '';
+  bool _embedPlaying = false;
+  int _embedPosition = 0;
+  void publishVideoPlayback(String id, bool playing, int positionMs) {
+    final model = _model;
+    if (!enabled || role != 'sender' || model == null) return;
+    final track = '${model.title}|${model.artist}|${model.album}';
+    final valid = RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(id) ? id : '';
+    final changed = track != _embedTrack || valid != _embedId || playing != _embedPlaying;
+    _embedTrack = track;
+    _embedId = valid;
+    _embedPlaying = valid.isNotEmpty && playing;
+    _embedPosition = positionMs;
+    if (changed) _send();
+  }
   static String _prefetchArtistKey(String value) => value.trim().toLowerCase();
   static String _prefetchSongKey(String artist, String title) =>
       '${_prefetchArtistKey(artist)}|${title.trim().toLowerCase()}';
@@ -2347,7 +2363,11 @@ class VybeLink extends ChangeNotifier {
     // visualizer/album updates can notify many times per second and used to
     // generate a new JSON packet on every notification.
     final now = DateTime.now().millisecondsSinceEpoch;
-    final state = '${model.active}|${model.playing}';
+    final hasEmbed = _embedTrack == track && _embedId.isNotEmpty;
+    final videoId = hasEmbed ? _embedId : model.sourceVideoId;
+    final videoPlaying = hasEmbed ? _embedPlaying : model.playing;
+    final videoPosition = hasEmbed ? _embedPosition : model.positionMs;
+    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying';
     if (changed || state != _lastMetadataState ||
         now - _lastMetadataSentAt >= 2000) {
       final payload = jsonEncode({
@@ -2355,6 +2375,8 @@ class VybeLink extends ChangeNotifier {
         'title': model.title, 'artist': model.artist, 'album': model.album,
         'playing': model.playing, 'active': model.active,
         'duration': model.durationMs, 'position': model.positionMs,
+        'videoId': videoId, 'videoPlaying': videoPlaying,
+        'videoPosition': videoPosition,
       });
       if (payload != _lastPayload) {
         try {
@@ -2736,6 +2758,9 @@ class VybeLink extends ChangeNotifier {
           isActive: data['active'] == true,
           duration: (data['duration'] as num?)?.toInt() ?? 0,
           position: (data['position'] as num?)?.toInt() ?? 0,
+          remoteVideoId: data['videoId']?.toString() ?? '',
+          remoteVideoPlaying: data['videoPlaying'] == true,
+          remoteVideoPosition: (data['videoPosition'] as num?)?.toInt() ?? 0,
         );
         if (changed) notifyListeners();
       } else if (data['kind'] == 'prefetch' && track == lastReceivedTrack) {

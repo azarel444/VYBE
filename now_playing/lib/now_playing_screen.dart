@@ -993,6 +993,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     sourcePackage: model.sourcePlayerPackage,
                     sourceTrackTitle: model.sourceTrackTitle,
                     sourceTrackArtist: model.sourceTrackArtist,
+                    linkReceiver: model.isLinkReceiver,
+                    linkVideoId: model.sourceVideoId,
+                    linkVideoPlaying: model.linkVideoPlaying,
+                    linkVideoPositionMs: model.linkVideoPositionMs,
+                    onVideoState: (id, playing, position) {
+                      if (!widget.driveHost) {
+                        VybeLink.instance.publishVideoPlayback(id, playing, position);
+                      }
+                    },
+                    onNextSource: model.next,
+                    onPreviousSource: model.previous,
                     artwork: model.art?.bytes,
                     fallbackArtwork: model.art?.bytes,
                     fanart: _fanartBytes,

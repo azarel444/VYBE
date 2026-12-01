@@ -23,6 +23,13 @@ class MusicVideoTheme extends StatefulWidget {
   final String sourcePackage;
   final String sourceTrackTitle;
   final String sourceTrackArtist;
+  final bool linkReceiver;
+  final String linkVideoId;
+  final bool linkVideoPlaying;
+  final int linkVideoPositionMs;
+  final void Function(String, bool, int)? onVideoState;
+  final Future<void> Function()? onNextSource;
+  final Future<void> Function()? onPreviousSource;
   /// Catalog/release art, used only while an embedded music video is active.
   final Uint8List? artwork;
   /// Original art from the music player for fallback/album-only playback.
@@ -59,6 +66,13 @@ class MusicVideoTheme extends StatefulWidget {
     required this.sourcePackage,
     this.sourceTrackTitle = '',
     this.sourceTrackArtist = '',
+    this.linkReceiver = false,
+    this.linkVideoId = '',
+    this.linkVideoPlaying = false,
+    this.linkVideoPositionMs = 0,
+    this.onVideoState,
+    this.onNextSource,
+    this.onPreviousSource,
     required this.accent,
     required this.buildVinyl,
     required this.buildFallbackBackground,
@@ -244,6 +258,7 @@ class _MusicVideoThemeState extends State<MusicVideoTheme>
         _videoId = '';
         _position = 0;
         _duration = 0;
+        _publishVideoState();
         _scrubbing = false;
         _fallbackSeekPosition = null;
         // The next MediaSession track may already be playing externally.
@@ -273,6 +288,10 @@ class _MusicVideoThemeState extends State<MusicVideoTheme>
   // while the identity lookup runs. A missing verified video leaves the
   // existing full-screen VYBE artwork/vinyl composition in place.
   void _maybeAutoStart({bool sourceConfirmedPlaying = false}) {
+    if (widget.linkReceiver) {
+      _scheduleLinkedVideo();
+      return;
+    }
     if (!mounted || _disposed || _sourcePackage != _ytMusic ||
         (!widget.sourcePlaying && !sourceConfirmedPlaying) ||
         _title.isEmpty ||
@@ -300,6 +319,7 @@ class _MusicVideoThemeState extends State<MusicVideoTheme>
   /// a different video/queue ID without changing its displayed song title.
   /// Don't leave that track locked out after four delayed retries.
   Future<void> _checkVideoRecovery() async {
+    if (widget.linkReceiver) return;
     if (!mounted || _disposed || _recoveryProbeRunning || _inCall ||
         _busy || _advancing || _embedded || _sourcePackage != _ytMusic ||
         _title.isEmpty) return;
@@ -752,6 +772,7 @@ class _MusicVideoThemeState extends State<MusicVideoTheme>
   }
 
   Future<bool> _pauseSource() async {
+    if (widget.linkReceiver) return true;
     final result = await _sourceCommand('pause', _title);
     final confirmed = result?['paused'] == true || result?['alreadyPaused'] == true;
     if (result?['paused'] == true) _pausedSource = true;
@@ -763,6 +784,7 @@ class _MusicVideoThemeState extends State<MusicVideoTheme>
   }
 
   Future<void> _resumeSource() async {
+    if (widget.linkReceiver) return;
     if (!_pausedSource) return;
     _pausedSource = false;
     await _sourceCommand('resume', _title);
@@ -806,7 +828,10 @@ function onYouTubeIframeAPIReady() {
     cc_load_policy:0,iv_load_policy:3,disablekb:1,
     enablejsapi:1,origin:'$_origin'},
    events:{
-    onReady:function(){vybeEvent('ready','ok');},
+    onReady:function(){
+     ${widget.linkReceiver ? 'vybePlayer.mute();' : ''}
+     vybeEvent('ready','ok');
+    },
     onStateChange:function(e){
      // Explicitly stopping a prior video must not advance the playlist.
      if(vybeStopping)return;
@@ -829,6 +854,62 @@ document.head.appendChild(tag);
 </script></body></html>
 ''';
 
+  bool _linkVideoScheduled = false;
+  String _linkFailedVideo = '';
+  String _linkAttemptTrack = '';
+  bool? _lastLinkPlay;
+  DateTime _lastLinkSeek = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _publishVideoState() {
+    if (widget.linkReceiver) return;
+    widget.onVideoState?.call(_embedded ? _videoId : '',
+        _embedded && _videoPlaying, (_position * 1000).round());
+  }
+
+  void _scheduleLinkedVideo() {
+    if (!mounted || _disposed || _linkVideoScheduled) return;
+    _linkVideoScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _linkVideoScheduled = false;
+      if (!mounted || _disposed || !widget.linkReceiver) return;
+      unawaited(_syncLinkedVideo());
+    });
+  }
+
+  Future<void> _syncLinkedVideo() async {
+    final id = _validId(widget.linkVideoId);
+    final track = _songKey;
+    if (track != _linkAttemptTrack) {
+      _linkAttemptTrack = track;
+      _linkFailedVideo = '';
+    }
+    if (id.isEmpty) {
+      if (_embedded) await _fallback('');
+      return;
+    }
+    if (id == _linkFailedVideo) return;
+    if (!_embedded || _videoId != id) {
+      if (!widget.linkVideoPlaying || _inCall) return;
+      _lastLinkPlay = null;
+      _lastLinkSeek = DateTime.fromMillisecondsSinceEpoch(0);
+      await _loadVideo(id);
+      return;
+    }
+    if (!_ready) return;
+    final shouldPlay = widget.linkVideoPlaying && !_inCall;
+    if (_lastLinkPlay != shouldPlay) {
+      _lastLinkPlay = shouldPlay;
+      await _send(shouldPlay ? 'window.vybePlay && window.vybePlay();'
+          : 'window.vybePause && window.vybePause();');
+    }
+    final target = widget.linkVideoPositionMs / 1000.0;
+    if ((target - _position).abs() > 3 &&
+        DateTime.now().difference(_lastLinkSeek).inSeconds >= 5) {
+      _lastLinkSeek = DateTime.now();
+      await _send('window.vybeSeek && window.vybeSeek(${target.toStringAsFixed(3)});');
+    }
+  }
+
   Future<void> _loadVideo(String id) async {
     if (!mounted) return;
     final session = ++_embedSession;
@@ -847,6 +928,7 @@ document.head.appendChild(tag);
       _seekPreview = 0;
       _status = 'Loading verified music video…';
     });
+    _publishVideoState();
     try {
       await _web.loadHtmlString(_iframe(id, session), baseUrl: '$_origin/');
     } catch (error) {
@@ -898,6 +980,10 @@ document.head.appendChild(tag);
   }
 
   Future<void> _beginVideo() async {
+    if (widget.linkReceiver) {
+      _scheduleLinkedVideo();
+      return;
+    }
     if (_busy || _advancing || _inCall || _title.isEmpty) return;
     if (_embedded && _ready) {
       if (await _pauseSource()) {
@@ -962,10 +1048,12 @@ document.head.appendChild(tag);
     await _send('window.vybeStop && window.vybeStop();');
     if (!mounted || token != _generation) return;
     setState(() {
+      if (widget.linkReceiver && reason.isNotEmpty) _linkFailedVideo = _videoId;
       _embedded = false;
       _ready = false;
       _status = reason;
     });
+    _publishVideoState();
     await _resumeSource();
   }
 
@@ -978,7 +1066,11 @@ document.head.appendChild(tag);
       final detail = value['detail']?.toString() ?? '';
       if (type == 'ready') {
         _ready = true;
-        if (_playWhenReady && !_inCall) {
+        if (widget.linkReceiver) {
+          _playWhenReady = false;
+          _lastLinkPlay = null;
+          unawaited(_syncLinkedVideo());
+        } else if (_playWhenReady && !_inCall) {
           _playWhenReady = false;
           unawaited(_send('window.vybePlay && window.vybePlay();'));
         }
@@ -996,10 +1088,11 @@ document.head.appendChild(tag);
           _videoPlaying = false;
           if (!_videoStartupVerified) _continuousVideoPlaySince = null;
           widget.onVideoPlaybackChanged(false);
-          if (detail == 'Ended' && !_advancing) unawaited(_advance());
+          if (detail == 'Ended' && !_advancing && !widget.linkReceiver) unawaited(_advance());
         }
         setState(() => _status = detail == 'Playing'
             ? 'Music video playing' : 'Video: ' + detail);
+        _publishVideoState();
       } else if (type == 'progress') {
         final parts = detail.split(',');
         if (parts.length == 2) {
@@ -1024,6 +1117,7 @@ document.head.appendChild(tag);
               _position = current;
             }
           });
+          _publishVideoState();
         }
       } else if (type == 'error') {
         final message = detail == '101' || detail == '150'
@@ -1038,6 +1132,11 @@ document.head.appendChild(tag);
   /// immediately and observe the next MediaSession song in parallel instead
   /// of holding the previous WebView and a "looking up" screen for seconds.
   Future<void> _advance({bool previous = false}) async {
+    if (widget.linkReceiver) {
+      final action = previous ? widget.onPreviousSource : widget.onNextSource;
+      if (action != null) await action();
+      return;
+    }
     // User-initiated skip takes priority even while an async video lookup
     // is in progress. Bump _generation to invalidate that stale lookup.
     if (_advancing || _inCall || _sourcePackage.isEmpty) return;
@@ -1176,6 +1275,10 @@ document.head.appendChild(tag);
   /// The same mockup slider also seeks source audio when no verified video
   /// exists, instead of becoming a decorative, dead control.
   Future<void> _seekPlayback(double seconds) async {
+    if (widget.linkReceiver) {
+      await widget.onSeekSource((seconds * 1000).round());
+      return;
+    }
     if (_embedded) {
       await _seekVideo(seconds);
       return;
@@ -1194,6 +1297,10 @@ document.head.appendChild(tag);
   }
 
   Future<void> _togglePlay() async {
+    if (widget.linkReceiver) {
+      await widget.onSourcePlayPause();
+      return;
+    }
     if (!_embedded) {
       await widget.onSourcePlayPause();
       return;
@@ -1690,6 +1797,7 @@ document.head.appendChild(tag);
     _videoRetryTimer?.cancel();
     unawaited(_send('window.vybeStop && window.vybeStop();'));
     widget.onVideoPlaybackChanged(false);
+    if (!widget.linkReceiver) widget.onVideoState?.call('', false, 0);
     if (!_inCall) unawaited(_resumeSource());
     super.dispose();
   }
