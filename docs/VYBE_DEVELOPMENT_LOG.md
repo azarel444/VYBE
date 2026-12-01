@@ -1,0 +1,144 @@
+# VYBE development log
+
+**Living project record v1 — December 1, 2026**  
+Repository: [azarel444/VYBE](https://github.com/azarel444/VYBE)  
+Active APK branch: `vybe/phone-hosted-direct-20261127`, not stale default main.  
+Snapshot: [build #944](https://github.com/azarel444/VYBE/actions/runs/46697545784), CI success, [c1be3c957](https://github.com/azarel444/VYBE/commit/c1be3c957f5c090e2ddded0b4ad184ea65952009).
+
+## Read this first
+
+This is a decision and test record, not a marketing changelog. Read before making architectural changes or modifying established features. Companion [commit index](VYBE_COMMIT_INDEX.md) records all 1,209 commits reachable from the active branch at this snapshot, including merged history. [Build index](VYBE_BUILD_INDEX.md) records 953 visible GitHub Actions runs across branches. These indexes are snapshots, not live listings.
+
+Evidence labels: **USER TEST** = user-reported behavior on hardware; **CODE/CI** = source change or passing build, not device verification; **DECISION** = user requirement or agreed direction; **OPEN** = unresolved or unverified. Never mark a feature fixed on compilation alone. Earlier conversation evidence was recovered via targeted historical retrieval, not an exhaustive transcript export. Exact dates/build associations are left unknown when not established. Git dates and quoted timestamps below are UTC unless indicated.
+
+## Product requirements and architecture boundaries
+
+- Android-wide Now Playing presentation/overlay, not an ATOTO-specific app or replacement music library. Phones, Android head units, external displays, portrait and landscape. S23+ is modern-device test target; ATOTO A5L is weak-hardware stress case, not quality target. Wired DeX 1600×900 is another environment.
+- Existing Android MediaSession integration: YouTube Music, Musicolet, Samsung Music, BlackPlayer, Spotify and other compatible players. Preserve verified player-provided artwork, never substitute mismatched releases.
+- Auto-launch on intentional music playback/skip according to settings, not natural track progression while texting/emailing; navigation audio must not trigger launch. Spoken directions should not remove visible VYBE. Respect navigation-aware suppression.
+- Independent theme customization and per-orientation settings where applicable; clearlogos default on, artist text fallback. Artist largest, song next, album smallest; long titles scroll with edge fades. Preserve approved layouts and source-app tap behavior.
+- GPU effects should match their names (vortex, light trails, photographic bokeh etc.) and originate from correct artwork geometry. Do not lower selected quality to accommodate A5L or change unrelated approved design. Animated-background speed and artwork motion independently adjustable.
+- Artwork: local art takes priority when available; local fanart unlimited, online gallery cap 10; default slideshow 10 seconds and no immediate repeats. Local names: artistnamefanart.jpg, artistnamefanart2.jpg, artistnameclearlogo.png, normalization for punctuation/accents. Source cover first, then cache/exact fallback. MusicBrainz, Cover Art Archive, Fanart.tv; Apple lookup removed. No wrong art to fill a slot.
+- Connect transports song info, album artwork, artist backgrounds/logos and synchronized lyrics over local network. Android Bluetooth audio remains separate. No screen-sharing/MediaProjection permissions for routine Connect.
+- Pricing direction (not verified release status): initial one-time Pro $9.99, limited free themes, 14-day beta, free Pro for testers. VYBE Setter accepted as integrated Pro scanner/pre-download feature rather than a separate app/license (Nov 17); implementation/release not established.
+
+## Timeline
+
+| Date | Milestone and evidence |
+|---|---|
+| Oct 5 | **CODE:** Repository created; earliest reachable commit Oct 5. Actual inception may predate repository. |
+| Oct 7–12 | **DECISION:** Neon/cinematic responsive Now Playing themes, lyrics, automatic launch, night mode, burn-in protection and navigation. FX direction: reuse audio pipeline and album backdrop; modular effects and device tests. |
+| Oct 8–10 | **DECISION/USER TEST:** Navigation audio must not trigger VYBE. Bluetooth Music launched VYBE with metadata but no album art; internet-related tests pending. |
+| Oct 19 | **USER TEST:** Some Spotify/YT Music covers missing despite source-app art; Depeche Mode and Tears for Fears fanart missing. Artwork matching expanded; device verification not established. |
+| Oct 21–24 | **CODE:** Cinematic/Editorial registration, typography, waveform, fanart-first backgrounds, theme layouts and onboarding revised. |
+| Oct 25–26 | **USER TEST:** Wireless Connect metadata and fanart working; Nothing Playing loop resolved, per-theme customization persisted. S23+ handled demanding effects. Natural track progression while texting/emailing did not launch VYBE; selecting/skipping did. [Foreground lifecycle change](https://github.com/azarel444/VYBE/commit/10add98a1d3a3a132e91e3096539f5b7b43080e1). |
+| Oct 31 | **USER TEST:** Music-folder onboarding and scanner progress worked on both devices. Wi-Fi off still showed Connected until manual reconnect/refresh; auto-reconnect not verified. **DECISION:** Receiver's local artwork must outrank transferred/online images; local gallery cycles. HTTP fanart errors previously required skip away/back. |
+| Nov 1–4 | **CODE/USER TEST:** Drive Maps PiP regression on returning to VYBE (not entering Maps); builds 454–457 attempted recovery. Nov 4 user disabled Maps PiP via settings shortcut and Drive worked; shortcut easy to miss. Lyrics restricted to Typo; Musicolet test lacked lyrics while YT Music supplied them. LRCLIB retries/validation added, not proof of successful local-player lookup. |
+| Nov 6–8 | **CODE/DECISION:** Riot typography, theme gallery, phone/head-unit onboarding roles; normal setup must discover/pair/reconnect without IP entry. Original Wi-Fi Direct group head-unit-owned, phone initiates TCP. |
+| Nov 9 | **USER TEST:** Disturbed after reinstall/reselect folder still had 8–9s fanart/logo delay and background flash. Cache-first changes not proven. [Signed FNV filename bug fix](https://github.com/azarel444/VYBE/commit/8ea33f502). |
+| Nov 10–11 | **USER TEST:** #640 improved blurred album backdrop and Tommy Trash fanart/logo found; missing remix cover tolerated. **CODE:** Separate cache chooser, source cover priority, artist matching, Drive Connect artwork sharing, native-resolution fanart. |
+| Nov 12–16 | **USER TEST:** Experimental Wi-Fi audio PCM/AAC, later UDP/RTP briefly played but stuttered/buffered/stopped. #670 unusable; #671/672 attempts not stable. Pairing/reconnect cycles. USB tethering unsuccessful on user's devices. **DECISION:** Remove audio capture/streaming and projection prompts, retain metadata/artwork and Bluetooth. [Removal](https://github.com/azarel444/VYBE/commit/d9e7513995aacd2773135d768c0043f4dfd63799). |
+| Nov 16–18 | **CODE:** Synced lyrics through Connect, Typo, Coverflow actual queue/history, high-resolution queue art, prefetch, floor perspective/FX depth. No invented future tracks. Setter direction accepted Nov 17, not established as released. |
+| Nov 19–22 | **CODE/USER TEST:** Music Video added, official local YouTube embed and source handoff; repeated transition fixes, original song cover pairing, approved fades/portrait and landscape design, startup poster suppression. See dedicated record below. |
+| Nov 20 | **CODE:** Full #851 source lineage verification restored; permanent release signing and certificate verification before artifact. [Signing commit](https://github.com/azarel444/VYBE/commit/6c4c13d55d512b5dde670b12c479ad3786c3b9aa). Preserve signing key; never log credentials. |
+| Nov 22–24 | **CODE/DECISION:** GPU FX rewritten with artwork origin, vortex, trails, bokeh, rays, beat sync; Riot-only typography/spacing editor, approved optical corrections and material variations. Coverflow FX between center and side artwork. |
+| Nov 26–27 | **USER TEST:** Failed/disconnected pairing became unrecoverable without reinstalling both apps. **CODE:** Reset/Forget/recovery then reversed Wi-Fi Direct ownership. #931 before switch, #932 after. User reported easier pairing after reversal; no recovered confirmation of simultaneous video-over-Connect. |
+| Nov 29–30 | **CODE/USER TEST:** #937 BigFan alignment; #938 upcoming-art transfer; #939 FX rendering changes; phone freezing reported. #940 serialized prefetch and coalesced retries, off-isolate encoding and route changes. #941 cache write/restore and queue listener. Actual freeze/cache/prefetch resolution not established. |
+| Dec 1 | **USER TEST:** Head-unit fanart rotation irregular (10s to ~1 min), phone correct. #942 receiver-local slideshow/cache. User reports Music Video displays only art on head unit while phone plays video. #943 attempted video-ID/state/receiver embed; explicitly failed user test. #944 adds diagnostics and bounded startup recovery, CI success only. Video problem remains open. |
+
+## Connect: exact architecture switch
+
+Original through #931: head unit owns Wi-Fi Direct group and accepts TCP connection from phone. New #932 onward: phone owns group and TCP listener; head unit dials, verifies phone_hello, replies with receiver hello. Phone remains metadata/art sender; head unit receiver. Connection establishment and identity handling changed, not proof of shared internet.
+
+[Pre-switch #931](https://github.com/azarel444/VYBE/actions/runs/46046745830) · [Post-switch #932](https://github.com/azarel444/VYBE/actions/runs/46052795465) · [Exact switch commit](https://github.com/azarel444/VYBE/commit/e145d6ec44a8fbd285b06a0963198017becc39f7).
+
+Music Video renderer, Now Playing model, screen and MainActivity source blobs identical across switch; vybe_link.dart changed 849 lines. Both versions' metadata packets carried title/artist/album, playing/active, duration/position; neither had video-ID or actual video stream packet. Wi-Fi Direct establishes peer network, not automatically an internet route. Hotspot/LAN may permit both internet and Connect if supported; on user's A5L hotspot and Wi-Fi Direct cannot coexist with Bluetooth in tested configuration. Do not infer internet from connected TCP.
+
+Preserve identity verification, saved pairing, reset/forget, no stale retry loops, normal no-IP setup. Test fresh pair, reconnection, background/foreground, network loss and failure recovery without reinstall.
+
+## Music Video: confirmed history versus current issue
+
+Original source implementation: official YouTube iframe/WebView on displaying device, verified current YouTube Music MediaSession ID, pause local source for video audio handoff, recover audio on fallback, next/previous handling, preserve original album art distinct from video thumbnail. No raw video saved or sent through Connect in original code. [Initial renderer](https://github.com/azarel444/VYBE/commit/ef4af8252) · [Native handoff](https://github.com/azarel444/VYBE/commit/0e2867973) · [Startup poster suppression](https://github.com/azarel444/VYBE/commit/b7cc3c36afe8ff0fe407421662c90ddf3a3c1f59).
+
+Recovered direct user statements:
+- Nov 20, 19:45 UTC: “the atoto cant load anything from internet if its connected to wifi direct and buetooth. It would have to connect to hotspot from the phone and it cant do both”
+- Nov 20, 19:56 UTC: “You couldnt get anything to send over wifi direct without all those redicilous screen sharing steps so if that shit would be needed its a waste of time”
+- Nov 21, 18:07 UTC: “This one started with that black and white placeholder and then loaded thr video it was unstable for about 10 seconds the played stable”
+- Nov 21, 21:12 UTC: “It only struggles when its doing it through s network.”
+- Recovered Nov 21 test context identifies hotspot for successful head-unit video. Simultaneous Connect status was not established. Earlier discussions contemplated device-only video, since user rejected projection workflow and did not want hotspot dependence due to plan limits.
+- Dec 1: user says phone video plays but head unit never even attempts to load it, only album art. #943 did not fix. User recalls it previously worked through Connect; available history does not establish a successful raw stream or simultaneous Wi-Fi Direct video test.
+
+**OPEN:** #943 added video-ID/state/position transfer and muted receiver-local YouTube embed, NOT video transport. #944 exposes video-ID, receiver status and YouTube connectivity diagnostics. These are new attempts, not a proven restoration of old streaming. Verify exact network mode, phone ID/state, received ID, playback trigger and head-unit internet separately before changing architecture again. Do not claim prior stream success or present internet requirement as new user approval. No screen sharing.
+
+## Cache and prefetch contract
+
+Independent persistent cache location (not tied to removable music drive). Cache-first current artwork, preserve valid player cover, local/exact online fallback. Avoid repeated downloads; local artwork on receiver wins. Canonical portable cache uses hashed .bin filenames; scanner counts jpg/jpeg/png/webp, so zero scanned images does not prove zero cache files. Verify actual writes/readback and folder access, not just code. User repeatedly reported slow loads and empty cache folder.
+
+Prefetch real positive upcoming queue slots only; shuffle prediction depends on what player exposes. Prepare future album cover, fanart and logo on phone, send before transition, receiver saves/restores promptly. Current artwork stays responsive; bound and serialize work, do not starve video/UI. #941 implements persistence and queue updates, #942 prepares up to ten transferred gallery images and receiver timer; manually installed galleries unlimited. Both require device validation. Receiver should rotate every configured 10 seconds once multiple slides available, without relying on new packet per slide.
+
+## Theme/design register
+
+These are requested behaviors, not verified completion claims.
+
+| Area | Preserve or verify |
+|---|---|
+| Muzine | Artist/logo above song/album; center side group, portrait credits above artwork; align album/record top and progress; cover tap opens source. |
+| Focused | Artist prominent, eliminate side gap, correct portrait scale; retain waveform/visualizer. |
+| Side-by-Side / Edge-to-Edge | Center information, no unwanted right gap, true edge-to-edge without grey margins. |
+| Orbit | Correct preview mapping; portrait bottom fade. |
+| Typo | Lyrics only in lyric themes; lyric tap opens source; FX origin matches actual background. |
+| Drive | Info below navigation, dynamic colors, square cover, Connect artwork, Maps return behavior. |
+| BigFan / Fan | Center credits, wider faded text, aligned cover/title. |
+| Editorial / Cinematic | Dark monochrome backing, colored divider, waveform from divider. |
+| Diagonal | Dark monochrome panel; portrait centered wide metadata, logo above album, fade over art/background. |
+| Coverflow | Actual queue/history, angled side art slides under center, deep shadows, darker smaller sides, floor/horizon, center stroke/glow, high-res side covers, no duplicate previous sleeve, FX between depth planes, no progress bar. |
+| Record Cut | Darker inner circle, no vertical seam. |
+| Music Video | Approved fades, portrait sleeve without record, landscape sleeve/record, actual song cover not video thumbnail; fanart fallback uses shared artwork settings. |
+| Riot / FX | Riot-only spacing editor across glyphs, preserve approved kerning/licensing choice; distinct GPU materials, artwork-derived colors, adjustable motion and light rays; smooth FX library navigation. |
+
+## Current build matrix
+
+| Build | CI | Device evidence |
+|---|---|---|
+| [#937](https://github.com/azarel444/VYBE/actions/runs/46311128240) | Success | Candidate comparison baseline before recent prefetch/FX changes, not proven full baseline. |
+| [#938](https://github.com/azarel444/VYBE/actions/runs/46461966212) | Success | Upcoming artwork transfer/priority changes; not proven ahead-of-track delivery. |
+| [#939](https://github.com/azarel444/VYBE/actions/runs/46474124168) | Success | Freezing reported in this development period. |
+| [#940](https://github.com/azarel444/VYBE/actions/runs/46488265076) | Success | Stability patch; validation incomplete. |
+| [#941](https://github.com/azarel444/VYBE/actions/runs/46498684719) | Success | Cache/queue patch; no confirmed device pass. |
+| [#942](https://github.com/azarel444/VYBE/actions/runs/46672154653) | Success | Gallery/timer change; consistency unverified. Video failure subsequently reported. |
+| [#943](https://github.com/azarel444/VYBE/actions/runs/46694147827) | Success | User says video still absent. |
+| [#944](https://github.com/azarel444/VYBE/actions/runs/46697545784) | Success | Video diagnostics; latest device outcome unresolved. |
+
+## Regression gates
+
+For each test record build/SHA, device, player, network mode, settings, steps and actual outcome. Do not replace older proven behavior without comparing exact source and test evidence.
+
+- Connect: first pair, auto/manual reconnect, failure recovery, background/foreground, local artwork precedence; metadata/art/lyrics changes, no reinstall.
+- Music Video: standalone phone, standalone head unit with internet, Connect separately by transport; verified embeddable video, next/previous, fallback, song cover, no duplicate audio; independently check ID, trigger, internet. Do not claim Wi-Fi Direct video stream without a passing test.
+- Cache: actual directory/write/readback, repeat after restart/reinstall with permission, load times, local scan vs portable cache distinction. Real queue prefetch on both devices before skip, shuffle when exposed; 10-second local gallery rotation and saved slides.
+- Stability: normal playback, multiple FX and FX gallery, theme/orientation/settings routes; no force-close or reduced quality.
+- Layout: approved typography, logo and cover fallback, transitions, color and navigation; preserve prior fixes.
+- Release: exact active branch, correct APK lineage, permanent signed update installs over previous without reset; device confirmation before marking complete.
+
+## Update template
+
+Append dated entries for substantive changes, and preserve failed attempts.
+
+```
+Date / UTC:
+Build / run URL / commit / branch:
+Requested change:
+Previously working behavior and constraints:
+Implementation (files, rationale):
+CI result:
+Device test (device, player, connection mode, steps):
+Actual result: PASS / FAIL / PARTIAL / NOT TESTED
+Regressions or limitations:
+Follow-up / rollback reference:
+```
+
+Use this file across future conversations. Keep test-confirmed, code-only, failed, and planned work distinct. Correct unsupported earlier conclusions transparently. A passed build is not a passed device test.
+
+## Coverage
+
+GitHub active-lineage snapshot: 1,209 unique reachable commits from October 5 through December 1. Includes merged history, not disconnected experimental-branch-only commits. Repository-wide workflow index: 953 unique runs (API total 953); success 841, failure 111, cancelled 1. Build numbers not interchangeable with commits or actual installed APKs. Narrative based on recovered historical conversations and GitHub source/history, including present conversation. Complete chat export was not available; more historical user tests can be appended when retrieved. This is a starting baseline, not a claim of exhaustive conversation coverage.
