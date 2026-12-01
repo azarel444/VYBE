@@ -997,6 +997,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     linkVideoId: model.sourceVideoId,
                     linkVideoPlaying: model.linkVideoPlaying,
                     linkVideoPositionMs: model.linkVideoPositionMs,
+                    onLinkVideoStatus: (id, state) {
+                      // Reporting from a widget update must never synchronously
+                      // rebuild its parent during the same frame.
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) VybeLink.instance.reportVideoReceiver(id, state);
+                      });
+                    },
                     onVideoState: (id, playing, position) {
                       if (!widget.driveHost) {
                         VybeLink.instance.publishVideoPlayback(id, playing, position);

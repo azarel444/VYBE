@@ -28,6 +28,7 @@ class MusicVideoTheme extends StatefulWidget {
   final bool linkVideoPlaying;
   final int linkVideoPositionMs;
   final void Function(String, bool, int)? onVideoState;
+  final void Function(String, String)? onLinkVideoStatus;
   final Future<void> Function()? onNextSource;
   final Future<void> Function()? onPreviousSource;
   /// Catalog/release art, used only while an embedded music video is active.
@@ -71,6 +72,7 @@ class MusicVideoTheme extends StatefulWidget {
     this.linkVideoPlaying = false,
     this.linkVideoPositionMs = 0,
     this.onVideoState,
+    this.onLinkVideoStatus,
     this.onNextSource,
     this.onPreviousSource,
     required this.accent,
@@ -856,6 +858,13 @@ document.head.appendChild(tag);
 
   bool _linkVideoScheduled = false;
   String _linkFailedVideo = '';
+  int _linkVideoFailures = 0;
+  DateTime _linkRetryAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _linkLoadingAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _reportLinkVideo(String id, String status) {
+    if (widget.linkReceiver) widget.onLinkVideoStatus?.call(id, status);
+  }
   String _linkAttemptTrack = '';
   bool? _lastLinkPlay;
   DateTime _lastLinkSeek = DateTime.fromMillisecondsSinceEpoch(0);
@@ -882,20 +891,37 @@ document.head.appendChild(tag);
     if (track != _linkAttemptTrack) {
       _linkAttemptTrack = track;
       _linkFailedVideo = '';
+      _linkVideoFailures = 0;
+      _linkRetryAt = DateTime.fromMillisecondsSinceEpoch(0);
     }
     if (id.isEmpty) {
+      _reportLinkVideo('', 'Waiting for phone video identity');
       if (_embedded) await _fallback('');
       return;
     }
-    if (id == _linkFailedVideo) return;
+    if (_linkFailedVideo.isNotEmpty && id != _linkFailedVideo) {
+      _linkFailedVideo = '';
+      _linkVideoFailures = 0;
+    }
+    if (id == _linkFailedVideo &&
+        (_linkVideoFailures >= 3 || DateTime.now().isBefore(_linkRetryAt))) return;
     if (!_embedded || _videoId != id) {
-      if (!widget.linkVideoPlaying || _inCall) return;
+      if (!widget.linkVideoPlaying || _inCall) {
+        _reportLinkVideo(id, 'Video identity received; waiting for playback');
+        return;
+      }
       _lastLinkPlay = null;
       _lastLinkSeek = DateTime.fromMillisecondsSinceEpoch(0);
       await _loadVideo(id);
       return;
     }
-    if (!_ready) return;
+    if (!_ready || (!_videoStartupVerified && widget.linkVideoPlaying && !_inCall)) {
+      if (DateTime.now().difference(_linkLoadingAt).inSeconds >= 25) {
+        await _fallback('Video startup timed out; check head-unit internet');
+        return;
+      }
+      if (!_ready) return;
+    }
     final shouldPlay = widget.linkVideoPlaying && !_inCall;
     if (_lastLinkPlay != shouldPlay) {
       _lastLinkPlay = shouldPlay;
@@ -929,6 +955,8 @@ document.head.appendChild(tag);
       _status = 'Loading verified music video…';
     });
     _publishVideoState();
+    _linkLoadingAt = DateTime.now();
+    _reportLinkVideo(id, 'Opening YouTube player');
     try {
       await _web.loadHtmlString(_iframe(id, session), baseUrl: '$_origin/');
     } catch (error) {
@@ -1048,12 +1076,18 @@ document.head.appendChild(tag);
     await _send('window.vybeStop && window.vybeStop();');
     if (!mounted || token != _generation) return;
     setState(() {
-      if (widget.linkReceiver && reason.isNotEmpty) _linkFailedVideo = _videoId;
+      if (widget.linkReceiver && reason.isNotEmpty) {
+        _linkFailedVideo = _videoId;
+        _linkVideoFailures++;
+        if (reason.contains('does not allow embedding')) _linkVideoFailures = 3;
+        _linkRetryAt = DateTime.now().add(const Duration(seconds: 8));
+      }
       _embedded = false;
       _ready = false;
       _status = reason;
     });
     _publishVideoState();
+    if (reason.isNotEmpty) _reportLinkVideo(_videoId, reason);
     await _resumeSource();
   }
 
@@ -1066,6 +1100,7 @@ document.head.appendChild(tag);
       final detail = value['detail']?.toString() ?? '';
       if (type == 'ready') {
         _ready = true;
+        _reportLinkVideo(_videoId, 'YouTube player ready');
         if (widget.linkReceiver) {
           _playWhenReady = false;
           _lastLinkPlay = null;
@@ -1118,6 +1153,11 @@ document.head.appendChild(tag);
             }
           });
           _publishVideoState();
+          if (_videoStartupVerified) {
+            _linkFailedVideo = '';
+            _linkVideoFailures = 0;
+            _reportLinkVideo(_videoId, 'Video playing and advancing');
+          }
         }
       } else if (type == 'error') {
         final message = detail == '101' || detail == '150'

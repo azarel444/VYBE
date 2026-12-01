@@ -224,6 +224,13 @@ class _VybeLinkSettingsState extends State<VybeLinkSettings> {
                 Text('Network / artwork errors: ${link.artworkErrors}'),
                 Text('Last track: ${link.lastReceivedTrack}'),
                 Text('Artwork: ${link.artworkStatus}'),
+                Text('Music video ID: ${link.videoLinkStatus}'),
+                Text('Head-unit player: ${link.videoReceiverStatus}'),
+                Text('YouTube internet: ${link.videoInternetStatus}'),
+                OutlinedButton(
+                  onPressed: () => link.checkVideoInternet(),
+                  child: const Text('Test YouTube connection on this device'),
+                ),
                 Text('Smart Prefetch: ${link.prefetchTransferStatus}'),
                 if (headUnit) ...[
                   Text('Prepared assets received: ${link.prefetchAssetsReceived}'),

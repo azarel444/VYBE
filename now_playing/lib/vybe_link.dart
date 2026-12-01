@@ -181,6 +181,55 @@ class VybeLink extends ChangeNotifier {
     return false;
   }
   String _artSentTrack = '';
+  String videoLinkStatus = 'No video metadata sent or received';
+  String videoReceiverStatus = 'No head-unit video report';
+  String videoInternetStatus = 'Not checked';
+  bool _checkingVideoInternet = false;
+
+  Future<void> checkVideoInternet() async {
+    if (_checkingVideoInternet) return;
+    _checkingVideoInternet = true;
+    videoInternetStatus = 'Checking YouTube from this device…';
+    notifyListeners();
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final request = await client.getUrl(Uri.parse('https://www.youtube.com/iframe_api'))
+          .timeout(const Duration(seconds: 7));
+      final response = await request.close().timeout(const Duration(seconds: 7));
+      final status = response.statusCode;
+      await response.drain<void>().timeout(const Duration(seconds: 7));
+      videoInternetStatus = status == 200
+          ? 'YouTube iframe API reachable (HTTP 200)'
+          : 'YouTube returned HTTP $status';
+    } catch (error) {
+      videoInternetStatus = 'YouTube unreachable: $error';
+    } finally {
+      client.close(force: true);
+      _checkingVideoInternet = false;
+      notifyListeners();
+    }
+  }
+
+  void reportVideoReceiver(String id, String state) {
+    if (!enabled || role != 'receiver') return;
+    final message = '${id.isEmpty ? "No video ID" : id}: $state';
+    if (message == videoReceiverStatus) return;
+    videoReceiverStatus = message;
+    try {
+      _socket?.writeln(jsonEncode({'v': 2, 'kind': 'video_status',
+        'track': lastReceivedTrack, 'status': message}));
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  void _readVideoReport(Map data) {
+    if (data['track'] != _lastTrack) return;
+    final message = data['status']?.toString() ?? '';
+    if (message.isEmpty || message.length > 500 || message == videoReceiverStatus) return;
+    videoReceiverStatus = message;
+    notifyListeners();
+  }
+
   String _embedTrack = '';
   String _embedId = '';
   bool _embedPlaying = false;
@@ -1039,6 +1088,8 @@ class VybeLink extends ChangeNotifier {
         }
         if (data['kind'] == 'ping') {
           peer.writeln(jsonEncode({'v': 2, 'kind': 'pong'}));
+        } else if (data['kind'] == 'video_status') {
+          _readVideoReport(data);
         } else if (data['kind'] == 'clearlogo_ack' &&
             data['artist'] == _sentClearLogoArtist && data['hash'] == _sentClearLogoHash) {
           _clearLogoAckTimer?.cancel(); _clearLogoAckTimer = null;
@@ -2211,6 +2262,10 @@ class VybeLink extends ChangeNotifier {
         if (data is! Map || data['v'] != 2) return;
         _lastPeerResponse = DateTime.now().millisecondsSinceEpoch;
         if (data['kind'] == 'ping') { peer.writeln(jsonEncode({'v': 2, 'kind': 'pong'})); return; }
+        if (data['kind'] == 'video_status') {
+          if (_senderReceiverIdentityVerified) _readVideoReport(data);
+          return;
+        }
         if (data['kind'] == 'clearlogo_ack') {
           if (data['artist'] == _sentClearLogoArtist &&
               data['hash'] == _sentClearLogoHash) {
@@ -2365,6 +2420,9 @@ class VybeLink extends ChangeNotifier {
     final now = DateTime.now().millisecondsSinceEpoch;
     final hasEmbed = _embedTrack == track && _embedId.isNotEmpty;
     final videoId = hasEmbed ? _embedId : model.sourceVideoId;
+    videoLinkStatus = videoId.isEmpty
+        ? 'Phone has no current video ID (${model.sourcePlayerPackage})'
+        : 'Sending $videoId (${hasEmbed ? "VYBE player" : "Android media session"})';
     final videoPlaying = hasEmbed ? _embedPlaying : model.playing;
     final videoPosition = hasEmbed ? _embedPosition : model.positionMs;
     final state = '${model.active}|${model.playing}|$videoId|$videoPlaying';
@@ -2740,6 +2798,10 @@ class VybeLink extends ChangeNotifier {
           if (prepared != null) unawaited(LinkArtistArtworkCache.save(incomingArtist, 'clearlogo', prepared));
         }
         metadataReceived++;
+        final incomingVideoId = data['videoId']?.toString() ?? '';
+        videoLinkStatus = incomingVideoId.isEmpty
+            ? 'Phone metadata arrived without a video ID'
+            : 'Received $incomingVideoId; playing=${data['videoPlaying'] == true}';
         // The phone's existing VYBE Connect playback state is an Android-
         // independent trigger. Only the first PLAYING transition requests
         // activation of the user-selected media session on the head unit.
