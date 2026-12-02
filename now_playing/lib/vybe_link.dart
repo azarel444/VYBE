@@ -376,6 +376,10 @@ class VybeLink extends ChangeNotifier {
   int lyricsReceived = 0;
   String lyricsTransferStatus = 'Not transferred';
   int _lastArtHash = 0;
+  Socket? _failedAlbumSocket;
+  String _failedAlbumTrack = '';
+  int _failedAlbumHash = 0;
+  final Stopwatch _albumRetryClock = Stopwatch();
   int _artGeneration = 0;
   int _rxGeneration = 0;
   String lastReceivedTrack = 'None';
@@ -397,6 +401,11 @@ class VybeLink extends ChangeNotifier {
   String _encodingClearLogoArtist = '';
   int _encodingClearLogoHash = 0;
   Timer? _clearLogoAckTimer;
+  Socket? _logoAttemptSocket;
+  String _logoAttemptArtist = '';
+  int _logoAttemptHash = 0;
+  int _logoAttempts = 0;
+  final Stopwatch _logoRetryClock = Stopwatch();
 
   static const MethodChannel _linkBackground =
       MethodChannel('vybe/link_background');
@@ -2485,6 +2494,9 @@ class VybeLink extends ChangeNotifier {
       _sendCoverflowQueue(socket, track, model);
       return;
     }
+    if (identical(_failedAlbumSocket, socket) &&
+        _failedAlbumTrack == track && _failedAlbumHash == hash &&
+        _albumRetryClock.elapsedMilliseconds < 10000) return;
     _lastArtHash = hash;
     final token = ++_artGeneration;
     // Give the current high-resolution cover transfer priority. The side
@@ -2541,6 +2553,14 @@ class VybeLink extends ChangeNotifier {
     }
   }
 
+  void _deferAlbumRetry(Socket socket, String track) {
+    _failedAlbumSocket = socket;
+    _failedAlbumTrack = track;
+    _failedAlbumHash = _lastArtHash;
+    _albumRetryClock..reset()..start();
+    _lastArtHash = 0;
+  }
+
   Future<void> _sendArtwork(Socket socket, String track, Uint8List bytes, int token) async {
     try {
       // The small cover shown on screen and the full-screen album-art
@@ -2551,11 +2571,16 @@ class VybeLink extends ChangeNotifier {
           track != _lastTrack) return;
       if (transfer == null) {
         artworkStatus = 'Album artwork too large for transfer';
-        _lastArtHash = 0;
+        _deferAlbumRetry(socket, track);
         notifyListeners();
         return;
       }
-      socket.write('${jsonEncode({'v': 2, 'kind': 'art', 'track': track, 'art': base64Encode(transfer)})}\n');
+      final payload = await compute(_encodePreparedArtwork, <String, Object>{
+        'v': 2, 'kind': 'art', 'track': track, 'art': transfer,
+      });
+      if (token != _artGeneration || !identical(socket, _socket) ||
+          track != _lastTrack) return;
+      socket.write('$payload\n');
       _artSentTrack = track;
       artworkStatus = identical(transfer, bytes)
           ? 'Original album artwork sent (${(transfer.length / 1024).round()} KB)'
@@ -2563,7 +2588,7 @@ class VybeLink extends ChangeNotifier {
       notifyListeners();
     } catch (error) {
       if (token == _artGeneration && identical(socket, _socket)) {
-        _lastArtHash = 0;
+        _deferAlbumRetry(socket, track);
         artworkStatus = 'Sender artwork error: $error';
         notifyListeners();
       }
@@ -2652,7 +2677,12 @@ class VybeLink extends ChangeNotifier {
         }
         // JPEG and PNG bytes are both decoded by image signature, not by the
         // .png extension of the shared app-private Drive cache file.
-        socket.write('${jsonEncode({'v': 2, 'kind': 'fanart', 'artist': artist, 'art': base64Encode(transfer)})}\n');
+        final payload = await compute(_encodePreparedArtwork, <String, Object>{
+          'v': 2, 'kind': 'fanart', 'artist': artist, 'art': transfer,
+        });
+        if (token != _fanartGeneration || !identical(socket, _socket) ||
+            artist != _currentSenderArtist) return;
+        socket.write('$payload\n');
         artworkStatus = identical(transfer, bytes)
             ? 'Original fanart sent (${(transfer.length / 1024).round()} KB)'
             : 'HD fanart resized for transfer (${(transfer.length / 1024).round()} KB)';
@@ -2684,6 +2714,20 @@ class VybeLink extends ChangeNotifier {
     // Rapid model/link notifications must not invalidate an ongoing encode.
     if (_encodingClearLogoArtist == artist &&
         _encodingClearLogoHash == hash) return;
+    // Bound retries for one logo on one connection. A changed artist,
+    // image or socket starts a fresh attempt budget.
+    if (!identical(_logoAttemptSocket, socket) ||
+        _logoAttemptArtist != artist || _logoAttemptHash != hash) {
+      _logoAttemptSocket = socket;
+      _logoAttemptArtist = artist;
+      _logoAttemptHash = hash;
+      _logoAttempts = 0;
+      _logoRetryClock..reset()..start();
+    }
+    if (_logoAttempts >= 3) return;
+    if (_logoAttempts > 0 && _logoRetryClock.elapsedMilliseconds < 5000) return;
+    _logoAttempts++;
+    _logoRetryClock..reset()..start();
     _encodingClearLogoArtist = artist;
     _encodingClearLogoHash = hash;
     final token = ++_clearLogoGeneration;
@@ -2723,8 +2767,13 @@ class VybeLink extends ChangeNotifier {
           notifyListeners();
           return;
         }
-        socket.write('${jsonEncode({'v': 2, 'kind': 'clearlogo',
-          'artist': artist, 'hash': hash, 'art': base64Encode(compact)})}\n');
+        final payload = await compute(_encodePreparedArtwork, <String, Object>{
+          'v': 2, 'kind': 'clearlogo', 'artist': artist,
+          'hash': hash, 'art': compact,
+        });
+        if (token != _clearLogoGeneration ||
+            !identical(socket, _socket) || artist != _model?.artist.trim()) return;
+        socket.write('$payload\n');
         // Mark as sent only after writing; receiver ACK confirms delivery.
         _sentClearLogoArtist = artist;
         _sentClearLogoHash = hash;
@@ -2732,7 +2781,12 @@ class VybeLink extends ChangeNotifier {
         _clearLogoAckTimer = Timer(const Duration(seconds: 5), () {
           if (!identical(socket, _socket) ||
               _sentClearLogoArtist != artist || _sentClearLogoHash != hash) return;
-          // No ACK: retry the same logo with the existing artwork socket.
+          // A dead or overloaded peer must not cause unlimited transfers.
+          if (_logoAttempts >= 3) {
+            artworkStatus = 'Clearlogo not acknowledged after 3 attempts; retry on new connection or artwork';
+            notifyListeners();
+            return;
+          }
           _sentClearLogoArtist = '';
           _sentClearLogoHash = 0;
           sendClearLogo(artist, bytes);

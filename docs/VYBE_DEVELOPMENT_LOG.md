@@ -142,3 +142,11 @@ Use this file across future conversations. Keep test-confirmed, code-only, faile
 ## Coverage
 
 GitHub active-lineage snapshot: 1,209 unique reachable commits from October 5 through December 1. Includes merged history, not disconnected experimental-branch-only commits. Repository-wide workflow index: 953 unique runs (API total 953); success 841, failure 111, cancelled 1. Build numbers not interchangeable with commits or actual installed APKs. Narrative based on recovered historical conversations and GitHub source/history, including present conversation. Complete chat export was not available; more historical user tests can be appended when retrieved. This is a starting baseline, not a claim of exhaustive conversation coverage.
+
+## Dec 2 — recurrent phone freeze / receiver discovery BUSY
+
+**USER TEST:** Phone froze again; head unit reports “Cannot register VYBE discovery request (Android code 2)”, zero available phones. Installed APK number not provided; #944/#945 was prior baseline. Android code 2 is WifiP2pManager.BUSY; screenshot establishes receiver registration failure, not phone freeze cause.
+
+**CODE:** Discovery registration previously failed immediately on BUSY. Added two bounded recovery attempts, stopping discovery and clearing stale service requests before a delayed re-registration, with generation/channel guards and a timeout. No group ownership or pairing redesign. Phone-side code also had immediate repeated failed album transfers and unlimited missing clearlogo ACK retries; added cooldown/bounded attempts and moved current album/fanart/logo base64 JSON encoding to the same background-isolate helper already used for prepared assets. Image resolution and packet formats preserved. These are concrete risk reductions, not proof of ANR root cause.
+
+**TEST:** CI and device tests pending. Validate phone remains responsive during playback/disconnect; head-unit discovery recovers without reinstall; album/fanart/logo transfer and gallery/preload unaffected. If phone freezes again, obtain Android ANR/exit evidence and establish exact playback/connection context before further fixes. Music Video architecture unchanged.

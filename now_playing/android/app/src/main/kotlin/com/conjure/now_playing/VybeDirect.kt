@@ -658,18 +658,24 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
         publishVerifiedReceivers()
         discoveryPending = true
         val generation = ++discoveryGeneration
+        var busyRetries = 2
+        fun current(): Boolean = generation == discoveryGeneration &&
+            discoveryPending && ch === p2pChannel &&
+            !resettingStaleGroup && connectingAddress == null
         event(mapOf("type" to "status",
             "message" to "Registering VYBE-only discovery request..."))
 
         fun fail(message: String) {
             if (generation != discoveryGeneration) return
             discoveryPending = false
-            lastDiscoveryStartedMs = 0L
+            // Invalidate delayed callbacks from a failed/timed-out attempt.
+            discoveryGeneration++
+            lastDiscoveryStartedMs = SystemClock.elapsedRealtime()
             event(mapOf("type" to "error", "message" to message))
         }
 
         fun registerAndSearch(recoveriesRemaining: Int) {
-            if (generation != discoveryGeneration) return
+            if (!current()) return
             // Query all DNS-SD records; only the VYBE marker and sender role are accepted above.
             val request = WifiP2pDnsSdServiceRequest.newInstance()
             service.addServiceRequest(ch, request, object : WifiP2pManager.ActionListener {
@@ -716,7 +722,47 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
                     })
                 }
                 override fun onFailure(reason: Int) {
-                    fail("Cannot register VYBE discovery request (Android code $reason)")
+                    if (!current()) return
+                    if (reason != WifiP2pManager.BUSY || busyRetries <= 0) {
+                        fail(if (reason == WifiP2pManager.BUSY)
+                            "Android Wi-Fi Direct still busy (2); retry Find after the radio settles, or toggle Wi-Fi"
+                        else "Cannot register VYBE discovery request (Android code $reason)")
+                        return
+                    }
+                    val attempt = 3 - busyRetries
+                    busyRetries--
+                    serviceRequest = null
+                    event(mapOf("type" to "status",
+                        "message" to "Android Wi-Fi Direct busy (2); recovering discovery ($attempt/2)..."))
+                    // Release a stale scan, clear requests, and wait before
+                    // registering again. Do not remove the phone's group.
+                    var clearStarted = false
+                    var retryScheduled = false
+                    fun scheduleRetry() {
+                        if (!current() || retryScheduled) return
+                        retryScheduled = true
+                        mainHandler.postDelayed({
+                            if (current()) registerAndSearch(recoveriesRemaining)
+                        }, 1000L * attempt)
+                    }
+                    fun clearRequests() {
+                        if (!current() || clearStarted) return
+                        clearStarted = true
+                        try {
+                            service.clearServiceRequests(ch, object : WifiP2pManager.ActionListener {
+                                override fun onSuccess() { scheduleRetry() }
+                                override fun onFailure(reason: Int) { scheduleRetry() }
+                            })
+                        } catch (_: Exception) { scheduleRetry() }
+                        mainHandler.postDelayed({ scheduleRetry() }, 1000L)
+                    }
+                    try {
+                        service.stopPeerDiscovery(ch, object : WifiP2pManager.ActionListener {
+                            override fun onSuccess() { clearRequests() }
+                            override fun onFailure(reason: Int) { clearRequests() }
+                        })
+                    } catch (_: Exception) { clearRequests() }
+                    mainHandler.postDelayed({ clearRequests() }, 1000L)
                 }
             })
         }
