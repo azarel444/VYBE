@@ -2625,22 +2625,34 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 children: [
                   _drawArtist(textAlign, false, singleLine: true),
                   SizedBox(height: h * .008),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                  Stack(
                     children: [
-                      if (!swap) details,
-                      if (settings.visualizer) ...[
-                        SizedBox(width: w * .012),
-                        Expanded(child: SizedBox(
-                          height: waveHeight,
-                          // Even maximum gain and thick bars cannot enter
-                          // the artist row. Preserve the reflection below.
+                      // The song and album determine the height of this
+                      // row, with the old wave height as a minimum only.
+                      // The visualizer must not push the artist upward.
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: settings.visualizer ? waveHeight : 0.0,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            if (!swap) details,
+                            const Spacer(),
+                            if (swap) details,
+                          ],
+                        ),
+                      ),
+                      if (settings.visualizer)
+                        Positioned(
+                          left: swap ? 0.0 : textWidth + w * .012,
+                          right: swap ? textWidth + w * .012 : 0.0,
+                          top: 0,
+                          bottom: 0,
+                          // Fill the available area up to the artist row
+                          // at every aspect ratio, without painting into it.
                           child: ClipRect(child: wave),
-                        )),
-                        if (swap) SizedBox(width: w * .012),
-                      ] else
-                        const Spacer(),
-                      if (swap) details,
+                        ),
                     ],
                   ),
                 ],
