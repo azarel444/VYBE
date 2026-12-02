@@ -356,6 +356,7 @@ open class MainActivity : FlutterActivity() {
     private var visualizer: Visualizer? = null
     private var fftSink: EventChannel.EventSink? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var freezeWatchdog: FreezeWatchdog? = null
 
     private val sessionsListener =
         MediaSessionManager.OnActiveSessionsChangedListener { list -> pick(list) }
@@ -375,6 +376,20 @@ open class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        // Only the normal VYBE activity is monitored; Drive uses its own engine.
+        if (this !is DriveActivity) {
+            val watchdog = freezeWatchdog ?: FreezeWatchdog(this).also { freezeWatchdog = it }
+            MethodChannel(messenger, "vybe/stability").setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "heartbeat" -> {
+                        watchdog.heartbeat(call.arguments as? String ?: "No context")
+                        result.success(null)
+                    }
+                    "readReport" -> watchdog.read { report -> result.success(report) }
+                    else -> result.notImplemented()
+                }
+            }
+        }
 
         MethodChannel(messenger, "vybe/local_art").setMethodCallHandler { call, result ->
             when (call.method) {
@@ -1547,6 +1562,14 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun push(withMeta: Boolean, queueChanged: Boolean = false) {
+        val previous = freezeWatchdog?.nativePhase
+        freezeWatchdog?.nativePhase = "MediaSession snapshot / queue"
+        try { pushSnapshot(withMeta, queueChanged) } finally {
+            freezeWatchdog?.nativePhase = previous ?: "Idle / Android main loop"
+        }
+    }
+
+    private fun pushSnapshot(withMeta: Boolean, queueChanged: Boolean) {
         val s = sink ?: return
         val c = controller
         if (c == null) {
@@ -1755,6 +1778,14 @@ open class MainActivity : FlutterActivity() {
     // ----------------------------------------------------------------- art
 
     private fun extractArt(md: MediaMetadata): ByteArray? {
+        val previous = freezeWatchdog?.nativePhase
+        freezeWatchdog?.nativePhase = "Native album artwork read / decode / JPEG encode"
+        return try { extractArtBytes(md) } finally {
+            freezeWatchdog?.nativePhase = previous ?: "Idle / Android main loop"
+        }
+    }
+
+    private fun extractArtBytes(md: MediaMetadata): ByteArray? {
         // Android DISPLAY_ICON is a player's generic play/music icon, not
         // verified album artwork. Use VYBE's own placeholder when ART and
         // ALBUM_ART (including their URIs) are absent.
@@ -2040,6 +2071,7 @@ open class MainActivity : FlutterActivity() {
     // whether its activity is merely started behind another music player.
     override fun onResume() {
         super.onResume()
+        freezeWatchdog?.resume()
         resumedActivities++
         visible = true
         MediaListenerService.instance?.hideBubble()
@@ -2047,6 +2079,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
+        freezeWatchdog?.pause()
         resumedActivities = maxOf(0, resumedActivities - 1)
         visible = resumedActivities > 0
         MediaListenerService.instance?.vybeVisible(visible)
@@ -2069,6 +2102,8 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        freezeWatchdog?.close()
+        freezeWatchdog = null
         stopVisualizer()
         detach()
         super.onDestroy()

@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'native_preferences.dart';
+import 'freeze_diagnostics.dart';
 
 import 'now_playing_screen.dart';
 import 'onboarding.dart';
@@ -21,6 +22,7 @@ void main() {
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   // The see-through Drive window starts the same app on the '/drive' route.
   final driveHost = initialRoute == '/drive';
+  if (!driveHost) FreezeDiagnostics.start();
   runApp(NowPlayingApp(driveHost: driveHost));
 }
 

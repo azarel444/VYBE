@@ -1,4 +1,5 @@
 import 'onboarding.dart';
+import 'freeze_diagnostics.dart';
 import 'vybe_link.dart';
 import 'vybe_link_artist_art_cache.dart';
 import 'dart:async';
@@ -118,9 +119,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   // Let Navigator own route visibility and child ticker muting. Pause only
   // our independent scene clock while an opaque menu covers Now Playing.
-  Future<void> _pushOpaqueMenu(WidgetBuilder builder) async {
+  Future<void> _pushOpaqueMenu(WidgetBuilder builder, {String label = 'Menu'}) async {
     if (!mounted || _sceneCovered) return;
     _sceneCovered = true;
+    if (!widget.driveHost) FreezeDiagnostics.mark(label);
     _ticker.stop();
     _syncFxGovernor();
     try {
@@ -128,6 +130,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     } finally {
       if (mounted) {
         _sceneCovered = false;
+        if (!widget.driveHost) FreezeDiagnostics.mark('Now Playing');
         _last = Duration.zero;
         if (!_ticker.isActive) _ticker.start();
         _syncFxGovernor();
@@ -236,6 +239,27 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (!widget.driveHost) {
+      FreezeDiagnostics.snapshot = () {
+        final link = VybeLink.instance;
+        return {
+          'theme': settings.theme,
+          'sceneCovered': _sceneCovered,
+          'mediaActive': model.active,
+          'playing': model.playing,
+          'connectEnabled': link.enabled,
+          'connectRole': link.role,
+          'autoConnect': link.autoConnect,
+          'directPairing': link.directPairingInProgress,
+          'directScan': link.directSearchActive,
+          'prefetchRunning': _smartPrefetchRunning,
+          'fanartLoading': _fanartLoadingArtist.isNotEmpty,
+          'logoLoading': _clearLogoLoadingArtist.isNotEmpty,
+          'galleryCount': _fanartGallery.length,
+        };
+      };
+      FreezeDiagnostics.mark('Now Playing');
+    }
     _fxGovernor.onTierChanged = (tier) {
       if (mounted) setState(() => _fxTier = tier);
     };
@@ -303,6 +327,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (!widget.driveHost) FreezeDiagnostics.snapshot = null;
     _fxGovernor.stop();
     _fxProfiler.stop();
     if (!widget.driveHost) VybeLink.instance.removeListener(_onLinkFanart);
@@ -828,7 +853,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   void _openSettings() {
     unawaited(_pushOpaqueMenu((_) => SettingsScreen(settings: settings,
-        model: model, onOpenRiotEditor: _openRiotSpacingEditor)));
+        model: model, onOpenRiotEditor: _openRiotSpacingEditor), label: 'Settings'));
   }
 
   void _onRiotSpacingChanged() {
