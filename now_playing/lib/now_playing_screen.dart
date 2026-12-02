@@ -2530,25 +2530,22 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   Widget _cinematicLayout(double w, double h) {
     final portrait = h > w * 1.1;
-    // Bigfan landscape: enlarge the square sleeve downward to the album
-    // plaque baseline. Reserve the old overall info width, so the enlarged
-    // cover does not push the metadata into the visualizer.
+    // BigFan landscape has a full-width artist row above a separate,
+    // shorter metadata/visualizer row. Keep the existing sleeve and plaque
+    // alignment, and never force artist credits into the song column.
     final oldCoverSize = math.min(h * .22, w * .16);
     final coverSize = math.min(h * .31, w * .20);
-    final textWidth = portrait ? w * .57 :
-        w * .34 - (coverSize - oldCoverSize);
-    final titleSize = portrait ? w * 0.052 : h * 0.065;
+    final textWidth = w * .34 - (coverSize - oldCoverSize);
     final swap = settings.layoutSwap && !portrait;
     final textAlign = swap ? Alignment.centerRight : Alignment.centerLeft;
     final details = SizedBox(width: textWidth, child: Column(
       crossAxisAlignment: swap ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min, children: [
-        _artist(titleSize * 1.35, textAlign, false),
-        SizedBox(height: h * 0.008),
-        _title(titleSize, textAlign, false),
-        SizedBox(height: h * 0.008),
-        if (_showAlbumLabel)
+        _title(0, textAlign, false),
+        if (_showAlbumLabel) ...[
+          SizedBox(height: h * .008),
           _metadataText(_VybeTextRole.album, textAlign),
+        ],
       ]));
     // The plaque's painted lower stroke is at 90% of its layout height.
     // Match that visible edge instead of the invisible widget boundary.
@@ -2574,11 +2571,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         key: _artKey,
         behavior: HitTestBehavior.opaque,
         onTap: _openPlayer, child: _artCard(coverSize)));
-    final spacing = SizedBox(width: portrait ? w * 0.025 : w * 0.018);
-    final info = Row(mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: swap ? [details, spacing, cover] : [cover, spacing, details]);
-    final waveHeight = portrait ? h * 0.14 : h * 0.25;
+    final waveHeight = portrait ? h * .14 : h * .12;
     final wave = settings.visualizer ? IgnorePointer(child: CustomPaint(
       painter: BarsPainter(sim: sim, palette: _palette,
         count: settings.barCount,
@@ -2618,12 +2611,44 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           left: w * 0.22, right: w * 0.22,
           top: h * 0.31, height: h * 0.30,
           child: _lyricBlock(h * 1.5, Alignment.center, vhs: false)),
-        Positioned(left: swap ? null : w * 0.02,
-          right: swap ? w * 0.02 : null,
-          bottom: h * 0.035, child: info),
-        Positioned(left: swap ? w * 0.025 : w * 0.43,
-          right: swap ? w * 0.43 : w * 0.025,
-          bottom: h * 0.035, height: waveHeight, child: wave),
+        Positioned(
+          left: swap ? w * .025 : w * .02,
+          right: swap ? w * .02 : w * .025,
+          bottom: h * .035,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (!swap) ...[cover, SizedBox(width: w * .018)],
+              Expanded(child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _drawArtist(textAlign, false, singleLine: true),
+                  SizedBox(height: h * .008),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      if (!swap) details,
+                      if (settings.visualizer) ...[
+                        SizedBox(width: w * .012),
+                        Expanded(child: SizedBox(
+                          height: waveHeight,
+                          // Even maximum gain and thick bars cannot enter
+                          // the artist row. Preserve the reflection below.
+                          child: ClipRect(child: wave),
+                        )),
+                        if (swap) SizedBox(width: w * .012),
+                      ] else
+                        const Spacer(),
+                      if (swap) details,
+                    ],
+                  ),
+                ],
+              )),
+              if (swap) ...[SizedBox(width: w * .018), cover],
+            ],
+          ),
+        ),
       ],
     ]);
   }
@@ -6524,7 +6549,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       _metadataText(_VybeTextRole.artist, a,
           vhs: vhs, textColor: textColor);
 
-  Widget _drawArtist(Alignment a, bool vhs, {Color? textColor}) {
+  Widget _drawArtist(Alignment a, bool vhs,
+      {Color? textColor, bool singleLine = false}) {
     final fontSize = _artistFontSize(0);
     if (model.isSpotifyAdvertisement) {
       // Spotify publishes "Advertisement 2 of 3" as an artist string.
@@ -6537,8 +6563,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           textAlign: a.x < -.5
               ? TextAlign.left
               : (a.x > .5 ? TextAlign.right : TextAlign.center),
-          maxLines: 2,
-          softWrap: true,
+          maxLines: singleLine ? 1 : 2,
+          softWrap: !singleLine,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontFamily: 'Roboto',
@@ -6582,7 +6608,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       final available = box.maxWidth.isFinite
           ? math.max(1.0, box.maxWidth) : math.max(1.0, screen.width * .88);
       final name = _artistStr.toUpperCase().trim();
-      var lines = _artistLines(name, fontSize, available);
+      // BigFan landscape uses its wider header and the existing
+      // edge-faded marquee instead of stacking artist names.
+      var lines = singleLine ? <String>[name] :
+          _artistLines(name, fontSize, available);
       // Portrait artist headers used to grow to 5-8 rows for compilation
       // credits and overflow directly on top of the covers. Preserve the
       // full name and full Riot glyph size: restrict to at most TWO rows,
