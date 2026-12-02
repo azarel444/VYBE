@@ -576,6 +576,20 @@ class VybeLink extends ChangeNotifier {
       directBandMode == 'auto' &&
       _directPreferred && role == 'sender' && _hasConfirmedDirectReceiver;
   Timer? _directRecoveryTimer;
+  bool? _directRadioEnabled;
+
+  // Automatically resume only the previously verified Direct pairing.
+  bool get _canResumeSavedDirect => enabled && autoConnect &&
+      _directPreferred && !_directResetInProgress &&
+      (role == 'sender' ? _hasConfirmedDirectReceiver :
+          RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(_savedDirectPhoneId));
+
+  void _resumeSavedDirect({bool immediately = false}) {
+    if (!_canResumeSavedDirect || _socket != null) return;
+    _directRequested = true;
+    if (_directRadioEnabled == false) return;
+    unawaited(_recoverDirect(immediately: immediately));
+  }
 
   Future<void> _resetUnverifiedDirectGroup(String reason) async {
     if (_staleDirectGroupResetBusy || !enabled || !_directPreferred ||
@@ -601,6 +615,7 @@ class VybeLink extends ChangeNotifier {
   /// Wi-Fi Direct MAC. Only called when TCP is disconnected; never tears down
   /// a working socket, hotspot or manually established LAN connection.
   Future<void> _recoverDirect({bool immediately = false}) async {
+    if (_directRadioEnabled == false) return;
     if (!enabled || !_directPreferred || !_directRequested ||
         _directResetInProgress || _directRecoveryBusy || _socket != null ||
         !_directAuthorized()) return;
@@ -653,8 +668,8 @@ class VybeLink extends ChangeNotifier {
         // A delayed broadcast from the OLD Android group must not restore
         // stale pairing state while the user is explicitly clearing it.
         if (_directResetInProgress && eventType != 'reset_complete' &&
-            eventType != 'reset_failed') return;
-        if (!enabled && eventType != 'reset_complete' && eventType != 'reset_failed') return;
+            eventType != 'reset_failed' && eventType != 'state') return;
+        if (!enabled && eventType != 'reset_complete' && eventType != 'reset_failed' && eventType != 'state') return;
         switch (eventType) {
           case 'reset_complete':
           case 'reset_failed':
@@ -795,12 +810,45 @@ class VybeLink extends ChangeNotifier {
             directActualBand = data['band']?.toString() ?? 'Unknown';
             break;
           case 'state':
-            if (data['enabled'] != true) {
+            final radioEnabled = data['enabled'] == true;
+            final wasDisabled = _directRadioEnabled == false;
+            _directRadioEnabled = radioEnabled;
+            if (!radioEnabled) {
               _directGroupConnected = false;
+              _directGroupOwnerIp = '';
               _directPairingInProgress = false;
+              _directPairingStartedMs = 0;
+              _phoneAdvertised = false;
+              phoneNetworkName = '';
+              directSearchActive = false;
+              _directSearchTimer?.cancel();
+              directPeers = [];
+              directRawScan = false;
+              directRawPeers = [];
+              _lastDirectPeerAttemptMs = 0;
               unawaited(_closePhoneDirectListener());
+              if (_tcpConnectedViaDirect && _socket != null) {
+                final peer = _socket!;
+                if (role == 'sender') {
+                  _senderDisconnected(peer);
+                } else {
+                  _receiverDisconnected(peer);
+                }
+                peer.destroy();
+              }
+              _tcpConnectedViaDirect = false;
             }
-            directStatus = data['enabled'] == true ? 'Wi-Fi Direct available' : 'Wi-Fi Direct disabled';
+            directStatus = radioEnabled ? 'Wi-Fi Direct available' : 'Wi-Fi Direct disabled';
+            if (radioEnabled && wasDisabled) {
+              _lastDirectRecoveryMs = 0;
+              _lastDirectPeerAttemptMs = 0;
+              final epoch = _directEpoch;
+              Future<void>.delayed(const Duration(milliseconds: 1500), () {
+                if (epoch == _directEpoch && _directRadioEnabled == true) {
+                  _resumeSavedDirect(immediately: true);
+                }
+              });
+            }
             break;
           case 'error':
             _directPairingInProgress = false;
@@ -1485,7 +1533,7 @@ class VybeLink extends ChangeNotifier {
     _savedDirectReceiverId = p.getString('link_direct_receiver_id') ?? '';
     _directPreferred = p.getBool('link_direct_preferred') ?? false;
     _savedDirectPhoneId = p.getString('link_direct_phone_id') ?? '';
-    _directRequested = _directPreferred && autoConnect;
+    _directRequested = _canResumeSavedDirect;
     status = enabled ? (role == 'sender' ? 'Ready to start phone Wi-Fi Direct' :
         'Ready to find VYBE phone') : 'Disabled';
     directBandMode = 'auto';
@@ -1516,9 +1564,7 @@ class VybeLink extends ChangeNotifier {
     // Network auto-reconnect is not enough if Wi-Fi Direct itself vanished.
     // When the user has already chosen Direct, restore its group/peer without
     // asking for the IP again. A running LAN socket takes priority.
-    if (enabled && autoConnect && _directPreferred) {
-      unawaited(_recoverDirect(immediately: true));
-    }
+    _resumeSavedDirect(immediately: true);
     _directRecoveryTimer?.cancel();
     _directRecoveryTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (enabled && _directPreferred && _directRequested && !_directResetInProgress && _socket == null && _directAuthorized()) {
@@ -1643,6 +1689,7 @@ class VybeLink extends ChangeNotifier {
         debugPrint('VYBE Link resume ping failed: $error');
       }
     }
+    if (_canResumeSavedDirect) _directRequested = true;
     // Manual mode disables proactive pairing, not the receiver's listener.
     // An explicitly chosen phone cannot connect if the listener disappeared
     // when Android backgrounded or relaunched the head unit.
@@ -1657,8 +1704,11 @@ class VybeLink extends ChangeNotifier {
     }
     if (!_directAuthorized()) return;
     if (_directPreferred) {
-      _directRequested = true;
-      unawaited(_recoverDirect(immediately: true));
+      if (_canResumeSavedDirect ||
+          DateTime.now().millisecondsSinceEpoch < _manualPairDeadlineMs) {
+        _directRequested = true;
+        unawaited(_recoverDirect(immediately: true));
+      }
       return;
     }
     if (_connecting) return;
@@ -1898,9 +1948,8 @@ class VybeLink extends ChangeNotifier {
       notifyListeners();
     }
     await connection;
-    if (enabled && automatic == true && _directPreferred && _socket == null) {
-      _directRequested = true;
-      unawaited(_recoverDirect(immediately: true));
+    if (enabled && (automatic == true || isEnabled == true)) {
+      _resumeSavedDirect(immediately: true);
     }
   }
 
