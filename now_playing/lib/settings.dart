@@ -116,6 +116,9 @@ class AppSettings extends ChangeNotifier {
   // chooses album artwork or an animated scene. Override skips fanart entirely.
   int fanartFallbackSource = 0; // 0 album art, 1 animated scene
   bool fanartOverride = false;
+  int genreFanartMode = 1;
+  int genreFanartSelection = 0;
+  bool genreFanartRotate = true;
   bool useArtistClearLogo = true; // Per-theme artist-name replacement.
   double artistLogoScale = 1.0; // Relative logo size, 0.5 .. 2.0.
   // GPU-treated Riot artist wordmark, distinct from downloaded clearlogos.
@@ -304,6 +307,9 @@ class AppSettings extends ChangeNotifier {
     'fanartFallbackSource': fanartFallbackSource,
     'fanartOverride': fanartOverride,
     'fanartCycleSeconds': fanartCycleSeconds,
+    'genreFanartMode': genreFanartMode,
+    'genreFanartSelection': genreFanartSelection,
+    'genreFanartRotate': genreFanartRotate,
     'useArtistClearLogo': useArtistClearLogo,
     'artistLogoScale': artistLogoScale,
     'artistLogoFx': artistLogoFx,
@@ -398,6 +404,9 @@ class AppSettings extends ChangeNotifier {
         oldFanartSource == 2 ? 1 : 0, 0, 1);
     fanartOverride = flag('fanartOverride', oldFanartSource != 0);
     fanartCycleSeconds = integer('fanartCycleSeconds', 10, 5, 300);
+    genreFanartMode = integer('genreFanartMode', 1, 0, 2);
+    genreFanartSelection = integer('genreFanartSelection', 0, 0, 12);
+    genreFanartRotate = flag('genreFanartRotate', true);
     useArtistClearLogo = flag('useArtistClearLogo', true);
     artistLogoScale = number('artistLogoScale', 1.0, 0.5, 2.0);
     artistLogoFx = integer('artistLogoFx', 0, 0, artistLogoFxNames.length - 1);
@@ -639,6 +648,9 @@ class AppSettings extends ChangeNotifier {
     fanartOverride = p.getBool('fanartOverride') ??
         (fanartThemeSource != 0);
     fanartCycleSeconds = _int(p, 'fanartCycleSeconds', 10, 5, 300);
+    genreFanartMode = _int(p, 'genreFanartMode', 1, 0, 2);
+    genreFanartSelection = _int(p, 'genreFanartSelection', 0, 0, 12);
+    genreFanartRotate = p.getBool('genreFanartRotate') ?? true;
     useArtistClearLogo = p.getBool('useArtistClearLogo') ?? true;
     artistLogoScale = (p.getDouble('artistLogoScale') ?? 1.0).clamp(0.5, 2.0).toDouble();
     artistLogoFx = (p.getInt('artistLogoFx') ?? 0)
@@ -857,6 +869,9 @@ class AppSettings extends ChangeNotifier {
     await p.setInt('fanartFallbackSource', fanartFallbackSource);
     await p.setBool('fanartOverride', fanartOverride);
     await p.setInt('fanartCycleSeconds', fanartCycleSeconds);
+    await p.setInt('genreFanartMode', genreFanartMode);
+    await p.setInt('genreFanartSelection', genreFanartSelection);
+    await p.setBool('genreFanartRotate', genreFanartRotate);
     await p.setBool('useArtistClearLogo', useArtistClearLogo);
     await p.setDouble('artistLogoScale', artistLogoScale);
     await p.setInt('artistLogoFx', artistLogoFx);

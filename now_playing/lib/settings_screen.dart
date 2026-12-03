@@ -15,6 +15,7 @@ import 'fx_library.dart';
 import 'media_cache.dart';
 import 'portable_media_cache.dart';
 import 'artist_fanart.dart';
+import 'genre_fanart.dart';
 import 'local_artwork.dart';
 
 const _cyan = Color(0xFFFF005E);
@@ -574,6 +575,16 @@ class SettingsScreen extends StatelessWidget {
           const ['5 sec', '10 sec', '15 sec', '30 sec', '60 sec', '2 min', '5 min'],
           const [5, 10, 15, 30, 60, 120, 300].indexOf(s.fanartCycleSeconds).clamp(0, 6),
           (i) => s.update(() => s.fanartCycleSeconds = const [5, 10, 15, 30, 60, 120, 300][i])),
+      _section('Genre fanart'),
+      const Text('Built-in genre backgrounds in fanart themes and Artist Fanart background mode. Unknown genres retain the existing fallback.'),
+      _choices('Genre artwork', const ['Off', 'Fallback', 'Prefer genre'],
+          s.genreFanartMode, (i) => s.update(() => s.genreFanartMode = i)),
+      if (s.genreFanartMode != 0) ...[
+        _choices('Genre', ['Automatic', ...GenreFanart.labels],
+            s.genreFanartSelection, (i) => s.update(() => s.genreFanartSelection = i)),
+        _switch('Rotate genre artwork', 'Use the artist fanart interval when variants exist.',
+            s.genreFanartRotate, (v) => s.update(() => s.genreFanartRotate = v)),
+      ],
       if (isFanartTheme) ...[
         _section('Fanart backgrounds'),
         const Text('Bigfan and Muzine display artist fanart whenever it is '

@@ -13,6 +13,7 @@ import 'net.dart';
 import 'media_cache.dart';
 import 'local_artwork.dart';
 import 'palette.dart';
+import 'genre_fanart.dart';
 import 'stream_track_metadata.dart';
 import 'musicolet_placeholder.dart';
 import 'coverflow_queue.dart';
@@ -60,6 +61,24 @@ class NowPlayingModel extends ChangeNotifier {
   String title = '';
   String artist = '';
   String album = '';
+  String genre = '';
+  String _genreLookupTrack = '';
+  final Map<String, String> _genreCache = {};
+
+  Future<void> resolveGenre() async {
+    if (_disposed || _linkReceiverActive || !artLookupEnabled || GenreFanart.normalize(genre).isNotEmpty || title.trim().isEmpty || artist.trim().isEmpty || _trackKey.isEmpty || _genreLookupTrack == _trackKey) return;
+    final key = _trackKey;
+    _genreLookupTrack = key;
+    final result = _genreCache[key] ?? await GenreFanart.lookup(title, artist, album);
+    if (_disposed) return;
+    if (result.isNotEmpty) {
+      _genreCache[key] = result;
+      if (_genreCache.length > 200) _genreCache.remove(_genreCache.keys.first);
+    }
+    if (_trackKey != key || _linkReceiverActive || GenreFanart.normalize(genre).isNotEmpty || result.isEmpty) return;
+    genre = result;
+    notifyListeners();
+  }
 
   /// Real MediaSession queue entries. Side covers are requested as small
   /// thumbnails; the main cover stays in [art] at original quality.
@@ -1255,7 +1274,7 @@ class NowPlayingModel extends ChangeNotifier {
 
   void applyLinkMetadata({required String titleValue, required String artistValue,
       required String albumValue, required bool isPlaying, required bool isActive,
-      required int duration, required int position, Uint8List? artwork,
+      required int duration, required int position, String genreValue = '', Uint8List? artwork,
       String remoteVideoId = '', bool remoteVideoPlaying = false,
       int remoteVideoPosition = 0}) {
     if (!_linkReceiverActive) return;
@@ -1291,6 +1310,7 @@ class NowPlayingModel extends ChangeNotifier {
       lyrics = null; _lyricsToken++;
     }
     title = titleValue; artist = artistValue; album = albumValue;
+    genre = genreValue;
     sourceVideoId = RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(remoteVideoId)
         ? remoteVideoId : '';
     linkVideoPlaying = remoteVideoPlaying;
@@ -1485,6 +1505,8 @@ class NowPlayingModel extends ChangeNotifier {
     // left out of the key: it must not count as a track change.
     final key = '$title|$artist|$album';
     final changed = key != _trackKey;
+    final suppliedGenre = (m['genre'] as String?) ?? '';
+    if (changed || GenreFanart.normalize(suppliedGenre).isNotEmpty) genre = suppliedGenre;
     final albumKey = '${artist.toLowerCase()}|${album.toLowerCase()}';
     final cacheAlbumKey = _albumArtKey(artist, album);
     final albumChanged = albumKey != _albumKey;
@@ -1714,6 +1736,7 @@ class NowPlayingModel extends ChangeNotifier {
     title = '';
     artist = '';
     album = '';
+    genre = ''; _genreLookupTrack = '';
     _catalogReleaseTitle = '';
     _releaseLookupTrack = '';
     durationMs = 0;

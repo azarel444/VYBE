@@ -32,6 +32,7 @@ flutter:
     - assets/coverflow_floor_landscape.png
     - assets/coverflow_floor_portrait.png
     - assets/theme_previews/
+    - assets/genre_fanart/
   shaders:
     - shaders/artist_logo.frag
     - shaders/vybe_refraction.frag

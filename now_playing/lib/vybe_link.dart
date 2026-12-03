@@ -2483,12 +2483,13 @@ class VybeLink extends ChangeNotifier {
         : 'Sending $videoId (${hasEmbed ? "VYBE player" : "Android media session"})';
     final videoPlaying = hasEmbed ? _embedPlaying : model.playing;
     final videoPosition = hasEmbed ? _embedPosition : model.positionMs;
-    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying';
+    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying|${model.genre}';
     if (changed || state != _lastMetadataState ||
         now - _lastMetadataSentAt >= 2000) {
       final payload = jsonEncode({
         'v': 2, 'kind': 'meta', 'track': track,
         'title': model.title, 'artist': model.artist, 'album': model.album,
+        'genre': model.genre,
         'playing': model.playing, 'active': model.active,
         'duration': model.durationMs, 'position': model.positionMs,
         'videoId': videoId, 'videoPlaying': videoPlaying,
@@ -2919,6 +2920,7 @@ class VybeLink extends ChangeNotifier {
           titleValue: data['title'] is String ? data['title'] : '',
           artistValue: data['artist'] is String ? data['artist'] : '',
           albumValue: data['album'] is String ? data['album'] : '',
+          genreValue: data['genre'] is String ? data['genre'] : '',
           isPlaying: data['playing'] == true,
           isActive: data['active'] == true,
           duration: (data['duration'] as num?)?.toInt() ?? 0,

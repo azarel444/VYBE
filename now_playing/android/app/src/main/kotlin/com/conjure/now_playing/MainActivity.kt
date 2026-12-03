@@ -1598,6 +1598,7 @@ open class MainActivity : FlutterActivity() {
             "title" to title,
             "artist" to artist,
             "album" to album,
+            "genre" to (md?.getString(MediaMetadata.METADATA_KEY_GENRE) ?: ""),
             // Identify the emitting player. Upload metadata may be corrected
             // only for YouTube Music; other music sessions remain untouched.
             "sourcePackage" to c.packageName,
