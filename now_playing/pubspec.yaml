@@ -18,6 +18,7 @@ flutter:
     - assets/vybe_icon.png
     - assets/vybe_logo.png
     - assets/theme_previews/
+    - assets/genre_fanart/
   shaders:
     - shaders/vybe_refraction.frag
     - shaders/golden_hour.frag

@@ -521,12 +521,13 @@ class VybeLink extends ChangeNotifier {
     // visualizer/album updates can notify many times per second and used to
     // generate a new JSON packet on every notification.
     final now = DateTime.now().millisecondsSinceEpoch;
-    final state = '${model.active}|${model.playing}';
+    final state = '${model.active}|${model.playing}|${model.genre}';
     if (changed || state != _lastMetadataState ||
         now - _lastMetadataSentAt >= 2000) {
       final payload = jsonEncode({
         'v': 2, 'kind': 'meta', 'track': track,
         'title': model.title, 'artist': model.artist, 'album': model.album,
+        'genre': model.genre,
         'playing': model.playing, 'active': model.active,
         'duration': model.durationMs, 'position': model.positionMs,
       });
@@ -637,6 +638,7 @@ class VybeLink extends ChangeNotifier {
           titleValue: data['title'] is String ? data['title'] : '',
           artistValue: data['artist'] is String ? data['artist'] : '',
           albumValue: data['album'] is String ? data['album'] : '',
+          genreValue: data['genre'] is String ? data['genre'] : '',
           isPlaying: data['playing'] == true,
           isActive: data['active'] == true,
           duration: (data['duration'] as num?)?.toInt() ?? 0,

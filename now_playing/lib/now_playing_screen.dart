@@ -3,6 +3,7 @@ import 'vybe_link.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import 'artist_fanart.dart';
+import 'genre_fanart.dart';
 import 'local_artwork.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -47,6 +48,42 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   final sim = SpectrumSim();
   final _fanart = ArtistFanartCache();
   Uint8List? _fanartBytes;
+  Uint8List? _genreBytes;
+  String _genreAsset = '';
+  String _loadedGenre = '';
+  int _genreRequest = 0;
+  Timer? _genreCycleTimer;
+
+  bool get _isGenreTheme => settings.theme == AppSettings.tCinematic || settings.theme == AppSettings.tEditorial;
+  String get _selectedGenre => settings.genreFanartSelection == 0 ? GenreFanart.normalize(model.genre) : GenreFanart.ids[settings.genreFanartSelection - 1];
+  Uint8List? get _displayFanart {
+    final artist = _fanartArtist == model.artist.trim() ? _fanartBytes : null;
+    final allowArtist = !_isGenreTheme || !settings.fanartOverride;
+    final genre = settings.genreFanartMode != 0 && _loadedGenre == _selectedGenre ? _genreBytes : null;
+    if (settings.genreFanartMode == 2 && genre != null) return genre;
+    if (!allowArtist) return null;
+    return artist ?? genre;
+  }
+  bool get _displayingGenre => _genreBytes != null && identical(_displayFanart, _genreBytes);
+  void _loadGenreFanart() {
+    final enabled = settings.genreFanartMode != 0 && (_isGenreTheme || settings.backgroundSource == 6) && (!_isGenreTheme || !settings.fanartOverride || settings.genreFanartMode == 2);
+    final genre = enabled ? _selectedGenre : '';
+    final link = VybeLink.instance;
+    if (settings.genreFanartMode != 0 && settings.genreFanartSelection == 0 && _selectedGenre.isEmpty && (enabled || (!widget.driveHost && link.enabled && link.role == 'sender'))) model.resolveGenre();
+    if (genre.isNotEmpty && settings.genreFanartRotate && GenreFanart.count(genre) > 1) {
+      _genreCycleTimer ??= Timer.periodic(const Duration(seconds: 1), (_) { if (mounted) _loadGenreFanart(); });
+    } else { _genreCycleTimer?.cancel(); _genreCycleTimer = null; }
+    final path = GenreFanart.asset(genre, '${model.title}|${model.artist}|${model.album}', model.positionMs, settings.fanartCycleSeconds, settings.genreFanartRotate);
+    if (path == _genreAsset) return;
+    _genreAsset = path;
+    final request = ++_genreRequest;
+    if (genre != _loadedGenre) _genreBytes = null;
+    if (path.isEmpty) return;
+    rootBundle.load(path).then<void>((data) {
+      if (!mounted || request != _genreRequest) return;
+      setState(() { _loadedGenre = genre; _genreBytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes); });
+    }).catchError((Object error) { if (mounted && request == _genreRequest) debugPrint('VYBE genre fanart unavailable: $path'); });
+  }
   Uint8List? _clearLogoBytes;
   String _clearLogoArtist = '';
   int _clearLogoRequest = 0;
@@ -213,6 +250,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   @override
   void dispose() {
+    _genreCycleTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _fxGovernor.stop();
     _fxProfiler.stop();
@@ -739,6 +777,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   Future<void> _loadFanart() async {
+    _loadGenreFanart();
     _loadClearLogo();
     final artist = model.artist.trim();
     final link = VybeLink.instance;
@@ -976,7 +1015,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   Widget _albumBackdrop() {
-    if (settings.backgroundSource == 6 && _fanartBytes != null) {
+    final fanart = _displayFanart;
+    if (settings.backgroundSource == 6 && fanart != null) {
       return Stack(fit: StackFit.expand, children: [
         // Fanart was unblurred before this setting. Keep that original look
         // at the default value while allowing additional softening.
@@ -985,7 +1025,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             sigmaX: (settings.bgBlur - 6.0).clamp(0.0, 12.0).toDouble(),
             sigmaY: (settings.bgBlur - 6.0).clamp(0.0, 12.0).toDouble(),
             tileMode: TileMode.clamp),
-          child: Image.memory(_fanartBytes!, fit: BoxFit.cover, gaplessPlayback: true,
+          child: Image.memory(fanart, fit: BoxFit.cover, gaplessPlayback: true,
             filterQuality: FilterQuality.low),
         ),
         // A single darkness layer controlled entirely by Background darkness.
@@ -1080,12 +1120,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   );
 
   Widget _buildCinematicBackdrop() {
-    final fanart = _fanartBytes;
+    final fanart = _displayFanart;
     final art = model.art;
     final hasAlbum = art != null && !art.flat;
     // Fanart first unless explicitly overridden. The two options below are
     // FALLBACKS when fanart is missing, not competing fanart sources.
-    final showFanart = !settings.fanartOverride && fanart != null;
+    final showFanart = fanart != null;
     final useAlbum = !showFanart &&
         settings.fanartFallbackSource == 0 && hasAlbum;
     final hasImage = showFanart || useAlbum;
@@ -1110,7 +1150,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       AnimatedSwitcher(
         duration: const Duration(milliseconds: 700),
         child: SizedBox.expand(
-          key: ValueKey(showFanart ? 'fanart:${_fanartArtist}:$_fanartGalleryIndex' :
+          key: ValueKey(showFanart ? (_displayingGenre ? 'genre:$_genreAsset' : 'fanart:${_fanartArtist}:$_fanartGalleryIndex') :
               useAlbum ? 'cinematic-album:${model.artist}:${model.album}' :
               'cinematic-template:${settings.cinematicPalette}'),
           child: image)),

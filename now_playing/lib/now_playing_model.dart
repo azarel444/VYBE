@@ -10,6 +10,7 @@ import 'net.dart';
 import 'media_cache.dart';
 import 'local_artwork.dart';
 import 'palette.dart';
+import 'genre_fanart.dart';
 
 /// Talks to the Kotlin side (MainActivity) which listens to the active
 /// Android media session, whichever player app owns it.
@@ -28,6 +29,25 @@ class NowPlayingModel extends ChangeNotifier {
   String title = '';
   String artist = '';
   String album = '';
+  String genre = '';
+  String _genreLookupTrack = '';
+  bool _genreDisposed = false;
+  final Map<String, String> _genreCache = {};
+
+  Future<void> resolveGenre() async {
+    if (_genreDisposed || _linkReceiverActive || !artLookupEnabled || GenreFanart.normalize(genre).isNotEmpty || title.trim().isEmpty || artist.trim().isEmpty || _trackKey.isEmpty || _genreLookupTrack == _trackKey) return;
+    final key = _trackKey;
+    _genreLookupTrack = key;
+    final result = _genreCache[key] ?? await GenreFanart.lookup(title, artist, album);
+    if (_genreDisposed) return;
+    if (result.isNotEmpty) {
+      _genreCache[key] = result;
+      if (_genreCache.length > 200) _genreCache.remove(_genreCache.keys.first);
+    }
+    if (_trackKey != key || _linkReceiverActive || GenreFanart.normalize(genre).isNotEmpty || result.isEmpty) return;
+    genre = result;
+    notifyListeners();
+  }
   int durationMs = 0;
   ArtAssets? art;
 
@@ -177,6 +197,7 @@ class NowPlayingModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _genreDisposed = true;
     _sub?.cancel();
     _fftSub?.cancel();
     _netTimer?.cancel();
@@ -241,7 +262,7 @@ class NowPlayingModel extends ChangeNotifier {
 
   void applyLinkMetadata({required String titleValue, required String artistValue,
       required String albumValue, required bool isPlaying, required bool isActive,
-      required int duration, required int position, Uint8List? artwork}) {
+      required int duration, required int position, String genreValue = '', Uint8List? artwork}) {
     if (!_linkReceiverActive) return;
 
     // The sender may briefly report an empty session while Android switches
@@ -268,6 +289,7 @@ class NowPlayingModel extends ChangeNotifier {
       lyrics = null; _lyricsToken++;
     }
     title = titleValue; artist = artistValue; album = albumValue;
+    genre = genreValue;
     active = isActive; playing = isPlaying;
     durationMs = duration; _posMs = position; _stamp = DateTime.now();
     _trackKey = key; _albumKey = '${artist.toLowerCase()}|${album.toLowerCase()}';
@@ -338,6 +360,8 @@ class NowPlayingModel extends ChangeNotifier {
     // left out of the key: it must not count as a track change.
     final key = '$title|$artist|$album';
     final changed = key != _trackKey;
+    final suppliedGenre = (m['genre'] as String?) ?? '';
+    if (changed || GenreFanart.normalize(suppliedGenre).isNotEmpty) genre = suppliedGenre;
     final albumKey = '${artist.toLowerCase()}|${album.toLowerCase()}';
     final cacheAlbumKey = _albumArtKey(artist, album);
     final albumChanged = albumKey != _albumKey;
@@ -473,6 +497,7 @@ class NowPlayingModel extends ChangeNotifier {
     title = '';
     artist = '';
     album = '';
+    genre = ''; _genreLookupTrack = '';
     durationMs = 0;
     _trackKey = '';
     _albumKey = '';

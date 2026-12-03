@@ -621,6 +621,7 @@ open class MainActivity : FlutterActivity() {
             "title" to title,
             "artist" to artist,
             "album" to album,
+            "genre" to (md?.getString(MediaMetadata.METADATA_KEY_GENRE) ?: ""),
             "duration" to duration,
             "position" to pos,
             "speed" to speed.toDouble(),
