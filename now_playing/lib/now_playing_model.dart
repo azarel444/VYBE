@@ -63,13 +63,25 @@ class NowPlayingModel extends ChangeNotifier {
   String album = '';
   String genre = '';
   String _genreLookupTrack = '';
+  DateTime? _genreLookupRetry;
+  bool _genreLookupRunning = false;
   final Map<String, String> _genreCache = {};
 
   Future<void> resolveGenre() async {
-    if (_disposed || _linkReceiverActive || !artLookupEnabled || GenreFanart.normalize(genre).isNotEmpty || title.trim().isEmpty || artist.trim().isEmpty || _trackKey.isEmpty || _genreLookupTrack == _trackKey) return;
+    if (_disposed || _linkReceiverActive || !active || isSpotifyAdvertisement || !artLookupEnabled || GenreFanart.normalize(genre).isNotEmpty || title.trim().isEmpty || artist.trim().isEmpty || _trackKey.isEmpty) return;
+    if (_genreLookupTrack == _trackKey && (_genreLookupRunning || (_genreLookupRetry?.isAfter(DateTime.now()) ?? false))) return;
     final key = _trackKey;
     _genreLookupTrack = key;
-    final result = _genreCache[key] ?? await GenreFanart.lookup(title, artist, album);
+    _genreLookupRunning = true;
+    _genreLookupRetry = null;
+    var result = '';
+    try { result = _genreCache[key] ?? await GenreFanart.lookup(title, artist, album); }
+    catch (_) {} finally {
+      if (_genreLookupTrack == key) {
+        _genreLookupRunning = false;
+        _genreLookupRetry = DateTime.now().add(const Duration(minutes: 2));
+      }
+    }
     if (_disposed) return;
     if (result.isNotEmpty) {
       _genreCache[key] = result;
@@ -1736,7 +1748,7 @@ class NowPlayingModel extends ChangeNotifier {
     title = '';
     artist = '';
     album = '';
-    genre = ''; _genreLookupTrack = '';
+    genre = ''; _genreLookupTrack = ''; _genreLookupRunning = false; _genreLookupRetry = null;
     _catalogReleaseTitle = '';
     _releaseLookupTrack = '';
     durationMs = 0;

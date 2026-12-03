@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 
 import 'settings.dart';
+import 'genre_fanart.dart';
+import 'now_playing_model.dart';
 
 /// Opens only from the floating Customize button. The host bottom-sheet route
 /// supplies the upward entrance/exit animation; no persistent pull handle.
 class QuickCustomizeSheet extends StatefulWidget {
   final AppSettings settings;
+  final NowPlayingModel? model;
   final Color accent;
   final bool headUnit;
   final VoidCallback onOpenFx;
@@ -14,6 +17,7 @@ class QuickCustomizeSheet extends StatefulWidget {
   const QuickCustomizeSheet({
     super.key,
     required this.settings,
+    this.model,
     required this.accent,
     this.headUnit = false,
     required this.onOpenFx,
@@ -37,14 +41,15 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
   bool get _fanartTheme =>
       s.theme == AppSettings.tCinematic ||
       s.theme == AppSettings.tEditorial ||
-      s.theme == AppSettings.tCoverflow;
+      s.theme == AppSettings.tCoverflow ||
+      s.theme == AppSettings.tMusicVideo;
 
   int get _backgroundChoice {
     if (_fanartTheme) {
       if (!s.fanartOverride) return 0; // Artist photos first
       return s.fanartFallbackSource == 1 ? 2 : 1;
     }
-    return s.backgroundSource == 6 ? 0
+    return s.backgroundSource == 6 || (s.backgroundSource == 0 && s.fanartMode == 1) ? 0
         : s.backgroundSource == 0 ? 1 : 2;
   }
 
@@ -190,6 +195,42 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
       ]));
   }
 
+  Widget _genreControls() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _optionRow('Genre fanart', const ['Off', 'Fallback', 'Prefer genre'],
+        s.genreFanartMode, (i) => s.update(() => s.genreFanartMode = i)),
+      if (s.genreFanartMode != 0) ...[
+        Row(children: [
+          const SizedBox(width: 110, child: Text('Genre', style: TextStyle(fontSize: 13))),
+          Expanded(child: DropdownButton<int>(
+            value: s.genreFanartSelection,
+            isExpanded: true,
+            itemHeight: widget.headUnit ? 58 : 48,
+            dropdownColor: const Color(0xFF242833),
+            items: [
+              const DropdownMenuItem(value: 0, child: Text('Automatic')),
+              for (var i = 0; i < GenreFanart.labels.length; i++)
+                DropdownMenuItem(value: i + 1, child: Text(GenreFanart.labels[i])),
+            ],
+            onChanged: (i) { if (i != null) s.update(() => s.genreFanartSelection = i); },
+          )),
+        ]),
+        if (s.genreFanartSelection == 0 && widget.model != null)
+          AnimatedBuilder(animation: widget.model!, builder: (context, _) {
+            final id = GenreFanart.normalize(widget.model!.genre);
+            final index = GenreFanart.ids.indexOf(id);
+            return Text(index < 0 ? 'Detected genre: not available yet' :
+              'Detected genre: ' + GenreFanart.labels[index],
+              style: const TextStyle(fontSize: 12, color: Colors.white60));
+          }),
+        SwitchListTile(contentPadding: EdgeInsets.zero,
+          title: const Text('Rotate genre artwork'),
+          value: s.genreFanartRotate,
+          onChanged: (v) => s.update(() => s.genreFanartRotate = v)),
+      ],
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final fanartPhotoControls = _fanartTheme || _usingFanart;
@@ -320,6 +361,7 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                         _sourceChip(2, 'Animated'),
                       ])),
                   ]),
+                  if (_usingFanart) _genreControls(),
                   if (_backgroundChoice == 2)
                     _animatedSceneDropdown(),
                   _optionRow('Animation colors', const ['Default', 'Use album colors'],

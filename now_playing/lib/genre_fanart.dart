@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'net.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class GenreFanart {
   static const ids = <String>['pop', 'rock', 'indie', 'hip_hop', 'rnb_soul', 'electronic', 'lofi_chillhop', 'ambient_new_age', 'jazz_blues', 'country_americana', 'metal', 'classical_orchestral'];
@@ -10,15 +11,15 @@ class GenreFanart {
     final s = ' ' + raw.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim() + ' ';
     bool has(String pattern) => RegExp(' ($pattern) ').hasMatch(s);
     if (has(r'lo fi|lofi|chillhop|chill hop')) return 'lofi_chillhop';
-    if (has(r'metal|metalcore|deathcore|grindcore')) return 'metal';
-    if (has(r'hip hop|hiphop|rap|trap|boom bap|grime')) return 'hip_hop';
+    if (has(r'metal|metalcore|deathcore|grindcore|djent|thrash|doom metal')) return 'metal';
+    if (has(r'hip hop|hiphop|rap|trap|boom bap|grime|gangsta rap')) return 'hip_hop';
     if (has(r'r b|rnb|rhythm and blues|soul|funk|motown')) return 'rnb_soul';
     if (has(r'ambient|new age|meditation|relaxation')) return 'ambient_new_age';
     if (has(r'jazz|blues|bebop|swing')) return 'jazz_blues';
     if (has(r'classical|orchestral|orchestra|symphony|opera|baroque|chamber')) return 'classical_orchestral';
     if (has(r'country|americana|bluegrass|honky tonk')) return 'country_americana';
     if (has(r'indie|alternative|folk|dream pop|shoegaze|post punk')) return 'indie';
-    if (has(r'electronic|electronica|edm|dance|house|techno|trance|dubstep|drum and bass|dnb|synthwave|disco')) return 'electronic';
+    if (has(r'electronic|electronica|edm|dance|house|techno|trance|dubstep|drum and bass|drum n bass|dnb|synthwave|disco|breakbeat|progressive house|uk garage')) return 'electronic';
     if (has(r'rock|punk|grunge|rockabilly')) return 'rock';
     if (has(r'pop|k pop|j pop')) return 'pop';
     return '';
@@ -33,26 +34,109 @@ class GenreFanart {
     return 'assets/genre_fanart/${genre}_0${slot + 1}.webp';
   }
   static String _key(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-  // Metadata only; never fetch artwork. Reject ambiguous or mismatched tracks.
-  static Future<String> lookup(String title, String artist, String album) async {
-    if (_key(title).isEmpty || _key(artist).isEmpty) return '';
-    final response = await httpGetString(Uri.https('itunes.apple.com', '/search', {
-      'term': '$artist $title', 'entity': 'song', 'limit': '20',
-    }));
-    if (response == null) return '';
-    try {
-      final json = jsonDecode(response);
-      if (json is! Map || json['results'] is! List) return '';
-      final genres = <String>{};
-      for (final item in json['results'] as List) {
-        if (item is! Map) continue;
-        if (_key(item['trackName']?.toString() ?? '') != _key(title) ||
-            _key(item['artistName']?.toString() ?? '') != _key(artist)) continue;
-        if (album.isNotEmpty && _key(item['collectionName']?.toString() ?? '') != _key(album)) continue;
-        final genre = normalize(item['primaryGenreName']?.toString() ?? '');
-        if (genre.isNotEmpty) genres.add(genre);
+  static final Map<String, Future<String>> _pending = {};
+  static final Map<String, DateTime> _retryAfter = {};
+  static final Map<String, String> _artistCache = {};
+  static final _join = RegExp(r'\s+(?:feat(?:uring)?\.?|ft\.?|with|&|and|\+|x|vs\.?)\s+', caseSensitive: false);
+
+  static String _quoted(String value) =>
+      '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
+
+  static Future<Map?> _json(String path, Map<String, String> args) async {
+    final body = await httpGetString(Uri.https('musicbrainz.org', path, {...args, 'fmt': 'json'}));
+    if (body == null) return null;
+    try { final value = jsonDecode(body); return value is Map ? value : null; }
+    catch (_) { return null; }
+  }
+
+  static String _genreFrom(Map item) {
+    // Prefer the highest-voted recognized genre. Tags are a fallback only.
+    for (final field in ['genres', 'tags']) {
+      final raw = item[field];
+      if (raw is! List) continue;
+      final ranked = raw.whereType<Map>().toList()
+        ..sort((a,b) => ((b['count'] as num?) ?? 0).compareTo((a['count'] as num?) ?? 0));
+      for (final tag in ranked) {
+        if (((tag['count'] as num?) ?? 1) <= 0) continue;
+        final result = normalize(tag['name']?.toString() ?? '');
+        if (result.isNotEmpty) return result;
       }
-      return genres.length == 1 ? genres.first : '';
-    } catch (_) { return ''; }
+    }
+    return '';
+  }
+
+  static bool _matchesArtist(Map item, String name) {
+    final wanted = _key(name);
+    if (wanted.isEmpty) return false;
+    if (_key(item['name']?.toString() ?? '') == wanted) return true;
+    final aliases = item['aliases'];
+    return aliases is List && aliases.whereType<Map>().any((a) =>
+        a['type'] != 'Search hint' && _key(a['name']?.toString() ?? '') == wanted);
+  }
+
+  static Future<String> _lookupArtist(String name) async {
+    final result = await _json('/ws/2/artist/', {'query': 'artist:' + _quoted(name), 'limit': '15'});
+    final artists = result?['artists'];
+    if (artists is! List) return '';
+    final matches = artists.whereType<Map>().where((a) => _matchesArtist(a, name)).toList();
+    // Refuse ambiguous names with different recognized genres.
+    final found = <String>{};
+    for (final match in matches.take(3)) {
+      var genre = _genreFrom(match);
+      if (genre.isEmpty) {
+        final id = match['id']?.toString() ?? '';
+        if (RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id)) {
+          final full = await _json('/ws/2/artist/' + id, {'inc': 'genres+tags'});
+          if (full != null) genre = _genreFrom(full);
+        }
+      }
+      if (genre.isNotEmpty) found.add(genre);
+    }
+    return found.length == 1 ? found.first : '';
+  }
+
+  static Future<String> _cachedArtist(String name) async {
+    final key = _key(name);
+    if (key.isEmpty) return '';
+    final cached = _artistCache[key];
+    if (cached != null) return cached;
+    final pending = _pending[key];
+    if (pending != null) return pending;
+    final retry = _retryAfter[key];
+    if (retry != null && DateTime.now().isBefore(retry)) return '';
+    final future = () async {
+      SharedPreferences? prefs;
+      try { prefs = await SharedPreferences.getInstance(); } catch (_) {}
+      final stored = prefs?.getString('vybe_genre_artist_v2_' + key) ?? '';
+      if (ids.contains(stored)) {
+        _artistCache[key] = stored;
+        return stored;
+      }
+      final genre = await _lookupArtist(name);
+      if (genre.isNotEmpty) {
+        if (_artistCache.length >= 300) _artistCache.remove(_artistCache.keys.first);
+        _artistCache[key] = genre;
+        try { await prefs?.setString('vybe_genre_artist_v2_' + key, genre); } catch (_) {}
+      } else {
+        if (_retryAfter.length >= 300) _retryAfter.remove(_retryAfter.keys.first);
+        _retryAfter[key] = DateTime.now().add(const Duration(minutes: 2));
+      }
+      return genre;
+    }();
+    _pending[key] = future;
+    try { return await future; } finally { _pending.remove(key); }
+  }
+
+  /// Local/session tags are checked by the model before this method.
+  /// Search the full artist name, then the lead artist for collaborations.
+  /// No exact track title or album match is required, including remixes.
+  static Future<String> lookup(String title, String artist, String album) async {
+    final name = artist.trim();
+    if (name.isEmpty) return '';
+    final full = await _cachedArtist(name);
+    if (full.isNotEmpty) return full;
+    final lead = name.split(_join).first.trim();
+    if (_key(lead) != _key(name)) return _cachedArtist(lead);
+    return '';
   }
 }

@@ -937,6 +937,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           math.max(_headUnitControls ? 24.0 : 12.0, MediaQuery.viewPaddingOf(sheetContext).bottom)),
         child: QuickCustomizeSheet(
           settings: settings,
+          model: model,
           headUnit: _headUnitControls,
           accent: _palette.a,
           onOpenFx: () {
