@@ -1,0 +1,41 @@
+{
+  "pop": [
+    "assets/genre_fanart/pop_01.webp"
+  ],
+  "rock": [
+    "assets/genre_fanart/rock_01.webp"
+  ],
+  "indie": [
+    "assets/genre_fanart/indie_01.webp",
+    "assets/genre_fanart/indie_02.webp"
+  ],
+  "hip_hop": [
+    "assets/genre_fanart/hip_hop_01.webp",
+    "assets/genre_fanart/hip_hop_02.webp"
+  ],
+  "rnb_soul": [
+    "assets/genre_fanart/rnb_soul_01.webp"
+  ],
+  "electronic": [
+    "assets/genre_fanart/electronic_01.webp",
+    "assets/genre_fanart/electronic_02.webp"
+  ],
+  "lofi_chillhop": [
+    "assets/genre_fanart/lofi_chillhop_01.webp"
+  ],
+  "ambient_new_age": [
+    "assets/genre_fanart/ambient_new_age_01.webp"
+  ],
+  "jazz_blues": [
+    "assets/genre_fanart/jazz_blues_01.webp"
+  ],
+  "country_americana": [
+    "assets/genre_fanart/country_americana_01.webp"
+  ],
+  "metal": [
+    "assets/genre_fanart/metal_01.webp"
+  ],
+  "classical_orchestral": [
+    "assets/genre_fanart/classical_orchestral_01.webp"
+  ]
+}
