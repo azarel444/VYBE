@@ -2339,6 +2339,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // 20% of viewport width -> 16%, revealing more unobstructed fanart.
     // This is landscape-only; the portrait divider remains at 20% height.
     final landscapeDividerX = w * .16;
+    // Use one physical inset on both screen edges, not a percentage of
+    // screen width on the right and screen height on the top.
+    final landscapeMetadataInset = h * .055;
+    final landscapeMetadataWidth = w * .46;
     Widget readable(Widget child) => flipped
         ? Transform(alignment: Alignment.center,
             transform: Matrix4.diagonal3Values(-1, 1, 1), child: child)
@@ -2496,11 +2500,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         // Landscape Muzine: the artist/logo, song and album must live
         // together. The earlier split positioning left the artist near the
         // left divider and the title disconnected at the far right.
-        Positioned(right: w * .04, top: h * .055, width: w * .56,
+        Positioned(right: landscapeMetadataInset, top: landscapeMetadataInset,
+          width: landscapeMetadataWidth,
           child: readable(Column(
             mainAxisSize: MainAxisSize.min,
-            // Keep Muzine's right-hand metadata panel where it is, but
-            // center EACH role on the same axis regardless of text length.
+            // Anchor the entire centered metadata group in the upper corner.
+            // Do not right-align individual logo, title or album text.
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               if (settings.useArtistClearLogo &&
@@ -2518,8 +2523,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
               ],
             ]))),
         if (_hasLyrics)
-          Positioned(left: w * .37, right: w * .06, top: h * .43,
-            height: h * .19,
+          Positioned(right: landscapeMetadataInset, width: landscapeMetadataWidth,
+            top: h * .43, height: h * .19,
             child: readable(_lyricBlock(h, Alignment.center, vhs: false))),
       ],
       // Same Record Cut disc and playback-driven inertia, layered behind
@@ -6512,7 +6517,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       final minimumFraction =
           settings.theme == AppSettings.tCoverflow && _textPortrait
               ? .92 : .78;
-      final badgeWidth = fullPortraitVideoBadge
+      // Muzine landscape uses the centered plaque as the visible right
+      // boundary of its corner-anchored metadata group. A compact 78%
+      // plaque would create a second, unwanted horizontal inset.
+      final fullLandscapeMuzineBadge =
+          settings.theme == AppSettings.tEditorial && !_textPortrait;
+      final badgeWidth = fullPortraitVideoBadge || fullLandscapeMuzineBadge
           ? available
           : math.max(1.0, math.min(available,
               math.max(available * minimumFraction, desiredWidth))).toDouble();
