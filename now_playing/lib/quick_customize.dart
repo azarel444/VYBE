@@ -220,7 +220,7 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
             final id = GenreFanart.normalize(widget.model!.genre);
             final index = GenreFanart.ids.indexOf(id);
             return Text(index < 0 ? 'Detected genre: not available yet' :
-              'Detected genre: ' + GenreFanart.labels[index],
+              'Detected genre: ' + GenreFanart.labels[index] + (widget.model!.genreLookupStatus.isEmpty ? '' : ' • ' + widget.model!.genreLookupStatus),
               style: const TextStyle(fontSize: 12, color: Colors.white60));
           }),
         SwitchListTile(contentPadding: EdgeInsets.zero,

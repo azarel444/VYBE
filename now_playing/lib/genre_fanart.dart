@@ -13,11 +13,14 @@ class GenreFanart {
     if (has(r'lo fi|lofi|chillhop|chill hop')) return 'lofi_chillhop';
     if (has(r'metal|metalcore|deathcore|grindcore|djent|thrash|doom metal')) return 'metal';
     if (has(r'hip hop|hiphop|rap|trap|boom bap|grime|gangsta rap')) return 'hip_hop';
+    if (has(r'house|techno|trance|dubstep|drum and bass|drum n bass|dnb|synthwave|breakbeat|uk garage')) return 'electronic';
     if (has(r'r b|rnb|rhythm and blues|soul|funk|motown')) return 'rnb_soul';
     if (has(r'ambient|new age|meditation|relaxation')) return 'ambient_new_age';
+    if (has(r'blues') && has(r'rock')) return 'rock';
     if (has(r'jazz|blues|bebop|swing')) return 'jazz_blues';
     if (has(r'classical|orchestral|orchestra|symphony|opera|baroque|chamber')) return 'classical_orchestral';
     if (has(r'country|americana|bluegrass|honky tonk')) return 'country_americana';
+    if (has(r'alternative rock|folk rock|psychedelic rock|acid rock|hard rock|classic rock|progressive rock|southern rock')) return 'rock';
     if (has(r'indie|alternative|folk|dream pop|shoegaze|post punk')) return 'indie';
     if (has(r'electronic|electronica|edm|dance|house|techno|trance|dubstep|drum and bass|drum n bass|dnb|synthwave|disco|breakbeat|progressive house|uk garage')) return 'electronic';
     if (has(r'rock|punk|grunge|rockabilly')) return 'rock';
@@ -50,17 +53,31 @@ class GenreFanart {
   }
 
   static String _genreFrom(Map item) {
-    // Prefer the highest-voted recognized genre. Tags are a fallback only.
+    // Aggregate related subgenres into their parent artwork category.
+    // Prefer official genres over arbitrary free-form tags.
     for (final field in ['genres', 'tags']) {
       final raw = item[field];
       if (raw is! List) continue;
-      final ranked = raw.whereType<Map>().toList()
-        ..sort((a,b) => ((b['count'] as num?) ?? 0).compareTo((a['count'] as num?) ?? 0));
-      for (final tag in ranked) {
-        if (((tag['count'] as num?) ?? 1) <= 0) continue;
-        final result = normalize(tag['name']?.toString() ?? '');
-        if (result.isNotEmpty) return result;
+      final scores = <String, num>{};
+      final strongest = <String, num>{};
+      final seen = <String>{};
+      for (final tag in raw.whereType<Map>()) {
+        final name = tag['name']?.toString() ?? '';
+        if (!seen.add(name.toLowerCase())) continue;
+        final count = (tag['count'] as num?) ?? 1;
+        final genre = normalize(name);
+        if (count <= 0 || genre.isEmpty) continue;
+        scores[genre] = (scores[genre] ?? 0) + count;
+        if (count > (strongest[genre] ?? 0)) strongest[genre] = count;
       }
+      if (scores.isEmpty) continue;
+      final ranked = scores.keys.toList()..sort((a,b) {
+        final total = scores[b]!.compareTo(scores[a]!);
+        return total != 0 ? total : strongest[b]!.compareTo(strongest[a]!);
+      });
+      if (ranked.length > 1 && scores[ranked[0]] == scores[ranked[1]] &&
+          strongest[ranked[0]] == strongest[ranked[1]]) return '';
+      return ranked.first;
     }
     return '';
   }
@@ -82,14 +99,15 @@ class GenreFanart {
     // Refuse ambiguous names with different recognized genres.
     final found = <String>{};
     for (final match in matches.take(3)) {
-      var genre = _genreFrom(match);
-      if (genre.isEmpty) {
+      var genre = '';
+      {
         final id = match['id']?.toString() ?? '';
         if (RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id)) {
           final full = await _json('/ws/2/artist/' + id, {'inc': 'genres+tags'});
           if (full != null) genre = _genreFrom(full);
         }
       }
+      if (genre.isEmpty) genre = _genreFrom(match);
       if (genre.isNotEmpty) found.add(genre);
     }
     return found.length == 1 ? found.first : '';
@@ -107,7 +125,7 @@ class GenreFanart {
     final future = () async {
       SharedPreferences? prefs;
       try { prefs = await SharedPreferences.getInstance(); } catch (_) {}
-      final stored = prefs?.getString('vybe_genre_artist_v2_' + key) ?? '';
+      final stored = prefs?.getString('vybe_genre_artist_v3_' + key) ?? '';
       if (ids.contains(stored)) {
         _artistCache[key] = stored;
         return stored;
@@ -116,7 +134,7 @@ class GenreFanart {
       if (genre.isNotEmpty) {
         if (_artistCache.length >= 300) _artistCache.remove(_artistCache.keys.first);
         _artistCache[key] = genre;
-        try { await prefs?.setString('vybe_genre_artist_v2_' + key, genre); } catch (_) {}
+        try { await prefs?.setString('vybe_genre_artist_v3_' + key, genre); } catch (_) {}
       } else {
         if (_retryAfter.length >= 300) _retryAfter.remove(_retryAfter.keys.first);
         _retryAfter[key] = DateTime.now().add(const Duration(minutes: 2));

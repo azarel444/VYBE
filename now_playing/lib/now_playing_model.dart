@@ -62,13 +62,15 @@ class NowPlayingModel extends ChangeNotifier {
   String artist = '';
   String album = '';
   String genre = '';
+  String genreSource = '';
+  String get genreLookupStatus => _genreLookupRunning ? 'Looking up artist…' : genreSource;
   String _genreLookupTrack = '';
   DateTime? _genreLookupRetry;
   bool _genreLookupRunning = false;
   final Map<String, String> _genreCache = {};
 
   Future<void> resolveGenre() async {
-    if (_disposed || _linkReceiverActive || !active || isSpotifyAdvertisement || !artLookupEnabled || GenreFanart.normalize(genre).isNotEmpty || title.trim().isEmpty || artist.trim().isEmpty || _trackKey.isEmpty) return;
+    if (_disposed || _linkReceiverActive || !active || isSpotifyAdvertisement || !artLookupEnabled || genreSource == 'Artist catalog' || title.trim().isEmpty || artist.trim().isEmpty || _trackKey.isEmpty) return;
     if (_genreLookupTrack == _trackKey && (_genreLookupRunning || (_genreLookupRetry?.isAfter(DateTime.now()) ?? false))) return;
     final key = _trackKey;
     _genreLookupTrack = key;
@@ -87,8 +89,13 @@ class NowPlayingModel extends ChangeNotifier {
       _genreCache[key] = result;
       if (_genreCache.length > 200) _genreCache.remove(_genreCache.keys.first);
     }
-    if (_trackKey != key || _linkReceiverActive || GenreFanart.normalize(genre).isNotEmpty || result.isEmpty) return;
-    genre = result;
+    if (_trackKey != key || _linkReceiverActive) return;
+    if (result.isNotEmpty) {
+      genre = result;
+      genreSource = 'Artist catalog';
+    } else if (genreSource.isEmpty) {
+      genreSource = 'No verified artist genre';
+    }
     notifyListeners();
   }
 
@@ -1323,6 +1330,7 @@ class NowPlayingModel extends ChangeNotifier {
     }
     title = titleValue; artist = artistValue; album = albumValue;
     genre = genreValue;
+    genreSource = genreValue.isEmpty ? '' : 'VYBE Connect';
     sourceVideoId = RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(remoteVideoId)
         ? remoteVideoId : '';
     linkVideoPlaying = remoteVideoPlaying;
@@ -1518,7 +1526,13 @@ class NowPlayingModel extends ChangeNotifier {
     final key = '$title|$artist|$album';
     final changed = key != _trackKey;
     final suppliedGenre = (m['genre'] as String?) ?? '';
-    if (changed || GenreFanart.normalize(suppliedGenre).isNotEmpty) genre = suppliedGenre;
+    if (changed) {
+      genre = suppliedGenre;
+      genreSource = GenreFanart.normalize(suppliedGenre).isNotEmpty ? 'Player tag' : '';
+    } else if (genreSource != 'Artist catalog' && GenreFanart.normalize(suppliedGenre).isNotEmpty) {
+      genre = suppliedGenre;
+      genreSource = 'Player tag';
+    }
     final albumKey = '${artist.toLowerCase()}|${album.toLowerCase()}';
     final cacheAlbumKey = _albumArtKey(artist, album);
     final albumChanged = albumKey != _albumKey;
@@ -1748,7 +1762,7 @@ class NowPlayingModel extends ChangeNotifier {
     title = '';
     artist = '';
     album = '';
-    genre = ''; _genreLookupTrack = ''; _genreLookupRunning = false; _genreLookupRetry = null;
+    genre = ''; genreSource = ''; _genreLookupTrack = ''; _genreLookupRunning = false; _genreLookupRetry = null;
     _catalogReleaseTitle = '';
     _releaseLookupTrack = '';
     durationMs = 0;
