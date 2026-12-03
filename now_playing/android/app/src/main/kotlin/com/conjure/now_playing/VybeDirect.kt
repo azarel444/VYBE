@@ -658,7 +658,6 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
         publishVerifiedReceivers()
         discoveryPending = true
         val generation = ++discoveryGeneration
-        var busyRetries = 2
         fun current(): Boolean = generation == discoveryGeneration &&
             discoveryPending && ch === p2pChannel &&
             !resettingStaleGroup && connectingAddress == null
@@ -666,160 +665,136 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
             "message" to "Registering VYBE-only discovery request..."))
 
         fun fail(message: String) {
-            if (generation != discoveryGeneration) return
+            if (!current()) return
             discoveryPending = false
-            // Invalidate delayed callbacks from a failed/timed-out attempt.
             discoveryGeneration++
-            lastDiscoveryStartedMs = SystemClock.elapsedRealtime()
+            serviceRequest = null
+            // Allow the next auto-recovery tick to try again.
+            lastDiscoveryStartedMs = 0L
             event(mapOf("type" to "error", "message" to message))
         }
 
-        fun registerAndSearch(recoveriesRemaining: Int) {
-            if (!current()) return
-            // Query all DNS-SD records; only the VYBE marker and sender role are accepted above.
-            val request = WifiP2pDnsSdServiceRequest.newInstance()
-            service.addServiceRequest(ch, request, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() {
-                    if (generation != discoveryGeneration) {
-                        try { service.removeServiceRequest(ch, request, null) } catch (_: Exception) {}
-                        return
+        // All discovery stages share one bounded recovery budget. In
+        // particular, a manual Find must not fail just because clearing
+        // stale DNS-SD requests temporarily returns BUSY.
+        class DiscoveryAttempt {
+            private var busyRetries = 3
+            private var missingRetries = 1
+
+            fun recoverBusy(stage: String) {
+                if (!current()) return
+                if (busyRetries == 0) {
+                    fail("Android Wi-Fi Direct remains busy (2) during $stage; retry Find or toggle Wi-Fi on this device")
+                    return
+                }
+                val attempt = 4 - busyRetries
+                busyRetries--
+                serviceRequest = null
+                event(mapOf("type" to "status",
+                    "message" to "Android Wi-Fi Direct busy during $stage; recovering ($attempt/3)..."))
+                mainHandler.postDelayed({
+                    if (current()) stopAndClear()
+                }, 1000L * attempt)
+            }
+
+            fun search() {
+                if (!current()) return
+                service.discoverServices(ch, object : WifiP2pManager.ActionListener {
+                    override fun onSuccess() {
+                        if (!current()) return
+                        discoveryPending = false
+                        lastDiscoveryStartedMs = SystemClock.elapsedRealtime()
+                        event(mapOf("type" to "status",
+                            "message" to "Scanning for verified VYBE phones..."))
                     }
-                    serviceRequest = request
-                    event(mapOf("type" to "status",
-                        "message" to "VYBE service request registered; searching for VYBE phones..."))
-                    service.discoverServices(ch, object : WifiP2pManager.ActionListener {
-                        override fun onSuccess() {
-                            if (generation != discoveryGeneration) return
-                            discoveryPending = false
-                            event(mapOf("type" to "status",
-                                "message" to "Scanning for verified VYBE phones..."))
-                        }
-                        override fun onFailure(reason: Int) {
-                            if (generation != discoveryGeneration) return
-                            if (reason == WifiP2pManager.NO_SERVICE_REQUESTS &&
-                                recoveriesRemaining > 0) {
-                                // Android lost the request between the add
-                                // callback and discoverServices. Re-register.
+                    override fun onFailure(reason: Int) {
+                        if (!current()) return
+                        when {
+                            reason == WifiP2pManager.BUSY -> recoverBusy("service search")
+                            reason == WifiP2pManager.NO_SERVICE_REQUESTS && missingRetries > 0 -> {
+                                missingRetries--
                                 serviceRequest = null
                                 event(mapOf("type" to "status",
                                     "message" to "Android reset Wi-Fi discovery; repairing VYBE search..."))
-                                service.clearServiceRequests(ch,
-                                    object : WifiP2pManager.ActionListener {
-                                        override fun onSuccess() {
-                                            registerAndSearch(recoveriesRemaining - 1)
-                                        }
-                                        override fun onFailure(reason: Int) {
-                                            registerAndSearch(recoveriesRemaining - 1)
-                                        }
-                                    })
-                            } else {
-                                val description = if (reason == WifiP2pManager.NO_SERVICE_REQUESTS)
-                                    "Android lost Wi-Fi Direct service requests (3); toggle Wi-Fi to reset its radio"
-                                else "VYBE service search failed (Android code $reason)"
-                                fail(description)
+                                stopAndClear()
                             }
+                            else -> fail("VYBE service discovery failed (Android code $reason)")
                         }
-                    })
-                }
-                override fun onFailure(reason: Int) {
-                    if (!current()) return
-                    if (reason != WifiP2pManager.BUSY || busyRetries <= 0) {
-                        fail(if (reason == WifiP2pManager.BUSY)
-                            "Android Wi-Fi Direct still busy (2); retry Find after the radio settles, or toggle Wi-Fi"
-                        else "Cannot register VYBE discovery request (Android code $reason)")
-                        return
                     }
-                    val attempt = 3 - busyRetries
-                    busyRetries--
-                    serviceRequest = null
-                    event(mapOf("type" to "status",
-                        "message" to "Android Wi-Fi Direct busy (2); recovering discovery ($attempt/2)..."))
-                    // Release a stale scan, clear requests, and wait before
-                    // registering again. Do not remove the phone's group.
-                    var clearStarted = false
-                    var retryScheduled = false
-                    fun scheduleRetry() {
-                        if (!current() || retryScheduled) return
-                        retryScheduled = true
-                        mainHandler.postDelayed({
-                            if (current()) registerAndSearch(recoveriesRemaining)
-                        }, 1000L * attempt)
+                })
+            }
+
+            fun register() {
+                if (!current()) return
+                val request = WifiP2pDnsSdServiceRequest.newInstance()
+                service.addServiceRequest(ch, request, object : WifiP2pManager.ActionListener {
+                    override fun onSuccess() {
+                        if (!current()) {
+                            try { service.removeServiceRequest(ch, request, null) } catch (_: Exception) {}
+                            return
+                        }
+                        serviceRequest = request
+                        event(mapOf("type" to "status",
+                            "message" to "VYBE service request registered; searching for VYBE phones..."))
+                        search()
                     }
-                    fun clearRequests() {
-                        if (!current() || clearStarted) return
-                        clearStarted = true
-                        try {
-                            service.clearServiceRequests(ch, object : WifiP2pManager.ActionListener {
-                                override fun onSuccess() { scheduleRetry() }
-                                override fun onFailure(reason: Int) { scheduleRetry() }
-                            })
-                        } catch (_: Exception) { scheduleRetry() }
-                        mainHandler.postDelayed({ scheduleRetry() }, 1000L)
+                    override fun onFailure(reason: Int) {
+                        if (!current()) return
+                        if (reason == WifiP2pManager.BUSY) recoverBusy("request registration")
+                        else fail("Cannot register VYBE discovery request (Android code $reason)")
+                    }
+                })
+            }
+
+            fun stopAndClear() {
+                if (!current()) return
+                serviceRequest = null
+                var clearStarted = false
+                fun clearRequests() {
+                    if (!current() || clearStarted) return
+                    clearStarted = true
+                    var clearFinished = false
+                    fun cleared(reason: Int?) {
+                        if (!current() || clearFinished) return
+                        clearFinished = true
+                        when (reason) {
+                            null -> register()
+                            WifiP2pManager.BUSY -> recoverBusy("stale request cleanup")
+                            else -> fail("Cannot clear stale VYBE discovery requests (Android code $reason)")
+                        }
                     }
                     try {
-                        service.stopPeerDiscovery(ch, object : WifiP2pManager.ActionListener {
-                            override fun onSuccess() { clearRequests() }
-                            override fun onFailure(reason: Int) { clearRequests() }
+                        service.clearServiceRequests(ch, object : WifiP2pManager.ActionListener {
+                            override fun onSuccess() { cleared(null) }
+                            override fun onFailure(reason: Int) { cleared(reason) }
                         })
-                    } catch (_: Exception) { clearRequests() }
-                    mainHandler.postDelayed({ clearRequests() }, 1000L)
+                    } catch (_: Exception) {
+                        cleared(WifiP2pManager.ERROR)
+                    }
+                    // Some vendor radios never deliver cleanup callbacks.
+                    // Retry as BUSY rather than leaving Find stuck forever.
+                    mainHandler.postDelayed({ cleared(WifiP2pManager.BUSY) }, 1800L)
                 }
-            })
+                try {
+                    service.stopPeerDiscovery(ch, object : WifiP2pManager.ActionListener {
+                        override fun onSuccess() { clearRequests() }
+                        override fun onFailure(reason: Int) { clearRequests() }
+                    })
+                } catch (_: Exception) { clearRequests() }
+                mainHandler.postDelayed({ clearRequests() }, 1500L)
+            }
         }
 
-        // Reuse a registered service request during normal scans. Clearing
-        // and re-adding it every 20 seconds was interrupting in-flight
-        // discovery just as a user selected the head unit.
-        fun beginSearch(recoveriesRemaining: Int) {
-            service.discoverServices(ch, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() {
-                    if (generation != discoveryGeneration) return
-                    discoveryPending = false
-                    event(mapOf("type" to "status",
-                        "message" to "Scanning for verified VYBE phones..."))
-                }
-                override fun onFailure(reason: Int) {
-                    if (generation != discoveryGeneration) return
-                    if (reason == WifiP2pManager.NO_SERVICE_REQUESTS &&
-                        recoveriesRemaining > 0) {
-                        serviceRequest = null
-                        service.clearServiceRequests(ch,
-                            object : WifiP2pManager.ActionListener {
-                                override fun onSuccess() { registerAndSearch(0) }
-                                override fun onFailure(reason: Int) {
-                                    registerAndSearch(0)
-                                }
-                            })
-                    } else fail("VYBE service discovery failed (Android code $reason)")
-                }
-            })
-        }
-        if (force) {
-            // A deliberate Find tap must not reuse an OS request from a dead session.
-            serviceRequest = null
-            service.stopPeerDiscovery(ch, object : WifiP2pManager.ActionListener {
-                private fun clearAndSearch() {
-                    if (generation != discoveryGeneration) return
-                    service.clearServiceRequests(ch, object : WifiP2pManager.ActionListener {
-                        override fun onSuccess() { registerAndSearch(1) }
-                        override fun onFailure(reason: Int) {
-                            fail("Cannot clear stale VYBE discovery requests (Android code $reason); tap Find again")
-                        }
-                    })
-                }
-                override fun onSuccess() { clearAndSearch() }
-                override fun onFailure(reason: Int) { clearAndSearch() }
-            })
-        } else if (serviceRequest != null) beginSearch(1)
-        else registerAndSearch(1)
-        // Service callbacks can be lost on some radios; allow the next
-        // deliberate scan to recover without restarting the app.
+        val attempt = DiscoveryAttempt()
+        if (force) attempt.stopAndClear()
+        else if (serviceRequest != null) attempt.search()
+        else attempt.register()
+
+        // Enough time for the bounded cleanup backoff; no stale attempt
+        // can update the next session or remove the phone's hosted group.
         mainHandler.postDelayed({
-            if (generation == discoveryGeneration && discoveryPending) {
-                serviceRequest = null
-                fail("Wi-Fi Direct discovery timed out; tap Find to start a fresh request")
-            }
-        }, 12000L)
+            if (current()) fail("Wi-Fi Direct discovery timed out; retry Find or toggle Wi-Fi on this device")
+        }, 24000L)
         return true
     }
 
