@@ -1565,14 +1565,16 @@ document.head.appendChild(tag);
               ),
             ),
           )),
-        // Hide only the embedded video's preplay poster/spinner on slow
-        // WebViews. Logo, sleeve, metadata and controls remain above black.
+        // Keep the WebView mounted for startup, but mask its unverified
+        // poster/spinner with the SAME artist/genre/album fallback as audio
+        // playback. A slow or failed embed must never leave an empty black
+        // backdrop while valid artwork is available.
         if (_embedded && !_videoStartupVerified)
-          const Positioned.fill(child: IgnorePointer(
-            child: ColoredBox(color: Colors.black))),
+          Positioned.fill(child: IgnorePointer(child: _videoBackdrop())),
         // Customize Darkness affects artwork/fanart/animated fallback only;
         // video itself stays full brightness by default.
-        if (!_embedded && widget.backgroundDarkness > .001)
+        if ((!_embedded || !_videoStartupVerified) &&
+            widget.backgroundDarkness > .001)
           Positioned.fill(child: IgnorePointer(child: ColoredBox(
             color: Colors.black.withOpacity(
               widget.backgroundDarkness.clamp(0.0, 1.0))))),
