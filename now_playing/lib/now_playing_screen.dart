@@ -65,6 +65,25 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final model = NowPlayingModel();
   final settings = AppSettings();
+  static bool _batteryWarningShown = false;
+
+  Future<void> _checkBackgroundPower() async {
+    if (widget.driveHost || _batteryWarningShown || !settings.musicStart) return;
+    final status = await Native.permissionStatus();
+    if (!mounted || _batteryWarningShown ||
+        status['batteryExempt'] != false || !settings.musicStart) return;
+    _batteryWarningShown = true;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      content: const Text('Battery optimization is enabled. VYBE may miss music auto-launch while in the background.'),
+      duration: const Duration(seconds: 12),
+      action: SnackBarAction(label: 'Disable', onPressed: () async {
+        final opened = await Native.requestBatteryExemption();
+        if (!mounted || opened) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+          content: Text('Open Android Settings > Apps > VYBE > Battery.')));
+      }),
+    ));
+  }
   final sim = SpectrumSim();
   final _fanart = ArtistFanartCache();
   // Prepare only the next two actually published queue entries.
@@ -404,6 +423,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       } else {
         _prevTheme = settings.theme;
         _themeReady = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_checkBackgroundPower());
+        });
       }
     });
   }

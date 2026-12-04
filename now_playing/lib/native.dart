@@ -16,6 +16,7 @@ class Native {
         'notification': r?['notification'] == true,
         'audio': r?['audio'] == true,
         'overlay': r?['overlay'] == true,
+        if (r?['batteryExempt'] is bool) 'batteryExempt': r!['batteryExempt'] == true,
       };
     } catch (_) {
       return {'notification': false, 'audio': false, 'overlay': false};
@@ -87,6 +88,20 @@ class Native {
 
   static Future<void> openAccessSettings() => _fire('openAccessSettings');
   static Future<void> openOverlaySettings() => _fire('openOverlaySettings');
+
+  /// Android owns the exemption decision. The caller refreshes permission
+  /// status after returning from the system dialog or settings.
+  static Future<bool> requestBatteryExemption() async {
+    try {
+      return await _c.invokeMethod<bool>('requestBatteryExemption') == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> showBatteryExemptionSettings() async {
+    await requestBatteryExemption();
+  }
 
   /// Shows Android's audio permission prompt; true if it was granted.
   static Future<bool> requestAudio() async {

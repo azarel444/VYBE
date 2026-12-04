@@ -632,6 +632,7 @@ class SettingsScreen extends StatelessWidget {
       _switch('Open when music starts',
           'Opens VYBE whenever you start or change a song. It does not open when a song simply ends and the next one plays on its own',
           s.musicStart, (v) => s.setLaunchOrContentChoice('musicStart', v)),
+      const _BatteryOptimizationPanel(),
       _choices(
         'After music has been paused, play opens VYBE again after',
         const ['Any pause', '15 seconds', '30 seconds', '1 minute'],
@@ -910,6 +911,81 @@ class SettingsScreen extends StatelessWidget {
 
 }
 
+/// Show actual Android exemption state, not a locally saved switch.
+class _BatteryOptimizationPanel extends StatefulWidget {
+  const _BatteryOptimizationPanel();
+
+  @override
+  State<_BatteryOptimizationPanel> createState() => _BatteryOptimizationPanelState();
+}
+
+class _BatteryOptimizationPanelState extends State<_BatteryOptimizationPanel>
+    with WidgetsBindingObserver {
+  bool? _exempt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final permissions = await Native.permissionStatus();
+    if (mounted) setState(() => _exempt = permissions['batteryExempt']);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final exempt = _exempt == true;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 10, 8, 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(exempt ? Icons.check_circle : Icons.battery_alert,
+            color: exempt ? Colors.greenAccent : Colors.orangeAccent),
+          const SizedBox(width: 12),
+          Expanded(child: Text(exempt ? 'Battery optimization disabled'
+              : _exempt == false ? 'Battery optimization enabled'
+              : 'Battery optimization status unavailable',
+              style: const TextStyle(fontSize: 20))),
+        ]),
+        const SizedBox(height: 6),
+        const Text('Recommended for music auto-launch and persistent Connect. '
+            'Android may restrict background operation when VYBE is optimized. '
+            'Exemption may increase battery use.',
+            style: TextStyle(color: Colors.white70, fontSize: 15)),
+        if (!exempt)
+          Padding(padding: const EdgeInsets.only(top: 8),
+            child: FilledButton.icon(
+              icon: const Icon(Icons.battery_charging_full),
+              label: const Text('Disable battery optimization'),
+              onPressed: () async {
+                final opened = await Native.requestBatteryExemption();
+                if (!mounted) return;
+                if (!opened) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    content: Text('Open Android Settings > Apps > VYBE > Battery and allow unrestricted background use.')));
+                }
+                await _refresh();
+              },
+            )),
+      ]),
+    );
+  }
+}
+
 /// Live status of each permission, with a button to change it.
 class _PermissionsPanel extends StatefulWidget {
   const _PermissionsPanel();
@@ -1023,6 +1099,7 @@ class _PermissionsPanelState extends State<_PermissionsPanel>
           'Open settings',
           Native.openOverlaySettings,
         ),
+        const _BatteryOptimizationPanel(),
         const Padding(
           padding: EdgeInsets.fromLTRB(8, 8, 8, 0),
           child: Text(

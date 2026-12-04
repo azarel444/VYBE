@@ -444,7 +444,9 @@ open class MainActivity : FlutterActivity() {
                         "vulkanVersionFeature" to packageManager.hasSystemFeature("android.hardware.vulkan.version"),
                         "notificationListenerConnected" to (MediaListenerService.instance != null),
                         "overlayPermission" to (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)),
-                        "nativeOpenOnMusic" to getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE).getBoolean("openOnMusic", false)
+                        "nativeOpenOnMusic" to getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE).getBoolean("openOnMusic", false),
+                        "batteryOptimizationExempt" to batteryExempt(),
+                        "powerSaveMode" to (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode
                     )
                     if (Build.VERSION.SDK_INT >= 31) {
                         info["socManufacturer"] = Build.SOC_MANUFACTURER
@@ -464,6 +466,8 @@ open class MainActivity : FlutterActivity() {
                         performanceExport = Pair(report + "\n\nAuto-launch diagnostics (latest native events)\n" +
                             "notificationListenerConnected=${MediaListenerService.instance != null}\n" +
                             "overlayPermission=${Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)}\n" +
+                            "batteryOptimizationExempt=${batteryExempt()}\n" +
+                            "powerSaveMode=${(getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode}\n" +
                             "openOnMusic=${launchPrefs.getBoolean("openOnMusic", false)}\n" +
                             "avoidNav=${launchPrefs.getBoolean("avoidNav", true)}\n" + launchLog, result)
                         try {
@@ -879,6 +883,7 @@ open class MainActivity : FlutterActivity() {
                     }
                 }
                 "openOverlaySettings" -> { openOverlaySettings(); result.success(null) }
+                "requestBatteryExemption" -> result.success(requestBatteryExemption())
                 "getContentChoices" -> {
                     val prefs = getSharedPreferences("vybe_content_choices", Context.MODE_PRIVATE)
                     val keys = listOf("artLookup", "lyrics", "bootStart", "musicStart")
@@ -1970,11 +1975,40 @@ open class MainActivity : FlutterActivity() {
         return out
     }
 
+    /** The Android exemption list is authoritative; no fake preference. */
+    private fun batteryExempt(): Boolean {
+        if (Build.VERSION.SDK_INT < 23) return true
+        val power = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        return power.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    /** Request exemption for core background automation. Never grant it silently.
+     * Modified head units may omit the confirmation activity, so fall back
+     * to the system optimization list, then VYBE's app settings. */
+    private fun requestBatteryExemption(): Boolean {
+        if (batteryExempt()) return true
+        val intents = listOf(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        )
+        for (intent in intents) {
+            try {
+                startActivity(intent)
+                return true
+            } catch (error: Exception) {
+                Log.w("VYBE", "Battery exemption settings unavailable: ${intent.action}", error)
+            }
+        }
+        return false
+    }
+
     private fun permissionStatus(): Map<String, Boolean> {
         val audio = Build.VERSION.SDK_INT < 23 ||
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val overlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
-        return mapOf("notification" to hasAccess(), "audio" to audio, "overlay" to overlay)
+        return mapOf("notification" to hasAccess(), "audio" to audio, "overlay" to overlay,
+            "batteryExempt" to batteryExempt())
     }
 
     private var pendingAudioResult: MethodChannel.Result? = null
