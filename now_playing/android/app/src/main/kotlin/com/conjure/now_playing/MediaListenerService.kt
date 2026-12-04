@@ -399,8 +399,11 @@ class MediaListenerService : NotificationListenerService() {
                     val selected = userChangeAt[pkg]?.let {
                         now - it in 0L..10000L
                     } == true
-                    val recent = timestampRecent ||
-                        (live && (resumed || selected || nearStart))
+                    // Polling must recognize a real observed pause-to-play
+                    // transition too. Some car players publish no callbacks
+                    // and retain stale timestamps even when starting a song.
+                    val recent = timestampRecent || resumed || selected ||
+                        (nearStart && (live || position in 0L..1800L))
                     trace(pkg, "PLAYING live=$live recent=$recent position=$position timestampRecent=$timestampRecent resumed=$resumed selected=$selected nearStart=$nearStart")
                     onStart(c, recent)
                 }
@@ -458,7 +461,7 @@ class MediaListenerService : NotificationListenerService() {
         try {
             val i = Intent(this, MainActivity::class.java)
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            trace(pkg, "attempting launch")
+            trace(pkg, "attempting launch; overlayPermission=${android.os.Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(this)}")
             startActivity(i)
             trace(pkg, "startActivity returned (foreground not guaranteed)")
             lastLaunch = now

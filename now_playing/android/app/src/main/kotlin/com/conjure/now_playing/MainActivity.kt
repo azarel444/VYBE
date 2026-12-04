@@ -441,7 +441,10 @@ open class MainActivity : FlutterActivity() {
                         "density" to metrics.density,
                         "refreshHz" to display.refreshRate,
                         "reportedGles" to am.deviceConfigurationInfo.glEsVersion,
-                        "vulkanVersionFeature" to packageManager.hasSystemFeature("android.hardware.vulkan.version")
+                        "vulkanVersionFeature" to packageManager.hasSystemFeature("android.hardware.vulkan.version"),
+                        "notificationListenerConnected" to (MediaListenerService.instance != null),
+                        "overlayPermission" to (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)),
+                        "nativeOpenOnMusic" to getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE).getBoolean("openOnMusic", false)
                     )
                     if (Build.VERSION.SDK_INT >= 31) {
                         info["socManufacturer"] = Build.SOC_MANUFACTURER
@@ -454,7 +457,15 @@ open class MainActivity : FlutterActivity() {
                     if (report == null || performanceExport != null) {
                         result.error("export", "No report or export already open", null)
                     } else {
-                        performanceExport = Pair(report, result)
+                        val launchPrefs = getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE)
+                        val launchLog = launchPrefs.getString("launch_diagnostics", "No launch events yet.")
+                        // The user can reproduce an auto-launch failure before
+                        // opening VYBE and export the native trace on the SD card.
+                        performanceExport = Pair(report + "\n\nAuto-launch diagnostics (latest native events)\n" +
+                            "notificationListenerConnected=${MediaListenerService.instance != null}\n" +
+                            "overlayPermission=${Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)}\n" +
+                            "openOnMusic=${launchPrefs.getBoolean("openOnMusic", false)}\n" +
+                            "avoidNav=${launchPrefs.getBoolean("avoidNav", true)}\n" + launchLog, result)
                         try {
                             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                 addCategory(Intent.CATEGORY_OPENABLE)

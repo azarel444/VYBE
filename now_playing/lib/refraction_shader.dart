@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 /// backdrop and transforms its actual pixels, leaving foreground UI sharp.
 /// Unsupported devices keep the legacy canvas FX. WebView video is excluded.
 class RefractionShaderLayer extends StatefulWidget {
+  final bool reducedQuality;
   final double time;
   final double bass;
   final double strength;
@@ -22,6 +23,7 @@ class RefractionShaderLayer extends StatefulWidget {
   const RefractionShaderLayer({super.key, required this.time, required this.bass,
     required this.strength, required this.mode,
     required this.blendMode, required this.blendOpacity, required this.effectSize,
+    this.reducedQuality = false,
     this.rayPhase = 0.0,
     this.pulseAge = 99.0,
     this.origin = const Offset(0.5, 0.5),
@@ -79,6 +81,7 @@ class _RefractionShaderLayerState extends State<RefractionShaderLayer> {
     shader.setFloat(19, widget.origin.dx);
     shader.setFloat(20, widget.origin.dy);
     shader.setFloat(21, widget.rayPhase);
+    shader.setFloat(22, widget.reducedQuality ? 0.0 : 1.0);
     return ClipRect(child: BackdropFilter(
       filter: ui.ImageFilter.shader(shader),
       child: widget.child,

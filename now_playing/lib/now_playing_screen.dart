@@ -313,6 +313,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           'playing': model.playing,
           'receivedFanartBytes': link.receivedFanart?.length ?? 0,
           'displayFanartBytes': _displayFanart?.length ?? 0,
+          'fanartDim': settings.cinematicDarkness,
+          'fanartContrast': settings.cinematicContrast,
+          'fanartBlur': settings.cinematicBlur,
+          'backgroundDarkness': settings.bgOverlay,
+          'gpuFxActive': _gpuFxActive,
+          'launchOnMusic': settings.musicStart,
+          'accessGranted': model.accessGranted,
           'genreFanart': _displayingGenre,
           'artworkLoading': _fanartLoadingArtist.isNotEmpty,
         };
@@ -1152,7 +1159,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     buildTitle: (a) => _metadataText(_VybeTextRole.title, a),
                     buildAlbum: (a) => _metadataText(_VybeTextRole.album, a),
                     buildFallbackBackground: _musicVideoFallbackBackground,
-                    backgroundDarkness: settings.bgOverlay,
+                    backgroundDarkness: _displayFanart != null && !settings.fanartOverride
+                        ? settings.bgOverlay.clamp(0.0, .70).toDouble()
+                        : settings.bgOverlay,
                     artistLogoScale: settings.artistLogoScale,
                     onVideoPlaybackChanged: (playing) {
                       _musicVideoIsPlaying = playing;
@@ -1927,17 +1936,25 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final hasAlbum = art != null && !art.flat;
     Widget background = showFanart
         ? Image.memory(fanart!, fit: BoxFit.cover,
-            alignment: Alignment.topCenter, gaplessPlayback: true)
+            alignment: Alignment.center, gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+            errorBuilder: (context, error, stack) => hasAlbum
+                ? _albumBackgroundImage(art!)
+                : Image.asset('assets/vybe_album_placeholder.png',
+                    fit: BoxFit.cover))
         : useAnimated
             ? _premiumAnimatedBackground(settings.templateBackgroundMotion)
             : hasAlbum
                 ? _albumBackgroundImage(art!)
                 : Image.asset('assets/vybe_album_placeholder.png',
                     fit: BoxFit.cover);
-    background = ColorFiltered(
-      colorFilter: _contrastFilter(settings.cinematicContrast),
-      child: background,
-    );
+    // An identity ColorFilter needlessly allocates a full-screen layer.
+    if ((settings.cinematicContrast - 1.0).abs() > .001) {
+      background = ColorFiltered(
+        colorFilter: _contrastFilter(settings.cinematicContrast),
+        child: background,
+      );
+    }
     final blur = showFanart
         ? settings.cinematicBlur : settings.cinematicAlbumBlur;
     if (!useAnimated && blur > 0) {
@@ -1947,7 +1964,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         child: background,
       );
     }
-    if (showFanart || (!useAnimated && hasAlbum)) {
+    // Use the same photo layer as the regular background path. Avoid
+    // transformed intermediate filter surfaces for fanart on tier 0.
+    if (showFanart && _fxTier == 0) {
+      background = RepaintBoundary(child: background);
+    } else if (showFanart || (!useAnimated && hasAlbum)) {
       background = _drift(RepaintBoundary(child: background));
     }
     // MVP owns its own video fades and global darkness overlay.
@@ -1956,7 +1977,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       background = Stack(fit: StackFit.expand, children: [
         background,
         ColoredBox(color: Colors.black.withOpacity(
-          settings.cinematicDarkness.clamp(0.0, 1.0))),
+          // The video layout also applies global darkness. Do not allow
+          // the independent photo dim slider to fully obscure the image.
+          settings.cinematicDarkness.clamp(0.0, .80).toDouble())),
       ]);
     }
     return background;
@@ -2835,11 +2858,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// full-screen Impeller backdrop passes. Each pass samples the pixels
   /// produced by the previous pass, instead of painting symbolic strokes.
   /// In Compatibility mode the existing Canvas effects remain available.
+  // Retain one actual pixel-processing pass at the lowest automatic tier.
+  // The old expanded Canvas substitutes were both expensive and incapable
+  // of refracting the photo. Explicit Compatibility remains shader-free.
   bool get _gpuFxActive =>
       ui.ImageFilter.isShaderFilterSupported &&
       !settings.performance &&
       settings.fxPerformanceMode != 1 &&
-      (settings.fxPerformanceMode == 2 || _fxTier > 0);
+      (settings.fxPerformanceMode == 2 || _fxTier > 0 ||
+          settings.extraFx.values.any((enabled) => enabled));
 
   /// Resolve the real visible album/sleeve after layout in viewport space.
   /// If there is no measured anchor, do not emit FX at screen center.
@@ -2918,11 +2945,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       settings.kParticles, settings.kBloom, settings.vhsEffects,
     ];
     final tier = settings.fxPerformanceMode == 2 ? 2 : _fxTier;
-    final limit = tier <= 1 ? 5 : names.length;
+    final limit = tier == 0 ? 1 : tier == 1 ? 3 : names.length;
     final fx = <Widget>[];
     var budgeted = 0;
     for (var i = 0; i < names.length; i++) {
       if (!enabled[i] || intensity[i] <= 0) continue;
+      if (tier == 0 && i >= 10) continue;
       // Coverflow's shockwave and bloom use dedicated central-art layers.
       if (settings.theme == AppSettings.tCoverflow && (i == 4 || i == 19)) {
         continue;
@@ -2956,6 +2984,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           pulseAge: ripples.starts.isEmpty ? 99.0 :
               (_time - ripples.starts.last).clamp(0.0, 99.0).toDouble(),
           mode: i,
+          reducedQuality: tier == 0,
           strength: strength,
           blendMode: blend,
           blendOpacity: settings.fxBlendOpacity[name] ?? 1.0,
@@ -3051,7 +3080,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             inPlane(AppSettings.extraFxNames[i]) &&
             // GPU path renders all ten with real image processing.
             // Coverflow retains the depth-anchored shockwave painter.
-            (!_gpuFxActive || (coverflow && i == 1 && coverflowDepthOnly)))
+            // Do not replace real distortion with costly painted lines
+            // when the renderer cannot support it at the lowest tier.
+            (tier > 0 && !_gpuFxActive ||
+                (coverflow && i == 1 && coverflowDepthOnly && tier > 0)))
           layer(AppSettings.extraFxNames[i], ExpandedFxPainter(mode: i, clock: fxClock, palette: p,
             artKey: _artKey,
             layerKey: _expandedFxLayerKeys[i],

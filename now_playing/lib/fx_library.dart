@@ -248,7 +248,7 @@ class _FxLibraryScreenState extends State<FxLibraryScreen> {
         // Keep expensive static preview painters near the visible viewport.
         return CustomScrollView(cacheExtent: 100, slivers: [
           SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(16,12,16,8), child: Column(crossAxisAlignment: CrossAxisAlignment.start,children: [
-            const Text('GPU image effects and atmospheric layers for your artwork background', style: TextStyle(color: Colors.white70)),
+            const Text('GPU image effects and atmospheric layers for your artwork background. Preview tiles are lightweight illustrations. Actual distortion requires shader support; Auto limits simultaneous effects when rendering is slow.', style: TextStyle(color: Colors.white70)),
             const SizedBox(height: 8),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
@@ -265,7 +265,7 @@ class _FxLibraryScreenState extends State<FxLibraryScreen> {
               decoration: const InputDecoration(labelText: 'FX performance mode', isDense: true),
               items: const [
                 DropdownMenuItem(value: 0, child: Text('Auto — adaptive quality')),
-                DropdownMenuItem(value: 1, child: Text('Compatibility — reduced shader budget')),
+                DropdownMenuItem(value: 1, child: Text('Compatibility — no image distortion shaders')),
                 DropdownMenuItem(value: 2, child: Text('Maximum visuals — no auto downgrade')),
               ],
               onChanged: (v) { if (v != null) widget.settings.update(() => widget.settings.fxPerformanceMode = v); },
@@ -343,10 +343,82 @@ class _FxPainter extends CustomPainter {
     final pink=const Color(0xFFD57CF2);
     Paint line(Color color,double stroke) => Paint()..color=color..style=PaintingStyle.stroke..strokeWidth=stroke;
     if (effect >= 12) {
-      final clock = FxClock()..t = 3.0..bass = 0.7;
-      ExpandedFxPainter(mode: effect - 12, clock: clock,
-        palette: const ArtPalette(Color(0xFF4CCFF5), Color(0xFFD57CF2), Color(0xFF63F3C8)),
-        k: 1, repaint: const AlwaysStoppedAnimation<int>(0)).paint(canvas, size);
+      // Lightweight static illustrations: no blurred paths, saveLayers
+      // or full live effect painters inside a scrolling library.
+      final mode = effect - 12;
+      final w = size.width, h = size.height;
+      final paint = Paint()..style = PaintingStyle.stroke..strokeWidth = 1.5;
+      switch (mode) {
+        case 0:
+        case 2:
+        case 9:
+          for (var i = 0; i < 7; i++) {
+            final path = Path();
+            for (var j = 0; j <= 16; j++) {
+              final u = j / 16;
+              final y = h * (i + .5) / 7 +
+                  h * .06 * math.sin(u * 8 + i);
+              if (j == 0) { path.moveTo(0, y); }
+              else { path.lineTo(w * u, y); }
+            }
+            paint.color = i.isEven ? cyan : pink;
+            canvas.drawPath(path, paint);
+          }
+          break;
+        case 1:
+        case 3:
+        case 7:
+          for (var i = 1; i <= 6; i++) {
+            paint.color = i.isEven ? cyan : pink;
+            canvas.drawOval(Rect.fromCenter(center: c,
+                width: w * i / 6, height: h * i / 6), paint);
+          }
+          if (mode == 7) {
+            for (var i = 0; i < 12; i++) {
+              final a = i * math.pi / 6;
+              canvas.drawLine(c, c + Offset(math.cos(a) * w / 2,
+                  math.sin(a) * h / 2), paint);
+            }
+          }
+          break;
+        case 4:
+        case 6:
+          for (var i = 0; i < 6; i++) {
+            final path = Path()..moveTo(c.dx, c.dy);
+            for (var j = 1; j <= 10; j++) {
+              final f = j / 10;
+              final a = i * math.pi / 3 + (mode == 4
+                  ? .16 * math.sin(j * 5.7 + i) : f * .9);
+              path.lineTo(c.dx + math.cos(a) * w * f * .6,
+                  c.dy + math.sin(a) * h * f * .6);
+            }
+            paint.color = i.isEven ? cyan : pink;
+            canvas.drawPath(path, paint);
+          }
+          break;
+        case 5:
+          for (var i = 0; i < 6; i++) {
+            final x = w * (.12 + (i % 3) * .33);
+            final y = h * (.22 + (i ~/ 3) * .5);
+            final path = Path()..moveTo(x,y)
+                ..lineTo(x + scale*.23,y - scale*.12)
+                ..lineTo(x + scale*.14,y + scale*.27)..close();
+            canvas.drawPath(path, Paint()..color =
+                (i.isEven ? cyan : pink).withOpacity(.25));
+            paint.color = i.isEven ? cyan : pink;
+            canvas.drawPath(path,paint);
+          }
+          break;
+        case 8:
+          for (var i = 0; i < 34; i++) {
+            final a = i * 2.399963;
+            final f = (i + 1) / 34;
+            canvas.drawCircle(c + Offset(math.cos(a)*w*f*.5,
+                math.sin(a)*h*f*.5), 1.5 + i % 3,
+                Paint()..color = i.isEven ? cyan : pink);
+          }
+          break;
+      }
       return;
     }
     switch(effect) {

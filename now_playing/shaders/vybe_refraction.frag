@@ -17,6 +17,7 @@ uniform vec3 u_colorB;
 uniform vec3 u_colorC;
 uniform vec2 u_origin; // Artwork center in normalized screen coordinates.
 uniform float u_rayPhase; // Integrated Light Rays time (stops at speed zero).
+uniform float u_quality; // 0: single-pass reduced workload; 1: original quality
 out vec4 fragColor;
 
 float hash21(vec2 p) {
@@ -45,9 +46,12 @@ void main() {
   float bass = clamp(u_bass, 0.0, 1.0);
   float t = u_time;
   vec2 p = uv * vec2(u_size.x / max(u_size.y, 1.0), 1.0) / max(0.5, u_effectSize);
-  float a = wave(p, t);
-  float b = wave(p.yx * 1.21 + vec2(1.7, 0.8), t * 0.83);
   float mode = floor(u_mode + 0.5);
+  float a = 0.0, b = 0.0;
+  if (mode < 0.5) {
+    a = wave(p, t);
+    b = wave(p.yx * 1.21 + vec2(1.7, 0.8), t * 0.83);
+  }
   // Only liquid refraction uses the shared wave. Other modes must have
   // independent displacement fields or they all look like wavy water.
   vec2 displacement = mode < 0.5
@@ -92,6 +96,7 @@ void main() {
     vec2 shardShift = vec2(0.0);
     float bestDepth = -1.0;
     for (int i = 0; i < 18; i++) {
+      if (u_quality < 0.5 && i >= 6) break;
       float fi = float(i);
       float seed = fract(sin(fi * 71.37 + 4.2) * 43758.5453);
       float seed2 = fract(sin(fi * 39.83 + 18.3) * 22578.1453);
@@ -147,6 +152,7 @@ void main() {
     // Lightning bolts branch radially from the artwork; jagged and
     // intermittent rather than another set of horizontal sine lines.
     for (int i = 0; i < 7; i++) {
+      if (u_quality < 0.5 && i >= 3) break;
       float fi = float(i);
       float direction = fi * 2.399963 + .22 * sin(t*.27+fi*1.9)
           + .05 * sin(radius*82.0 + floor(t*13.0)+fi*7.1)
@@ -168,6 +174,7 @@ void main() {
     // Continuing the prior generation across the modulo boundary prevents
     // the whole streak abruptly disappearing and restarting.
     for (int i = 0; i < 9; i++) {
+      if (u_quality < 0.5 && i >= 3) break;
       float fi = float(i);
       float direction = fi * 2.399963 + sin(t*.19+fi*1.7)*.19;
       float curve = direction + radius*.95 +
@@ -217,6 +224,7 @@ void main() {
     // Particle currents swirl out from the selected album with unique
     // trajectories rather than a screen-wide generic sinusoidal warp.
     for (int i = 0; i < 15; i++) {
+      if (u_quality < 0.5 && i >= 5) break;
       float fi = float(i);
       float seed = hash21(vec2(fi, 8.1));
       float age = fract(t * (.018 + seed*.014) + fi*.193);
@@ -377,9 +385,11 @@ void main() {
       : mode > 19.5 ? .0034 * strength : 0.0;
   vec2 shift = normalize(displacement + vec2(0.0001)) * fringe;
   vec4 base = texture(u_texture, sampleUv);
-  float red = texture(u_texture, clamp(sampleUv + shift, vec2(0.002), vec2(0.998))).r;
-  float blue = texture(u_texture, clamp(sampleUv - shift, vec2(0.002), vec2(0.998))).b;
-  vec3 rgb = vec3(red, base.g, blue);
+  vec3 rgb = base.rgb;
+  if (fringe > 0.0 && u_quality >= 0.5) {
+    rgb.r = texture(u_texture, clamp(sampleUv + shift, vec2(0.002), vec2(0.998))).r;
+    rgb.b = texture(u_texture, clamp(sampleUv - shift, vec2(0.002), vec2(0.998))).b;
+  }
   if (mode > 1.5 && mode < 2.5) {
     rgb += vec3(glassHighlight * strength * base.a);
   }
