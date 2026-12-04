@@ -21,7 +21,7 @@ class AppSettings extends ChangeNotifier {
     'Bigfan',
     'Muzine',
     'Coverflow',
-    'Music Video',
+    'MVP',
   ];
 
   /// Theme numbers, so the screen does not rely on bare digits.

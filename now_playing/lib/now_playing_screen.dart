@@ -1831,26 +1831,48 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// Only build fallback visuals when the Music Video embed is unavailable.
   /// Preserve album/fanart motion and source, plus all photo filters.
   Widget _musicVideoFallbackBackground() {
-    if (settings.backgroundSource == 1) {
-      return ColorFiltered(
-        colorFilter: _contrastFilter(settings.bgContrast),
-        child: ImageFiltered(
-          imageFilter: ui.ImageFilter.blur(
-            sigmaX: settings.bgBlur, sigmaY: settings.bgBlur,
-            tileMode: TileMode.clamp),
-          child: _premiumAnimatedBackground(settings.templateBackgroundMotion),
-        ),
+    // MVP uses the same persisted source choices as the other fanart themes.
+    // Do not consult the legacy backgroundSource/fanartMode controls here.
+    final fanart = _displayFanart;
+    final art = model.art;
+    final showFanart = !settings.fanartOverride && fanart != null;
+    final useAnimated = !showFanart && settings.fanartFallbackSource == 1;
+    final hasAlbum = art != null && !art.flat;
+    Widget background = showFanart
+        ? Image.memory(fanart!, fit: BoxFit.cover,
+            alignment: Alignment.topCenter, gaplessPlayback: true)
+        : useAnimated
+            ? _premiumAnimatedBackground(settings.templateBackgroundMotion)
+            : hasAlbum
+                ? _albumBackgroundImage(art!)
+                : Image.asset('assets/vybe_album_placeholder.png',
+                    fit: BoxFit.cover);
+    background = ColorFiltered(
+      colorFilter: _contrastFilter(settings.cinematicContrast),
+      child: background,
+    );
+    final blur = showFanart
+        ? settings.cinematicBlur : settings.cinematicAlbumBlur;
+    if (!useAnimated && blur > 0) {
+      background = ImageFiltered(
+        imageFilter: ui.ImageFilter.blur(
+          sigmaX: blur, sigmaY: blur, tileMode: TileMode.clamp),
+        child: background,
       );
     }
-    final photo = _displayFanart != null &&
-        (settings.backgroundSource == 6 ||
-         (settings.backgroundSource == 0 && settings.fanartMode == 1));
-    final background = _albumBackdrop();
-    // Album already has contrast; fanart needs it added here.
-    return photo
-        ? ColorFiltered(colorFilter: _contrastFilter(settings.bgContrast),
-            child: background)
-        : background;
+    if (showFanart || (!useAnimated && hasAlbum)) {
+      background = _drift(RepaintBoundary(child: background));
+    }
+    // MVP owns its own video fades and global darkness overlay.
+    // Apply the independent fanart dim control only to the photo.
+    if (showFanart) {
+      background = Stack(fit: StackFit.expand, children: [
+        background,
+        ColoredBox(color: Colors.black.withOpacity(
+          settings.cinematicDarkness.clamp(0.0, 1.0))),
+      ]);
+    }
+    return background;
   }
 
   Widget _background() {
