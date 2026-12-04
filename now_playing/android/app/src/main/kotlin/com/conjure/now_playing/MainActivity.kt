@@ -1997,7 +1997,7 @@ open class MainActivity : FlutterActivity() {
                 startActivity(intent)
                 return true
             } catch (error: Exception) {
-                Log.w("VYBE", "Battery exemption settings unavailable: ${intent.action}", error)
+                android.util.Log.w("VYBE", "Battery exemption settings unavailable: ${intent.action}", error)
             }
         }
         return false
