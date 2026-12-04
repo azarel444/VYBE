@@ -444,7 +444,7 @@ open class MainActivity : FlutterActivity() {
                         "vulkanVersionFeature" to packageManager.hasSystemFeature("android.hardware.vulkan.version"),
                         "notificationListenerConnected" to (MediaListenerService.instance != null),
                         "overlayPermission" to (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)),
-                        "nativeOpenOnMusic" to getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE).getBoolean("openOnMusic", false),
+                        "nativeOpenOnMusic" to getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE).getBoolean("openOnMusic", true),
                         "batteryOptimizationExempt" to batteryExempt(),
                         "powerSaveMode" to (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode
                     )
@@ -468,7 +468,7 @@ open class MainActivity : FlutterActivity() {
                             "overlayPermission=${Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)}\n" +
                             "batteryOptimizationExempt=${batteryExempt()}\n" +
                             "powerSaveMode=${(getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode}\n" +
-                            "openOnMusic=${launchPrefs.getBoolean("openOnMusic", false)}\n" +
+                            "openOnMusic=${launchPrefs.getBoolean("openOnMusic", true)}\n" +
                             "avoidNav=${launchPrefs.getBoolean("avoidNav", true)}\n" + launchLog, result)
                         try {
                             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -914,7 +914,7 @@ open class MainActivity : FlutterActivity() {
                     val choices = getSharedPreferences("vybe_content_choices", Context.MODE_PRIVATE)
                     getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE).edit()
                         .putBoolean("openOnBoot", if (choices.contains("bootStart")) choices.getBoolean("bootStart", false) else (call.argument<Boolean>("boot") ?: false))
-                        .putBoolean("openOnMusic", if (choices.contains("musicStart")) choices.getBoolean("musicStart", false) else (call.argument<Boolean>("music") ?: false))
+                        .putBoolean("openOnMusic", if (choices.contains("musicStart")) choices.getBoolean("musicStart", true) else (call.argument<Boolean>("music") ?: true))
                         .putInt("graceSec", call.argument<Int>("graceSec") ?: 0)
                         .putBoolean("allowVideo", call.argument<Boolean>("allowVideo") ?: false)
                         .putBoolean("allowNav", call.argument<Boolean>("allowNav") ?: false)

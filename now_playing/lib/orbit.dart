@@ -73,6 +73,9 @@ class OrbitRingsPainter extends CustomPainter {
 
   /// Skips the bokeh and the streaks (performance mode).
   final bool lite;
+  /// Draw the four traveling glows on this same canvas, without blurred
+  /// intermediate surfaces or independently animated transforms.
+  final bool compactGlows;
 
   /// Faint horizontal streaks near the bottom (landscape only).
   final bool streaks;
@@ -83,6 +86,7 @@ class OrbitRingsPainter extends CustomPainter {
     required this.center,
     required this.artR,
     required this.lite,
+    this.compactGlows = false,
     required this.streaks,
     required Listenable repaint,
   }) : super(repaint: repaint);
@@ -106,6 +110,35 @@ class OrbitRingsPainter extends CustomPainter {
       final a = 2 * math.pi * i / n;
       return Offset(center.dx + math.cos(a) * r, center.dy + math.sin(a) * r);
     });
+  }
+
+  void _travelingGlow(Canvas canvas, double radius, double stroke,
+      Color color, double turns, double base, double arc) {
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final paint = Paint()..style = PaintingStyle.stroke;
+    // Approximate the soft halo with concentric translucent strokes.
+    // No MaskFilter, saveLayer, or separate texture to rotate.
+    if (base > 0) {
+      for (final band in const [3.6, 2.2, 1.0]) {
+        paint.strokeWidth = stroke * band;
+        paint.color = color.withOpacity(_c01(base * (band > 3 ? .18 : .36)));
+        canvas.drawCircle(center, radius, paint);
+      }
+    }
+    final angle = clock.t * turns * 2 * math.pi;
+    for (final band in const [3.4, 1.8, .8]) {
+      final alpha = band > 3 ? .12 : band > 1 ? .30 : .95;
+      paint
+        ..strokeWidth = stroke * band
+        ..shader = SweepGradient(
+          transform: GradientRotation(angle),
+          colors: [Colors.transparent, Colors.transparent,
+            color.withOpacity(_c01(.85 * arc * alpha)),
+            Colors.white.withOpacity(_c01(arc * alpha)), Colors.transparent],
+          stops: const [0.0, .58, .90, .975, 1.0],
+        ).createShader(rect);
+      canvas.drawCircle(center, radius, paint);
+    }
   }
 
   @override
@@ -135,6 +168,17 @@ class OrbitRingsPainter extends CustomPainter {
         ..strokeWidth = 2.0
         ..color = Colors.white.withOpacity(0.35),
     );
+
+    if (compactGlows) {
+      _travelingGlow(canvas, artR * 1.46, artR * .016,
+          Color.lerp(palette.a, Colors.white, .55)!, .05, .22, .90);
+      _travelingGlow(canvas, artR * 1.62, artR * .013,
+          Color.lerp(palette.b, Colors.white, .5)!, -.038, .14, .80);
+      _travelingGlow(canvas, artR * 1.9, artR * .01,
+          Color.lerp(palette.c, Colors.white, .5)!, .026, 0, .55);
+      _travelingGlow(canvas, artR * 1.012, artR * .03,
+          Color.lerp(palette.a, Colors.white, .7)!, .12, .5, 1);
+    }
 
     // Orbs circling on the two rings.
     final p = Paint();
@@ -177,7 +221,7 @@ class OrbitRingsPainter extends CustomPainter {
       }
     }
 
-    if (lite) return;
+    if (lite && !compactGlows) return;
 
     // Bokeh: soft lights drifting slowly around the whole group.
     p.style = PaintingStyle.fill;
@@ -194,7 +238,7 @@ class OrbitRingsPainter extends CustomPainter {
       canvas.drawCircle(pos, r, p);
     }
 
-    if (streaks) {
+    if (streaks && !lite) {
       final w = size.width;
       final h = size.height;
       const ys = [0.88, 0.91, 0.94, 0.965];
@@ -228,6 +272,7 @@ class OrbitRingsPainter extends CustomPainter {
       old.center != center ||
       old.artR != artR ||
       old.lite != lite ||
+      old.compactGlows != compactGlows ||
       old.streaks != streaks;
 }
 

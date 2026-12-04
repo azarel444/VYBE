@@ -8,6 +8,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'native.dart';
+import 'package:flutter/services.dart';
 import 'settings.dart';
 import 'vybe_link.dart';
 
@@ -77,7 +78,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   bool _art = true;
   bool _lyrics = false;
   bool _boot = false;
-  bool _music = false;
+  bool _music = true;
+  bool _musicChoiceTouched = false;
   String _deviceType = 'phone';
   bool _deviceChoiceTouched = false;
   Future<void> _pendingDeviceTypeWrite = Future<void>.value();
@@ -109,12 +111,23 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
   Future<void> _loadChoices() async {
     final p = await SharedPreferences.getInstance();
+    bool? nativeMusic;
+    try {
+      final choices = await const MethodChannel('nowplaying/control')
+          .invokeMapMethod<String, dynamic>('getContentChoices');
+      if (choices?['musicStart'] is bool) {
+        nativeMusic = choices!['musicStart'] as bool;
+      }
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _art = p.getBool('artLookup') ?? true;
       _lyrics = p.getBool('lyrics') ?? false;
       _boot = p.getBool('bootStart') ?? false;
-      _music = p.getBool('musicStart') ?? false;
+      if (!_musicChoiceTouched) {
+        _music = widget.settings?.musicStart ?? nativeMusic ??
+            p.getBool('musicStart') ?? true;
+      }
       if (!_deviceChoiceTouched) {
         _deviceType = p.getString('vybe_device_type') ??
             ((p.getString('link_role') ?? 'sender') == 'receiver'
@@ -147,22 +160,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   Future<void> _saveChoice(String key, bool v) async {
     final s = widget.settings;
     if (s != null) {
-      s.update(() {
-        switch (key) {
-          case 'artLookup':
-            s.artLookup = v;
-            break;
-          case 'lyrics':
-            s.lyrics = v;
-            break;
-          case 'bootStart':
-            s.bootStart = v;
-            break;
-          case 'musicStart':
-            s.musicStart = v;
-            break;
-        }
-      });
+      await s.setLaunchOrContentChoice(key, v);
       return;
     }
     final p = await SharedPreferences.getInstance();
@@ -425,7 +423,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
               _put('lyrics', v);
             }),
             _switchRow('Open when music starts', _music, (v) {
-              setState(() => _music = v);
+              setState(() { _music = v; _musicChoiceTouched = true; });
               _put('musicStart', v);
             }),
             _switchRow('Open when device starts', _boot, (v) {

@@ -451,7 +451,7 @@ class MediaListenerService : NotificationListenerService() {
         val prefs = getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE)
         val pkg = c.packageName
         val now = SystemClock.elapsedRealtime()
-        if (!prefs.getBoolean("openOnMusic", false)) { trace(pkg, "blocked: auto launch off"); return }
+        if (!prefs.getBoolean("openOnMusic", true)) { trace(pkg, "blocked: auto launch off"); return }
         val kind = PlayerFilter.classify(this, pkg, c.metadata)
         if (!PlayerFilter.allowed(prefs, pkg, kind)) { trace(pkg, "blocked: player filter kind=$kind"); return }
         if (MainActivity.visible) { trace(pkg, "skipped: VYBE visible"); return }

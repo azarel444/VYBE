@@ -5182,7 +5182,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // ----------------------------------------------------------------- orbit
 
   /// The round cover with a glowing white ring around it.
-  Widget _orbitArt(double d) {
+  Widget _orbitArt(double d, {bool compact = false}) {
     final art = model.art;
     final p = _palette;
     final bw = math.max(2.0, d * 0.006).toDouble();
@@ -5195,11 +5195,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           shape: BoxShape.circle,
           border: Border.all(color: Colors.white.withOpacity(0.6), width: bw),
           boxShadow: [
-            BoxShadow(
+            if (!compact) BoxShadow(
                 color: p.a.withOpacity(0.55),
                 blurRadius: d * 0.06,
                 spreadRadius: d * 0.004),
-            BoxShadow(
+            if (!compact) BoxShadow(
                 color: p.a.withOpacity(0.25),
                 blurRadius: d * 0.18,
                 spreadRadius: d * 0.02),
@@ -5321,6 +5321,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       artR = math.min(h * 0.29, w * 0.17).toDouble();
       c = Offset(w * (settings.layoutSwap ? 0.74 : 0.26), h / 2);
     }
+    final compactOrbit = settings.fxPerformanceMode != 2 &&
+        (settings.performance || settings.fxPerformanceMode == 1 || _fxTier < 2);
     final barsInner = artR * 1.08;
     final barsMax = artR * 0.40;
     final reach = barsInner + barsMax + 6;
@@ -5402,7 +5404,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
               palette: p,
               center: c,
               artR: artR,
-              lite: settings.performance,
+              lite: compactOrbit && _fxTier == 0,
+              compactGlows: compactOrbit,
               streaks: !narrow,
               repaint: _tick,
             ),
@@ -5410,11 +5413,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         ),
       ),
       // The thin orbit rings glow, with a light that runs round each one.
-      _glowRing(c, artR * 1.46, artR * 0.016, glowA,
+      if (!compactOrbit) _glowRing(c, artR * 1.46, artR * 0.016, glowA,
           turnsPerSec: 0.05, base: 0.22, arc: 0.9),
-      _glowRing(c, artR * 1.62, artR * 0.013, glowB,
+      if (!compactOrbit) _glowRing(c, artR * 1.62, artR * 0.013, glowB,
           turnsPerSec: -0.038, base: 0.14, arc: 0.8),
-      _glowRing(c, artR * 1.9, artR * 0.01, glowC,
+      if (!compactOrbit) _glowRing(c, artR * 1.9, artR * 0.01, glowC,
           turnsPerSec: 0.026, base: 0.0, arc: 0.55),
       if (settings.visualizer)
         Positioned(
@@ -5441,7 +5444,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         ),
       // The ring around the cover: a soft glow with a bright arc traveling
       // round it.
-      _glowRing(c, artR * 1.012, artR * 0.03, Color.lerp(p.a, Colors.white, 0.7)!,
+      if (!compactOrbit) _glowRing(c, artR * 1.012, artR * 0.03, Color.lerp(p.a, Colors.white, 0.7)!,
           turnsPerSec: 0.12, base: 0.5, arc: 1.0),
       Positioned(
         left: c.dx - artR,
@@ -5452,7 +5455,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           key: _artKey,
           behavior: HitTestBehavior.opaque,
           onTap: _openPlayer,
-          child: _orbitArt(artR * 2),
+          child: _orbitArt(artR * 2, compact: compactOrbit),
         ),
       ),
     ];
