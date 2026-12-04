@@ -2973,6 +2973,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     for (var i = 0; i < names.length; i++) {
       if (!enabled[i] || intensity[i] <= 0) continue;
       if (tier == 0 && i >= 10) continue;
+      // The localized cover halo handles adaptive tiers without another
+      // full-screen texture pass.
+      if (i == 19 && tier < 2) continue;
       // Coverflow's shockwave and bloom use dedicated central-art layers.
       if (settings.theme == AppSettings.tCoverflow && (i == 4 || i == 19)) {
         continue;
@@ -7032,14 +7035,40 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         child: Stack(
             clipBehavior: Clip.none,
             children: [
-              if (settings.fxBloom && settings.fxPerformanceMode == 2)
-                FxComposite(mode: settings.fxBlendMode['Cover Bloom'] ?? 0,
-                  opacity: settings.fxBlendOpacity['Cover Bloom'] ?? 1.0,
-                  child: _bloom(s)),
+              if (settings.fxBloom)
+                if (settings.fxPerformanceMode == 2)
+                  FxComposite(mode: settings.fxBlendMode['Cover Bloom'] ?? 0,
+                    opacity: settings.fxBlendOpacity['Cover Bloom'] ?? 1.0,
+                    child: _bloom(s))
+                else
+                  _adaptiveCoverBloom(s),
               (vhs || _vhsOn) ? _splitArt(s) : _artCard(s),
             ],
           ),
       );
+
+  /// Cheap localized halo at adaptive quality: no image blur, texture
+  /// readback or extra fullscreen shader. Keep the cover face sharp.
+  Widget _adaptiveCoverBloom(double s) {
+    final strength = (settings.kBloom *
+        (settings.fxBlendOpacity['Cover Bloom'] ?? 1.0))
+        .clamp(0.0, 1.0).toDouble();
+    final spread = (settings.fxSize['Cover Bloom'] ?? 1.0)
+        .clamp(.35, 2.5).toDouble();
+    final pad = s * .22 * spread;
+    return Positioned(left: -pad, top: -pad, right: -pad, bottom: -pad,
+      child: IgnorePointer(child: RepaintBoundary(child: DecoratedBox(
+        decoration: BoxDecoration(gradient: RadialGradient(
+          colors: [_palette.a.withOpacity(.85 * strength),
+            _palette.a.withOpacity(.56 * strength),
+            _palette.b.withOpacity(.25 * strength),
+            Colors.transparent],
+          stops: const [0.0, .56, .79, 1.0],
+          radius: .72,
+        )),
+      ))),
+    );
+  }
 
   /// Soft glow: a blurred, slightly larger copy of the cover behind it.
   Widget _bloom(double s) => RepaintBoundary(

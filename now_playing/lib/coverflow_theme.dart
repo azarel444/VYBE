@@ -127,6 +127,19 @@ class CoverflowScene extends StatelessWidget {
           e.slot != 0 && e.slot.abs() <= (portrait ? 2 : 3) &&
           e.thumb != null && e.thumb!.isNotEmpty).toList()
         ..sort((a, b) => b.slot.abs().compareTo(a.slot.abs()));
+      // Keep the composition intact when a player exposes no adjacent
+      // artwork (common with Bluetooth and album-only playback). These
+      // are visual sleeves only, never inserted into the actual queue.
+      final current = activeCover;
+      if (current != null && current.isNotEmpty) {
+        for (final slot in const [-1, 1]) {
+          if (!side.any((entry) => entry.slot == slot)) {
+            side.add(CoverflowCover(id: 'visual-current:$slot',
+                slot: slot, title: '', artist: '', thumb: current));
+          }
+        }
+        side.sort((a, b) => b.slot.abs().compareTo(a.slot.abs()));
+      }
 
       // The STAGE is not part of the track-change animation. The
       // previous TweenAnimationBuilder wrapped this whole Stack and

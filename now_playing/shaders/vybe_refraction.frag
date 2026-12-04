@@ -39,7 +39,7 @@ float wave(vec2 p, float t) {
 
 void main() {
   vec2 uv = FlutterFragCoord().xy / max(u_size, vec2(1.0));
-#ifdef IMPELLER_TARGET_OPENGLES
+#if defined(IMPELLER_TARGET_OPENGLES) && !defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)
   uv.y = 1.0 - uv.y;
 #endif
   float strength = clamp(u_strength, 0.0, 1.0);
@@ -60,7 +60,7 @@ void main() {
   float glassHighlight = 0.0;
   vec3 illumination = vec3(0.0);
   vec2 origin = clamp(u_origin, vec2(-0.15), vec2(1.15));
-#ifdef IMPELLER_TARGET_OPENGLES
+#if defined(IMPELLER_TARGET_OPENGLES) && !defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)
   origin.y = 1.0 - origin.y;
 #endif
   // Aspect-correct radial space makes rings and trails circular in pixels.
@@ -224,19 +224,30 @@ void main() {
     // Particle currents swirl out from the selected album with unique
     // trajectories rather than a screen-wide generic sinusoidal warp.
     for (int i = 0; i < 15; i++) {
-      if (u_quality < 0.5 && i >= 5) break;
+      bool reduced = u_quality < 0.5;
+      if (reduced && i >= 6) break;
       float fi = float(i);
       float seed = hash21(vec2(fi, 8.1));
-      float age = fract(t * (.018 + seed*.014) + fi*.193);
+      float age = fract(t * (.018 + seed*.014) + fi*(reduced ? .167 : .193));
       float angle = fi*2.399963 + .65*age + .13*sin(t*.2+fi);
+      vec2 direction = vec2(cos(angle),sin(angle))/aspect;
+      // Fit the low-density trajectories to the actual visible viewport.
+      // With only six lenses, letting them travel off screen made the
+      // effect appear to be off for long intervals.
       float travel = .03+age*1.34;
-      vec2 center = origin + vec2(cos(angle),sin(angle))*travel/aspect;
+      if (reduced) {
+        vec2 bounds = (step(vec2(0.0), direction)-origin) /
+            (sign(direction)*max(abs(direction),vec2(.001)) + vec2(.000001));
+        float edge = max(.12,min(bounds.x,bounds.y));
+        travel = .02+age*min(1.34,edge*.96);
+      }
+      vec2 center = origin + direction*travel;
       vec2 dv = (uv-center)*aspect;
       float fade = smoothstep(0.0,.16,age) *
           (1.0-smoothstep(.86,1.0,age));
-      float lens = gauss(length(dv),.016+seed*.022)*fade;
-      illumination += fxColor(fract(fi*.38)) * lens * .58;
-      displacement += dv/aspect * lens * .16 * strength;
+      float lens = gauss(length(dv),(reduced ? .032 : .016)+seed*.022)*fade;
+      illumination += fxColor(fract(fi*.38)) * lens * (reduced ? 1.0 : .58);
+      displacement += dv/aspect * lens * (reduced ? .30 : .16) * strength;
     }
   } else if (mode > 9.5 && mode < 10.5) {
     // Water Shimmer: surface-normal refraction with a moving caustic.

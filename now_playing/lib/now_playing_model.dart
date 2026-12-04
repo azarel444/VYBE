@@ -368,84 +368,21 @@ class NowPlayingModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Never collapse or delete the source queue. Compact actual distinct
-  // artwork into the three visible slots, searching deeper in real played
-  // history when several consecutive tracks share the same album sleeve.
+  // A cover represents a real track, not a unique album. Keep identical
+  // artwork when neighboring tracks share an album and preserve queue slots.
+  // Do not decode every image merely to decide whether it may be displayed.
   void _checkCoverflowRepeatedArtwork() {
-    final serial = ++_coverflowRepeatCheckSerial;
-    final candidates = List<CoverflowCover>.of(_coverflowCandidates);
-    final token = _coverflowToken;
-    final expectedTrack = _trackKey;
-    final activeBytes = art?.bytes;
-    if (candidates.isEmpty) {
-      _publishCoverflowSelection(const <CoverflowCover>[]);
-      return;
-    }
-
-    // An outgoing album is deliberately kept during a track transition.
-    // Until new art is confirmed, avoid comparing older history against
-    // that provisional center image. Once confirmed, run the full test.
-    if (activeBytes == null || _albumArtPriorityPending) {
-      final picks = <CoverflowCover>[];
-      for (final side in const [-1, 1]) {
-        final ordered = candidates.where((c) =>
-            c.slot * side > 0 && c.thumb != null && c.thumb!.isNotEmpty).toList()
-          ..sort((a, b) => a.slot.abs().compareTo(b.slot.abs()));
-        var count = 0;
-        final seen = <Uint8List>[];
-        for (final entry in ordered) {
-          if (count == 3) break;
-          final bytes = entry.thumb!;
-          if (seen.any((previous) =>
-              identical(previous, bytes) || listEquals(previous, bytes))) {
-            continue;
-          }
-          seen.add(bytes);
-          picks.add(entry.atSlot(side * ++count));
-        }
-      }
-      _publishCoverflowSelection(picks);
-      return;
-    }
-    unawaited(_pruneCoverflowRepeatedArtwork(
-        activeBytes, candidates, serial, expectedTrack, token));
-  }
-
-  Future<void> _pruneCoverflowRepeatedArtwork(
-      Uint8List activeArt, List<CoverflowCover> candidates,
-      int serial, String track, int token) async {
-    bool stale() => _disposed || serial != _coverflowRepeatCheckSerial ||
-        token != _coverflowToken || track != _trackKey;
-    final centerSample = await _coverflowImageSample(activeArt);
-    if (stale()) return;
-
-    final usedBytes = <Uint8List>[activeArt];
-    final usedSamples = <Uint8List>[
-      if (centerSample != null) centerSample,
-    ];
     final selected = <CoverflowCover>[];
-    for (final side in const [-1, 1]) {
-      final ordered = candidates.where((c) =>
-          c.slot * side > 0 && c.thumb != null && c.thumb!.isNotEmpty).toList()
-        ..sort((a, b) => a.slot.abs().compareTo(b.slot.abs()));
-      var count = 0;
-      for (final entry in ordered) {
-        if (count == 3) break;
-        final bytes = entry.thumb!;
-        if (usedBytes.any((old) =>
-            identical(old, bytes) || listEquals(old, bytes))) continue;
-        final sample = await _coverflowImageSample(bytes);
-        if (stale()) return;
-        if (sample != null &&
-            usedSamples.any((old) => _coverflowSameArtwork(old, sample))) {
-          continue;
-        }
-        selected.add(entry.atSlot(side * ++count));
-        usedBytes.add(bytes);
-        if (sample != null) usedSamples.add(sample);
-      }
+    final usedSlots = <int>{};
+    final candidates = List<CoverflowCover>.of(_coverflowCandidates)
+      ..sort((a, b) => a.slot.abs().compareTo(b.slot.abs()));
+    for (final entry in candidates) {
+      if (entry.slot == 0 || entry.slot.abs() > 3 ||
+          entry.thumb == null || entry.thumb!.isEmpty ||
+          !usedSlots.add(entry.slot)) continue;
+      selected.add(entry);
     }
-    if (!stale()) _publishCoverflowSelection(selected);
+    _publishCoverflowSelection(selected);
   }
 
   void _rememberCoverflowPrevious(String oldTitle, String oldArtist,
