@@ -42,9 +42,31 @@ open class MainActivity : FlutterActivity() {
     private var cacheFolderResult: MethodChannel.Result? = null
     private val artworkRequestCode = 8943
     private val cacheRequestCode = 8944
+    private val performanceExportCode = 8945
+    private var performanceExport: Pair<String, MethodChannel.Result>? = null
     @Deprecated("Legacy activity result used for Android 9 compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == performanceExportCode) {
+            val pending = performanceExport ?: return
+            performanceExport = null
+            val uri = data?.data
+            if (resultCode != android.app.Activity.RESULT_OK || uri == null) {
+                pending.second.success(false)
+                return
+            }
+            Thread {
+                try {
+                    contentResolver.openOutputStream(uri, "wt")?.use {
+                        it.write(pending.first.toByteArray(Charsets.UTF_8))
+                    } ?: throw java.io.IOException("Cannot open destination")
+                    runOnUiThread { pending.second.success(true) }
+                } catch (e: Exception) {
+                    runOnUiThread { pending.second.error("export", e.message, null) }
+                }
+            }.start()
+            return
+        }
         if (requestCode != artworkRequestCode && requestCode != cacheRequestCode) return
         val cachePicker = requestCode == cacheRequestCode
         val pending = if (cachePicker) cacheFolderResult else artworkFolderResult
@@ -388,6 +410,77 @@ open class MainActivity : FlutterActivity() {
                     "readReport" -> watchdog.read { report -> result.success(report) }
                     else -> result.notImplemented()
                 }
+            }
+        }
+
+        MethodChannel(messenger, "vybe/performance").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "device" -> {
+                    val memory = android.app.ActivityManager.MemoryInfo()
+                    val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                    am.getMemoryInfo(memory)
+                    val metrics = android.util.DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    val display = windowManager.defaultDisplay
+                    @Suppress("DEPRECATION")
+                    display.getRealMetrics(metrics)
+                    val info = linkedMapOf<String, Any?>(
+                        "manufacturer" to Build.MANUFACTURER,
+                        "model" to Build.MODEL,
+                        "hardware" to Build.HARDWARE,
+                        "board" to Build.BOARD,
+                        "android" to Build.VERSION.RELEASE,
+                        "sdk" to Build.VERSION.SDK_INT,
+                        "abis" to Build.SUPPORTED_ABIS.joinToString(","),
+                        "process64bit" to android.os.Process.is64Bit(),
+                        "cpuCores" to Runtime.getRuntime().availableProcessors(),
+                        "ramMB" to memory.totalMem / 1048576,
+                        "availableRamMB" to memory.availMem / 1048576,
+                        "lowRamDevice" to am.isLowRamDevice,
+                        "displayPixels" to "${metrics.widthPixels}x${metrics.heightPixels}",
+                        "density" to metrics.density,
+                        "refreshHz" to display.refreshRate,
+                        "reportedGles" to am.deviceConfigurationInfo.glEsVersion,
+                        "vulkanVersionFeature" to packageManager.hasSystemFeature("android.hardware.vulkan.version")
+                    )
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        info["socManufacturer"] = Build.SOC_MANUFACTURER
+                        info["socModel"] = Build.SOC_MODEL
+                    }
+                    result.success(info)
+                }
+                "save" -> {
+                    val report = call.argument<String>("report")
+                    if (report == null || performanceExport != null) {
+                        result.error("export", "No report or export already open", null)
+                    } else {
+                        performanceExport = Pair(report, result)
+                        try {
+                            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TITLE, "VYBE-performance-${System.currentTimeMillis()}.txt")
+                            }
+                            startActivityForResult(intent, performanceExportCode)
+                        } catch (e: Exception) {
+                            performanceExport = null
+                            result.error("export", e.message, null)
+                        }
+                    }
+                }
+                "share" -> {
+                    val report = call.argument<String>("report") ?: ""
+                    try {
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, report)
+                        }, "Share VYBE performance report"))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("share", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
             }
         }
 

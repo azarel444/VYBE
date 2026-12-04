@@ -1,5 +1,6 @@
 import 'local_artwork_scan.dart';
 import 'freeze_diagnostics.dart';
+import 'performance_diagnostics.dart';
 import 'vybe_link_settings.dart';
 import 'integration_diagnostics.dart';
 import 'package:flutter/material.dart';
@@ -133,6 +134,9 @@ class SettingsScreen extends StatelessWidget {
           s.lyrics, (v) => s.setLaunchOrContentChoice('lyrics', v)),
       if (_showDiagnostics) ...[
       _section('Stability diagnostics'),
+      _action('Performance capture',
+          'Start capture, reproduce lag, return here to stop and save a report to your memory card.',
+          'Performance report', () => PerformanceDiagnostics.showPanel(context)),
       _action('Crash & freeze report',
           'View the last detected UI hang and recent Android process exits. Stored locally; copy after restarting VYBE.',
           'View report', () => FreezeDiagnostics.showReport(context)),

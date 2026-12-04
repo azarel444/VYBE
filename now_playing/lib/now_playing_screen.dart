@@ -1,5 +1,6 @@
 import 'onboarding.dart';
 import 'freeze_diagnostics.dart';
+import 'performance_diagnostics.dart';
 import 'vybe_link.dart';
 import 'vybe_link_artist_art_cache.dart';
 import 'dart:async';
@@ -159,6 +160,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   Future<void> _pushOpaqueMenu(WidgetBuilder builder, {String label = 'Menu'}) async {
     if (!mounted || _sceneCovered) return;
     _sceneCovered = true;
+    _diagnosticOpaqueMenu = label;
     if (!widget.driveHost) FreezeDiagnostics.mark(label);
     _ticker.stop();
     _syncFxGovernor();
@@ -235,6 +237,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // distance; a quick vertical/diagonal movement must never skip music.
   double _horizontalSwipeDistance = 0;
   bool _showControls = false;
+  bool _diagnosticCustomize = false;
+  bool _diagnosticThemes = false;
+  String _diagnosticOpaqueMenu = 'Menu';
   // The embedded player owns playback while YouTube Music is paused.
   // The same Record Cut animation is allowed to keep spinning in this theme.
   bool _musicVideoIsPlaying = false;
@@ -277,6 +282,36 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (!widget.driveHost) {
+      PerformanceDiagnostics.snapshot = () {
+        final link = VybeLink.instance;
+        return {
+          'stage': _sceneCovered ? _diagnosticOpaqueMenu :
+              _diagnosticCustomize ? 'Customize' :
+              _diagnosticThemes ? 'Themes' :
+              _showControls ? 'Playback popup' : 'Now Playing',
+          'theme': AppSettings.themeNames[settings.theme],
+          'background': settings.backgroundSource,
+          'scene': settings.cinematicPalette,
+          'fanartOverride': settings.fanartOverride,
+          'fallback': settings.fanartFallbackSource,
+          'motion': settings.templateBackgroundMotion,
+          'quality': settings.fxPerformanceMode,
+          'tier': _fxTier,
+          'visualizer': settings.visualizer,
+          'fx': FxProfileStore.signature(settings, 0, 0),
+          'device': link.deviceType,
+          'sdk': link.directAndroidSdk,
+          'connect': link.enabled,
+          'role': link.role,
+          'directPairing': link.directPairingInProgress,
+          'directScan': link.directSearchActive,
+          'playing': model.playing,
+          'receivedFanartBytes': link.receivedFanart?.length ?? 0,
+          'displayFanartBytes': _displayFanart?.length ?? 0,
+          'genreFanart': _displayingGenre,
+          'artworkLoading': _fanartLoadingArtist.isNotEmpty,
+        };
+      };
       FreezeDiagnostics.snapshot = () {
         final link = VybeLink.instance;
         return {
@@ -365,7 +400,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   void dispose() {
     _genreCycleTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    if (!widget.driveHost) FreezeDiagnostics.snapshot = null;
+    if (!widget.driveHost) {
+      FreezeDiagnostics.snapshot = null;
+      PerformanceDiagnostics.snapshot = null;
+    }
     _fxGovernor.stop();
     _fxProfiler.stop();
     if (!widget.driveHost) VybeLink.instance.removeListener(_onLinkFanart);
@@ -554,6 +592,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   void _onModel() {
     if (!mounted) return;
+    PerformanceDiagnostics.event('model notifications');
     _checkTrack();
     _scheduleSmartPrefetch();
     _loadArtistArtAfterCover();
@@ -685,6 +724,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   void _onSettings() {
     if (!mounted) return;
+    PerformanceDiagnostics.event('settings notifications');
     // FX-only edits do not need to reconfigure Android media capture,
     // launch rules, artwork timers, or hidden scene widgets on every drag.
     if (_sceneCovered && settings.fxLibraryEditing) return;
@@ -872,6 +912,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   /// Visual theme library with lightweight live audio/artwork previews.
   Future<void> _pickTheme() async {
+    _diagnosticThemes = true;
     final selected = await showDialog<int>(
       context: context,
       builder: (_) => ThemeLibrary(
@@ -883,6 +924,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       ),
     );
     if (!mounted) return;
+    _diagnosticThemes = false;
     if (widget.driveHost && selected != null && selected != 4) {
       await Native.exitDrive();
     }
@@ -920,6 +962,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   void _openQuickCustomize() {
     _hideTimer?.cancel();
     setState(() => _showControls = false);
+    _diagnosticCustomize = true;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -942,7 +985,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           accent: _palette.a,
           onOpenFx: () {
             Navigator.of(sheetContext).pop();
-            unawaited(_pushOpaqueMenu((_) => FxLibraryScreen(settings: settings)));
+            unawaited(_pushOpaqueMenu((_) => FxLibraryScreen(settings: settings), label: 'FX library'));
           },
           onOpenRiotEditor: () {
             Navigator.of(sheetContext).pop();
@@ -950,7 +993,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           },
         ),
       ),
-    );
+    ).whenComplete(() => _diagnosticCustomize = false);
   }
 
   void _poke() {
@@ -967,6 +1010,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   @override
   Widget build(BuildContext context) {
+    PerformanceDiagnostics.event('scene builds');
     final vhs = _vhsOn;
     final fx = vhs ? settings.vhsEffects : 0.0;
     final heavy = true; // FX budget governs layers; never freeze the scene.
