@@ -5204,6 +5204,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             art.bytes,
             width: w,
             height: h,
+            // Orbit's ghost is already softened by a blur and fade.
+            // Avoid decoding a multi-megapixel cover at its original size.
+            cacheWidth: (w * MediaQuery.devicePixelRatioOf(context))
+                .round().clamp(480, 2048).toInt(),
             fit: BoxFit.cover,
             gaplessPlayback: true,
             filterQuality: FilterQuality.low,
@@ -5971,6 +5975,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final ring = RepaintBoundary(
       child: CustomPaint(
         size: Size(box, box),
+        // Cache the expensive halo blur separately from its rotation.
+        isComplex: true,
+        willChange: false,
         painter: GlowRingPainter(
           radius: radius,
           stroke: stroke,

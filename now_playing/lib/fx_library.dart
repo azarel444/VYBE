@@ -245,7 +245,8 @@ class _FxLibraryScreenState extends State<FxLibraryScreen> {
         leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: ()=>Navigator.pop(context))),
       body: AnimatedBuilder(animation: widget.settings, builder: (context, _) {
         final count = _current.where((v)=>v).length;
-        return CustomScrollView(slivers: [
+        // Keep expensive static preview painters near the visible viewport.
+        return CustomScrollView(cacheExtent: 100, slivers: [
           SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(16,12,16,8), child: Column(crossAxisAlignment: CrossAxisAlignment.start,children: [
             const Text('GPU image effects and atmospheric layers for your artwork background', style: TextStyle(color: Colors.white70)),
             const SizedBox(height: 8),

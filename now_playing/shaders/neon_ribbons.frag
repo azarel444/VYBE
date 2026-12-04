@@ -27,22 +27,29 @@ vec2 flow(vec2 p,float t) {
 }
 // Independent animated displacement map. Broad folds move whole sheets;
 // fine ripples shear their boundaries like colored light through oil.
-float displacementHeight(vec2 p,float t) {
-  float large=sin(p.x*2.7+t*.31)*cos(p.y*3.3-t*.27);
-  float medium=sin(p.x*6.8-p.y*3.1-t*.48)
-      *cos(p.y*6.1+p.x*2.4+t*.37);
-  float fine=sin(p.x*13.1+p.y*8.7+t*.67)
-      *sin(p.y*11.7-p.x*5.4-t*.53);
-  float chaotic=sin(p.x*9.3+p.y*5.7+t*.91+medium*2.8)*cos(p.y*12.1-p.x*4.3-t*.72);
-  return large*.39+medium*.30+fine*.15+chaotic*.16;
+// Analytic gradient of the original displacement field. It preserves the
+// large/medium/fine/chaotic waves but avoids four complete noise evaluations
+// for each oilDisplacement call and each pixel.
+vec2 displacementGradient(vec2 p,float t) {
+  float la=p.x*2.7+t*.31, lb=p.y*3.3-t*.27;
+  vec2 largeGrad=vec2(2.7*cos(la)*cos(lb),-3.3*sin(la)*sin(lb));
+  float ma=p.x*6.8-p.y*3.1-t*.48;
+  float mb=p.y*6.1+p.x*2.4+t*.37;
+  float sm=sin(ma), cm=cos(ma), sb=sin(mb), cb=cos(mb);
+  float medium=sm*cb;
+  vec2 mediumGrad=vec2(6.8,-3.1)*cm*cb-vec2(2.4,6.1)*sm*sb;
+  float fa=p.x*13.1+p.y*8.7+t*.67;
+  float fb=p.y*11.7-p.x*5.4-t*.53;
+  vec2 fineGrad=vec2(13.1,8.7)*cos(fa)*sin(fb)
+      +vec2(-5.4,11.7)*sin(fa)*cos(fb);
+  float ca=p.x*9.3+p.y*5.7+t*.91+medium*2.8;
+  float cb2=p.y*12.1-p.x*4.3-t*.72;
+  vec2 chaoticGrad=(vec2(9.3,5.7)+2.8*mediumGrad)*cos(ca)*cos(cb2)
+      -vec2(-4.3,12.1)*sin(ca)*sin(cb2);
+  return largeGrad*.39+mediumGrad*.30+fineGrad*.15+chaoticGrad*.16;
 }
 vec2 oilDisplacement(vec2 p,float t) {
-  float e=.018;
-  float dx=displacementHeight(p+vec2(e,0.),t)
-          -displacementHeight(p-vec2(e,0.),t);
-  float dy=displacementHeight(p+vec2(0.,e),t)
-          -displacementHeight(p-vec2(0.,e),t);
-  vec2 gradient=vec2(dx,dy)/(2.*e);
+  vec2 gradient=displacementGradient(p,t);
   // Curl drives swirling rather than simply sliding everything sideways.
   vec2 curl=vec2(gradient.y,-gradient.x);
   // Localized suction and inflation pulses give the oil a bubbling motion.
