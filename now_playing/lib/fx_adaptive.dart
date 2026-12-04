@@ -8,6 +8,9 @@ class FxAdaptiveGovernor {
   int _samples = 0;
   int _slow = 0;
   int _fastWindows = 0;
+  int _severe = 0;
+  int _lastChangeMs = -10000;
+  final _clock = Stopwatch()..start();
   int _windows = 0;
   bool _enabled = true;
   bool get enabled => _enabled;
@@ -16,6 +19,7 @@ class FxAdaptiveGovernor {
     _enabled = value;
     _samples = 0;
     _slow = 0;
+    _severe = 0;
     _windows = 0;
     _fastWindows = 0;
   }
@@ -31,23 +35,39 @@ class FxAdaptiveGovernor {
     // Real frame timings, not device brand, determine when to scale FX.
     for (final f in frames) {
       _samples++;
+      if (f.rasterDuration.inMicroseconds > 70000) _severe++;
       if (f.rasterDuration.inMicroseconds > 16000 ||
           f.buildDuration.inMicroseconds > 16000) _slow++;
+    }
+    // At 3 FPS, waiting for 300 samples takes over a minute. Respond to
+    // sustained severe raster pressure quickly, not to isolated warm-up.
+    final now = _clock.elapsedMilliseconds;
+    if (_samples >= 12 && _severe >= 10 && tier > 0 &&
+        now - _lastChangeMs >= 2500) {
+      tier--;
+      _lastChangeMs = now;
+      _samples = 0; _slow = 0; _severe = 0;
+      _fastWindows = 0;
+      onTierChanged?.call(tier);
+      return;
     }
     if (_samples < 150) return;
     final ratio = _slow / _samples;
     _samples = 0;
     _slow = 0;
+    _severe = 0;
     _windows++;
     if (_windows <= 1) return; // shader and image warm-up
     if (ratio > 0.22 && tier > 0) {
       tier--;
+      _lastChangeMs = now;
       _fastWindows = 0;
       onTierChanged?.call(tier);
     } else if (ratio < 0.035 && tier < 2) {
       _fastWindows++;
-      if (_fastWindows >= 4) {
+      if (_fastWindows >= 4 && now - _lastChangeMs >= 15000) {
         tier++;
+        _lastChangeMs = now;
         _fastWindows = 0;
         onTierChanged?.call(tier);
       }

@@ -152,7 +152,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       settings.autoFxQuality && !settings.performance;
 
   void _syncFxGovernor() {
-    _fxGovernor.enabled = _appResumed && !_sceneCovered && _autoQualityRequested;
+    _fxGovernor.enabled = _appResumed && !_sceneCovered && !_diagnosticThemes && _autoQualityRequested;
   }
 
   // Let Navigator own route visibility and child ticker muting. Pause only
@@ -236,7 +236,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // A track change requires an intentional horizontal gesture with sufficient
   // distance; a quick vertical/diagonal movement must never skip music.
   double _horizontalSwipeDistance = 0;
-  bool _showControls = false;
+  final _controlsVisible = ValueNotifier<bool>(false);
+  final _controlsTick = ValueNotifier<int>(0);
+  bool get _showControls => _controlsVisible.value;
   bool _diagnosticCustomize = false;
   bool _diagnosticThemes = false;
   String _diagnosticOpaqueMenu = 'Menu';
@@ -297,6 +299,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           'motion': settings.templateBackgroundMotion,
           'quality': settings.fxPerformanceMode,
           'tier': _fxTier,
+          'sceneRenderScale': _sceneRenderScale,
+          'mediaActive': model.active,
+          'popupVisible': _showControls,
           'visualizer': settings.visualizer,
           'fx': FxProfileStore.signature(settings, 0, 0),
           'device': link.deviceType,
@@ -425,6 +430,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _noise?.dispose();
     _recAngle.dispose();
     _artworkMotionPhase.dispose();
+    _controlsVisible.dispose();
+    _controlsTick.dispose();
     model.dispose();
     super.dispose();
   }
@@ -735,7 +742,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       model.setVisualizer(settings.visualizer);
     }
     _syncFxGovernor();
-    _fxTier = _autoQualityRequested ? _fxGovernor.tier : 2;
+    _fxTier = _autoQualityRequested ? _fxGovernor.tier :
+        (settings.fxPerformanceMode == 1 || settings.performance) ? 0 : 2;
     model.setArtLookup(settings.artLookup);
     _scheduleSmartPrefetch();
     // The lyric-led Typo theme must request synced lyrics even when the
@@ -898,6 +906,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (_slowAcc >= 0.1) {
       _slowAcc = 0;
       _slow.value++;
+      if (_showControls) _controlsTick.value++;
     }
     _tick.value++;
   }
@@ -912,8 +921,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   /// Visual theme library with lightweight live audio/artwork previews.
   Future<void> _pickTheme() async {
-    _diagnosticThemes = true;
-    final selected = await showDialog<int>(
+    setState(() => _diagnosticThemes = true);
+    // Gallery is visually opaque except for its surrounding dimmed border.
+    // Pause the independent scene clock while browsing its previews.
+    _ticker.stop();
+    _syncFxGovernor();
+    int? selected;
+    try {
+      selected = await showDialog<int>(
       context: context,
       builder: (_) => ThemeLibrary(
         model: model,
@@ -922,9 +937,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         artistClearLogo: _clearLogoBytes,
         fanartBytes: _fanartBytes,
       ),
-    );
+      );
+    } finally {
+      if (mounted) setState(() => _diagnosticThemes = false);
+      if (mounted && !_sceneCovered && _appResumed) {
+        _last = Duration.zero;
+        if (!_ticker.isActive) _ticker.start();
+        _syncFxGovernor();
+      }
+    }
     if (!mounted) return;
-    _diagnosticThemes = false;
     if (widget.driveHost && selected != null && selected != 4) {
       await Native.exitDrive();
     }
@@ -961,7 +983,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// always-visible handle or drag-to-open interaction is offered.
   void _openQuickCustomize() {
     _hideTimer?.cancel();
-    setState(() => _showControls = false);
+    _controlsVisible.value = false;
     _diagnosticCustomize = true;
     showModalBottomSheet<void>(
       context: context,
@@ -999,12 +1021,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   void _poke() {
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 5), () {
-      if (mounted) setState(() => _showControls = false);
+      if (mounted) _controlsVisible.value = false;
     });
   }
 
   void _toggleControls() {
-    setState(() => _showControls = !_showControls);
+    _controlsVisible.value = !_showControls;
     if (_showControls) _poke();
   }
 
@@ -1819,8 +1841,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// preserve Neon Club's ID (19) instead of shifting all saved choices.
   // Shared real-FFT kick impulse. When audio capture is unavailable,
   // Beat Pulse is still rather than synthesizing a phantom drum.
+  double _sampleKick() => _kickPulse;
   double get _kickPulse => model.playing && model.realActive
       ? ripples.pulseAt(_time) : 0.0;
+
+  // Preserve full quality in Maximum mode. Auto uses measured frame pressure
+  // rather than a device-brand blacklist; only the background is resampled.
+  double get _sceneRenderScale {
+    if (settings.fxPerformanceMode == 2) return 1.0;
+    if (settings.performance || settings.fxPerformanceMode == 1) return .38;
+    if (!_autoQualityRequested) return 1.0;
+    return _fxTier == 0 ? .38 : _fxTier == 1 ? .60 : 1.0;
+  }
 
   Widget _premiumAnimatedBackground(double motion) {
     const sceneAssets = <String>[
@@ -1851,7 +1883,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       bass: _kickPulse,
       // Read real kick transients at each GPU repaint, not smoothed or
       // simulated visualizer bass at the last widget rebuild.
-      bassSample: () => _kickPulse,
+      bassSample: _sampleKick,
+      renderScale: _sceneRenderScale,
+      paused: _diagnosticThemes || _sceneCovered,
       lightOrigin: sceneIndex == 0 ? _goldenHourLightOrigin() : null,
       shaderAsset: sceneAssets[sceneIndex],
     ));
@@ -1860,15 +1894,24 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// Lightweight animated neon backdrop for the idle player. The portrait and
   /// landscape splash illustrations remain exclusive to startup so their
   /// baked-in lettering never competes with live track information.
-  Widget _edgyStandbyBackground() => AnimatedBuilder(
-    animation: _slow,
-    builder: (context, _) => CustomPaint(
-      painter: _EdgyStandbyPainter(
-        time: _time,
-        bass: _kickPulse,
-        motion: settings.templateBackgroundMotion,
-      ),
-      child: const SizedBox.expand(),
+  Widget _edgyStandbyBackground() => ClipRect(
+    child: AnimatedBuilder(
+      animation: _slow,
+      // The original neon clouds are expensive to composite individually
+      // every frame. Cache the complete design and move the finished layer.
+      child: const RepaintBoundary(child: CustomPaint(
+        painter: _EdgyStandbyPainter(time: 0, bass: 0, motion: 0),
+        isComplex: true, willChange: false,
+        child: SizedBox.expand(),
+      )),
+      builder: (context, child) {
+        final motion = settings.templateBackgroundMotion;
+        return Transform.translate(
+          offset: Offset(math.sin(_time * .11) * 12 * motion,
+              math.cos(_time * .09) * 8 * motion),
+          child: Transform.scale(scale: 1.04, child: child),
+        );
+      },
     ),
   );
 
@@ -2125,8 +2168,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             dx = math.sin(phase * .16) * size.width * .085 * intensity;
             dy = math.cos(phase * .12) * size.height * .075 * intensity;
         }
-        final matrix = Matrix4.identity()
-          ..setEntry(3, 2, .0005)
+        // Perspective is needed only for actual 3D artwork motion.
+        // Avoid forcing a perspective transform on ordinary flat photos.
+        final matrix = Matrix4.identity();
+        if (rotateX != 0 || rotateY != 0) matrix.setEntry(3, 2, .0005);
+        matrix
           ..translate(dx, dy)
           ..rotateX(rotateX)
           ..rotateY(rotateY)
@@ -7078,6 +7124,25 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     );
   }
 
+  // Changing popup visibility no longer rebuilds the entire Now Playing
+  // scene. Cache the control surface independently of the animated backdrop.
+  Widget _slidePopup({required Duration duration, required Offset hiddenOffset,
+      required bool interactive, required Widget child}) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: _controlsVisible,
+      child: RepaintBoundary(child: child),
+      builder: (context, visible, panel) => IgnorePointer(
+        ignoring: !interactive || !visible,
+        child: AnimatedSlide(
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          offset: visible ? Offset.zero : hiddenOffset,
+          child: panel,
+        ),
+      ),
+    );
+  }
+
   /// One clock for every theme, visible only while the controls are open.
   /// The top fade keeps the time legible over bright fanart without
   /// introducing a permanent obstruction into any composition.
@@ -7086,14 +7151,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     return Positioned(
       left: 0, right: 0, top: 0,
       height: math.min(h * .24, 190.0),
-      child: IgnorePointer(
-        // Keep the header mounted even when hidden. Conditional insertion
-        // prevented an entrance animation, since there was no prior position.
-        child: AnimatedSlide(
-          duration: const Duration(milliseconds: 420),
-          curve: Curves.easeOutCubic,
-          offset: _showControls ? Offset.zero : const Offset(0, -1.15),
-          child: Stack(children: [
+      child: _slidePopup(
+        duration: const Duration(milliseconds: 420),
+        hiddenOffset: const Offset(0, -1.15),
+        interactive: false,
+        child: Stack(children: [
             const Positioned.fill(child: DecoratedBox(
               decoration: BoxDecoration(gradient: LinearGradient(
                 begin: Alignment.topCenter, end: Alignment.bottomCenter,
@@ -7108,7 +7170,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                   fontWeight: FontWeight.w500,
                   shadows: const [Shadow(color: Colors.black, blurRadius: 8)])))),
           ]),
-        ),
       ),
     );
   }
@@ -7129,7 +7190,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           borderRadius: BorderRadius.circular(8),
           onTap: () {
             _hideTimer?.cancel();
-            if (mounted) setState(() => _showControls = false);
+            if (mounted) _controlsVisible.value = false;
             callback();
           },
           child: Padding(
@@ -7153,13 +7214,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       action(Icons.navigation_rounded, 'Drive', _startDrive)];
     return Positioned(
       top: head ? 24 : 0, left: margin, right: margin,
-      child: IgnorePointer(
-        ignoring: !_showControls,
-        child: AnimatedSlide(
-          duration: const Duration(milliseconds: 360),
-          curve: Curves.easeOutCubic,
-          offset: _showControls ? Offset.zero : const Offset(0, -1.35),
-          child: Container(
+      child: _slidePopup(
+        duration: const Duration(milliseconds: 360),
+        hiddenOffset: const Offset(0, -1.35),
+        interactive: true,
+        child: Container(
             decoration: const BoxDecoration(
               color: Color(0xF0101219),
               borderRadius: BorderRadius.vertical(
@@ -7181,7 +7240,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
               ),
             ]),
           ),
-        ),
       ),
     );
   }
@@ -7217,14 +7275,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
     return Positioned(
       left: 0, right: 0, bottom: 0,
-      child: IgnorePointer(
-        ignoring: !_showControls,
-        child: AnimatedSlide(
-          duration: const Duration(milliseconds: 420),
-          curve: Curves.easeOutCubic,
-          offset: _showControls ? Offset.zero : const Offset(0, 1.15),
-          // No quick opacity crossfade: the full panel visibly slides up.
-          child: Container(
+      child: _slidePopup(
+        duration: const Duration(milliseconds: 420),
+        hiddenOffset: const Offset(0, 1.15),
+        interactive: true,
+        child: Container(
               decoration: const BoxDecoration(
                 color: Color(0xE5101219),
                 boxShadow: [
@@ -7328,14 +7383,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 ],
               ),
             ),
-        ),
       ),
     );
   }
 
   Widget _seekBar({double width = 560}) {
     return AnimatedBuilder(
-      animation: _tick,
+      animation: _controlsTick,
       builder: (context, _) {
         final d = model.durationMs;
         final frac = d > 0 ? (model.positionMs / d).clamp(0.0, 1.0).toDouble() : 0.0;

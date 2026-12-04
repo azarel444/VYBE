@@ -99,9 +99,17 @@ void main(){
   float z=fract(fi*.618+t*(.055+.015*hash(vec2(fi,2.))));
   float depthSize=.035/(.09+z);
   vec2 pos=van+vec2(cos(ang),sin(ang))*(.045+z*z*1.55);
-  float streak=gauss(dot(p-pos,normalize(pos-van)),depthSize*2.)*
-    gauss(dot(p-pos,vec2(-sin(ang),cos(ang))),.002+.003*z);
-  col+=pal(fract(fi*.27))*streak*(.07+.33*z);
+  vec2 axis=vec2(cos(ang),sin(ang));
+  vec2 delta=p-pos;
+  float across=dot(delta,vec2(-axis.y,axis.x))/(.002+.003*z);
+  // Outside four Gaussian widths the contribution is below 1e-7.
+  if(abs(across)<4.){
+    float along=dot(delta,axis)/(depthSize*2.);
+    if(abs(along)<4.){
+      float streak=exp(-along*along-across*across);
+      col+=pal(fract(fi*.27))*streak*(.07+.33*z);
+    }
+  }
  }
  for(int i=0;i<4;i++){
   float fi=float(i);

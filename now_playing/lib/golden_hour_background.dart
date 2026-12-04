@@ -1,4 +1,5 @@
 import 'dart:ui' as ui;
+import 'dart:math' as math;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/material.dart';
 import 'palette.dart';
@@ -14,10 +15,13 @@ class GoldenHourBackground extends StatefulWidget {
   final double bass;
   final double Function()? bassSample;
   final Offset? lightOrigin;
+  final double renderScale;
+  final bool paused;
   const GoldenHourBackground({
     super.key, required this.time, required this.motion,
     required this.palette, this.bass = 0.0, this.bassSample, this.lightOrigin,
     this.shaderAsset = 'shaders/golden_hour.frag',
+    this.renderScale = 1.0, this.paused = false,
   });
 
   @override
@@ -29,23 +33,97 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
   late final Ticker _animationTicker;
   Duration? _lastFrame;
   final ValueNotifier<double> _sceneClock = ValueNotifier<double>(0);
+  final ValueNotifier<ui.Image?> _texture = ValueNotifier<ui.Image?>(null);
+  Size _viewport = Size.zero;
+  bool _rendering = false;
+  bool _scaledFailed = false;
+  int _generation = 0;
+  Duration _lastCapture = Duration.zero;
+  double _lastBass = -1;
+  ui.FragmentShader? _directShader;
+
+  bool get _scaled => widget.renderScale < .99 && !_scaledFailed;
+
+  Future<void> _renderTexture() async {
+    final program = _program;
+    if (!mounted || program == null || _viewport.isEmpty ||
+        _rendering || !_scaled || widget.paused) return;
+    _rendering = true;
+    final generation = _generation;
+    final scale = widget.renderScale;
+    final size = Size(math.max(1, (_viewport.width * scale).round()).toDouble(),
+        math.max(1, (_viewport.height * scale).round()).toDouble());
+    final recorder = ui.PictureRecorder();
+    final shader = program.fragmentShader();
+    ui.Picture? picture;
+    try {
+      final painter = _painter(program, shader);
+      painter.paint(Canvas(recorder), size);
+      picture = recorder.endRecording();
+      final image = await picture.toImage(size.width.toInt(), size.height.toInt());
+      if (!mounted || generation != _generation || !_scaled) {
+        image.dispose();
+        return;
+      }
+      final old = _texture.value;
+      _texture.value = image;
+      old?.dispose();
+    } catch (error) {
+      if (mounted && generation == _generation) {
+        debugPrint('VYBE adaptive background texture failed: $error');
+        setState(() => _scaledFailed = true);
+      }
+    } finally {
+      picture?.dispose();
+      shader.dispose();
+      _rendering = false;
+    }
+  }
+
+  _GoldenHourPainter _painter(ui.FragmentProgram program, ui.FragmentShader shader) =>
+      _GoldenHourPainter(
+        program: program, shader: shader, clock: _sceneClock,
+        palette: widget.palette, bass: widget.bass,
+        bassSample: widget.bassSample,
+        lightOrigin: widget.lightOrigin,
+        programAssetUsesLightOrigin: widget.shaderAsset == 'shaders/golden_hour.frag',
+        programAssetUsesBass: const [
+          'shaders/club_stage.frag', 'shaders/lightstorm.frag',
+          'shaders/rave.frag', 'shaders/neon_club.frag',
+        ].contains(widget.shaderAsset),
+      );
 
   void _onFrame(Duration elapsed) {
     final last = _lastFrame;
     _lastFrame = elapsed;
-    if (last == null || !mounted) return;
+    if (last == null || !mounted || widget.paused) return;
     final dt = (elapsed - last).inMicroseconds / 1000000.0;
     if (dt <= 0) return;
     // Premium scene keeps animating independently of the other background
     // motion/performance toggles, which previously could freeze its time.
     if (widget.motion > 0) {
-      _sceneClock.value += dt.clamp(0.0, 0.1) * widget.motion;
+      // Integrate elapsed time, so slow rendering does not slow animation.
+      _sceneClock.value += dt.clamp(0.0, 0.25) * widget.motion;
+    }
+    if (_scaled && !_rendering &&
+        (elapsed - _lastCapture).inMilliseconds >= 34) {
+      final bass = widget.bassSample?.call() ?? widget.bass;
+      if (widget.motion > 0 || _texture.value == null ||
+          (bass - _lastBass).abs() > .01) {
+        _lastCapture = elapsed;
+        _lastBass = bass;
+        _renderTexture();
+      }
     }
   }
 
   @override
   void dispose() {
+    _generation++;
     _animationTicker.dispose();
+    _directShader?.dispose();
+    _texture.value?.dispose();
+    _texture.dispose();
     _sceneClock.dispose();
     super.dispose();
   }
@@ -62,8 +140,19 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
   void didUpdateWidget(covariant GoldenHourBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.shaderAsset != widget.shaderAsset) {
+      _generation++;
       _program = null;
+      _directShader?.dispose();
+      _directShader = null;
+      _scaledFailed = false;
       _load();
+    }
+    if (oldWidget.renderScale != widget.renderScale ||
+        oldWidget.palette != widget.palette ||
+        oldWidget.lightOrigin != widget.lightOrigin) {
+      _generation++;
+      _lastBass = -1;
+      _scaledFailed = false;
     }
   }
 
@@ -72,7 +161,11 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
     try {
       final program = await ui.FragmentProgram.fromAsset(requested);
       if (mounted && widget.shaderAsset == requested) {
-        setState(() => _program = program);
+        setState(() {
+          _program = program;
+          _directShader?.dispose();
+          _directShader = program.fragmentShader();
+        });
       }
     } catch (error) {
       debugPrint('Golden Hour shader unavailable: $error');
@@ -85,24 +178,51 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
     if (program == null) {
       return const ColoredBox(color: Color(0xFF06070D));
     }
-    return CustomPaint(
-      painter: _GoldenHourPainter(
-        program: program, clock: _sceneClock,
-        palette: widget.palette, bass: widget.bass,
-        bassSample: widget.bassSample,
-        lightOrigin: widget.lightOrigin,
-        programAssetUsesLightOrigin: widget.shaderAsset == 'shaders/golden_hour.frag',
-        programAssetUsesBass: const [
-          'shaders/club_stage.frag', 'shaders/lightstorm.frag',
-          'shaders/rave.frag', 'shaders/neon_club.frag',
-        ].contains(widget.shaderAsset)),
-      child: const SizedBox.expand(),
-    );
+    return LayoutBuilder(builder: (context, constraints) {
+      final size = constraints.biggest;
+      if (_viewport != size) {
+        _viewport = size;
+        _generation++;
+        _lastBass = -1;
+      }
+      if (_scaled) {
+        return CustomPaint(
+          painter: _SceneTexturePainter(_texture),
+          child: const SizedBox.expand(),
+        );
+      }
+      return CustomPaint(
+        painter: _painter(program, _directShader!),
+        child: const SizedBox.expand(),
+      );
+    });
   }
+}
+
+class _SceneTexturePainter extends CustomPainter {
+  final ValueNotifier<ui.Image?> texture;
+  _SceneTexturePainter(this.texture) : super(repaint: texture);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final image = texture.value;
+    if (image == null) {
+      canvas.drawColor(const Color(0xFF06070D), BlendMode.src);
+      return;
+    }
+    canvas.drawImageRect(image,
+        Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        Offset.zero & size, Paint()..filterQuality = FilterQuality.medium);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SceneTexturePainter old) =>
+      old.texture != texture;
 }
 
 class _GoldenHourPainter extends CustomPainter {
   final ui.FragmentProgram program;
+  final ui.FragmentShader shader;
   final ValueNotifier<double> clock;
   final ArtPalette palette;
   final double bass;
@@ -111,7 +231,7 @@ class _GoldenHourPainter extends CustomPainter {
   final bool programAssetUsesBass;
   final bool programAssetUsesLightOrigin;
   _GoldenHourPainter({
-    required this.program, required this.clock, required this.palette,
+    required this.program, required this.shader, required this.clock, required this.palette,
     required this.bass, this.bassSample, required this.programAssetUsesBass,
     required this.programAssetUsesLightOrigin,
     required this.lightOrigin,
@@ -120,7 +240,6 @@ class _GoldenHourPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final shader = program.fragmentShader();
     shader.setFloat(0, size.width);
     shader.setFloat(1, size.height);
     shader.setFloat(2, clock.value);
@@ -150,7 +269,7 @@ class _GoldenHourPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _GoldenHourPainter old) =>
       old.clock != clock || old.palette != palette ||
-      old.program != program || old.bass != bass ||
+      old.program != program || old.shader != shader || old.bass != bass ||
       old.bassSample != bassSample ||
       old.lightOrigin != lightOrigin;
 }

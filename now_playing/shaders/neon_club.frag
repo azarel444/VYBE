@@ -229,6 +229,10 @@ void main(){
  // near corners; the center has no channel displacement.
  float split=(.006+.023*strength)*(1.+.7*bass)*strength;
  vec2 chromaDir=normalize(radial+.38*tangent*sin(t*2.7+a*6.));
+ if (split < .00001) {
+   fragColor=vec4(renderScene(warped),1.);
+   return;
+ }
  vec3 redSample=renderScene(clamp(warped+chromaDir*split,vec2(0.),vec2(1.)));
  vec3 greenSample=renderScene(warped);
  vec3 blueSample=renderScene(clamp(warped-chromaDir*split,vec2(0.),vec2(1.)));

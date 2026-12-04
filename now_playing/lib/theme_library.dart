@@ -69,12 +69,19 @@ class _ThemeLibraryState extends State<ThemeLibrary> {
       );
     }
     if (id != AppSettings.tCoverflow) {
-      return Image.asset(
-        _imagePath(id, portrait),
-        fit: BoxFit.contain,
-        filterQuality: FilterQuality.high,
-        width: double.infinity, height: double.infinity,
-      );
+      return LayoutBuilder(builder: (context, constraints) {
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+        final decodeWidth = constraints.hasBoundedWidth
+            ? (constraints.maxWidth * dpr).ceil().clamp(160, 1920).toInt()
+            : 960;
+        return Image.asset(
+          _imagePath(id, portrait),
+          fit: BoxFit.contain,
+          cacheWidth: decodeWidth,
+          filterQuality: FilterQuality.medium,
+          width: double.infinity, height: double.infinity,
+        );
+      });
     }
     final model = widget.model;
     final accent = widget.palette;
