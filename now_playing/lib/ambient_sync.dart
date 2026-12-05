@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'vybe_link.dart';
 
 class AmbientZone {
   final int id;
@@ -34,7 +33,6 @@ class AmbientSync {
   static final instance = AmbientSync._();
   static const _channel = MethodChannel('vybe/ambient');
   bool enabled = false;
-  String mode = 'direct'; // direct, phone (head unit sends), relay (phone accepts)
   String source = 'vybe'; // vybe, album, fixed
   int brightness = 30;
   double saturation = 1;
@@ -45,26 +43,19 @@ class AmbientSync {
   final List<AmbientZone> zones = [AmbientZone(0)];
   bool _loaded = false, _playing = false, _night = false, _configuring = false;
   Future<void>? _loading;
-  List<Color>? _art, _vybe, _remoteArt, _remoteVybe;
-  bool _remoteNight = false;
-  DateTime _remoteAt = DateTime.fromMillisecondsSinceEpoch(0);
+  List<Color>? _art, _vybe;
   Timer? _retry, _coalesce, _fade;
   final Map<int,_Output> _last = {}, _target = {}, _origin = {};
   final Map<int,DateTime> _started = {};
   final Set<int> _sending = {};
-  String _lastRelay = '';
-  DateTime _relayAt = DateTime.fromMillisecondsSinceEpoch(0);
-  bool get _remoteValid => DateTime.now().difference(_remoteAt).inSeconds < 25;
-  bool get _active => mode == 'relay' ? _remoteValid : (_playing || source == 'fixed');
-  bool get _effectiveNight => mode == 'relay' ? _remoteNight : _night;
-  bool get usesBluetooth => mode != 'phone';
+  bool get _active => _playing || source == 'fixed';
 
   Future<void> load() => _loading ??= _load();
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
     enabled = p.getBool('ambient.enabled') ?? false;
-    mode = p.getString('ambient.mode') ?? 'direct';
-    if (!['direct','phone','relay'].contains(mode)) mode = 'direct';
+    // Discard the abandoned relay mode; lighting always runs locally.
+    await p.remove('ambient.mode');
     source = p.getString('ambient.source') ?? 'vybe';
     if (!['vybe','album','fixed'].contains(source)) source = 'vybe';
     brightness = (p.getInt('ambient.brightness') ?? 30).clamp(5,100).toInt();
@@ -88,7 +79,6 @@ class AmbientSync {
       }
     } catch (_) {}
     _loaded = true;
-    VybeLink.instance.onAmbientPalette = _receivePalette;
     _updateRetry();
     _schedule();
   }
@@ -96,7 +86,6 @@ class AmbientSync {
   Future<void> save() async {
     final p = await SharedPreferences.getInstance();
     await p.setBool('ambient.enabled', enabled);
-    await p.setString('ambient.mode',mode);
     await p.setString('ambient.source',source);
     await p.setInt('ambient.brightness',brightness);
     await p.setDouble('ambient.saturation',saturation);
@@ -111,7 +100,7 @@ class AmbientSync {
     await _channel.invokeMapMethod<String,dynamic>(method,args) ?? {};
   Future<Map<String,dynamic>> status(AmbientZone z) => call('status',{'zone':z.id});
   Future<void> connect(AmbientZone z) async {
-    if (z.address.isEmpty || !usesBluetooth) return;
+    if (z.address.isEmpty) return;
     _last.remove(z.id);
     await call('connect',{'zone':z.id,'address':z.address,'protocol':z.protocol});
   }
@@ -133,7 +122,6 @@ class AmbientSync {
     enabled=value;
     _stopMotion();
     _last.clear();
-    _lastRelay='';
     _updateRetry();
     await save();
     if (!enabled) {
@@ -141,17 +129,6 @@ class AmbientSync {
     } else {
       _schedule();
     }
-  }
-  Future<void> setMode(String value) async {
-    _configuring=true;
-    _stopMotion();
-    try {
-      await call('disconnectAll');
-      mode=value;
-      _remoteAt=DateTime.fromMillisecondsSinceEpoch(0);
-      _last.clear(); _lastRelay='';
-      await save();
-    } finally { _configuring=false; _updateRetry(); _schedule(); }
   }
   Future<void> addZone() async {
     if (zones.length>=4) return;
@@ -178,24 +155,12 @@ class AmbientSync {
 
   void updatePalette(List<Color> art,List<Color> vybe,bool night) {
     _art=art; _vybe=vybe; _night=night; _playing=true;
-    if (mode!='relay') { _updateRetry(); _schedule(); }
+    _updateRetry(); _schedule();
   }
   void hold({bool clearPalette=false}) {
     _playing=false;
     if (clearPalette) { _art=null; _vybe=null; }
-    if (mode!='relay' && source!='fixed') { _stopMotion(); _updateRetry(); }
-  }
-  void _receivePalette(Map data) {
-    if (!_loaded || !enabled || mode!='relay') return;
-    List<Color>? read(dynamic v) {
-      if (v is! List || v.length!=3 || v.any((x)=>x is! int || x<0 || x>0xffffff)) return null;
-      return v.map((x)=>Color(0xff000000 | (x as int))).toList();
-    }
-    final a=read(data['album']), b=read(data['vybe']);
-    if (a==null || b==null || data['night'] is! bool) return;
-    _remoteArt=a; _remoteVybe=b; _remoteNight=data['night'] as bool;
-    _remoteAt=DateTime.now();
-    _updateRetry(); _schedule();
+    if (source!='fixed') { _stopMotion(); _updateRetry(); }
   }
   void _updateRetry() {
     if (!_loaded || !enabled || !_active) {
@@ -203,13 +168,10 @@ class AmbientSync {
     }
     _retry ??= Timer.periodic(const Duration(seconds:10), (_) {
       if (!_active) { _stopMotion(); _updateRetry(); return; }
-      if (mode=='phone') {
-        _lastRelay=''; _schedule(); return;
-      }
       // Verify saved sessions only on the heartbeat, never on a render frame.
       for (final z in zones.where((z)=>z.enabled && z.address.isNotEmpty)) {
         unawaited(status(z).then<void>((s) {
-          if (!enabled || !_active || !usesBluetooth || !z.enabled || !zones.contains(z)) return;
+          if (!enabled || !_active || !z.enabled || !zones.contains(z)) return;
           if (s['ready']!=true) { _last.remove(z.id); _schedule(); }
         }).catchError((Object _) {}));
       }
@@ -222,15 +184,14 @@ class AmbientSync {
   }
   void refreshColor() { _updateRetry(); _schedule(); }
   Color? preview(AmbientZone z) {
-    final colors=source=='album' ? (mode=='relay'?_remoteArt:_art) :
-      (mode=='relay'?_remoteVybe:_vybe);
+    final colors=source=='album' ? _art : _vybe;
     final c=source=='fixed'?fixed:colors?[z.slot];
     if (c==null) return null;
     final hsv=HSVColor.fromColor(c);
     return hsv.withSaturation((hsv.saturation*saturation).clamp(0.0,1.0).toDouble())
       .withValue(1).toColor();
   }
-  int get outputBrightness => (brightness*(_effectiveNight && nightDim?nightPercent/100:1))
+  int get outputBrightness => (brightness*(_night && nightDim?nightPercent/100:1))
     .round().clamp(1,100).toInt();
 
   Future<void> test(AmbientZone z,Color c) async {
@@ -258,17 +219,6 @@ class AmbientSync {
     _coalesce ??= Timer(const Duration(milliseconds:200),() {
       _coalesce=null;
       if (!enabled || !_active || _configuring) return;
-      if (mode=='phone') {
-        if (_art==null || _vybe==null || !_playing) return;
-        final a=_art!.map((c)=>c.value & 0xffffff).toList();
-        final b=_vybe!.map((c)=>c.value & 0xffffff).toList();
-        final sig='$a/$b/$_night';
-        if (_lastRelay==sig && DateTime.now().difference(_relayAt).inSeconds<10) return;
-        if (VybeLink.instance.sendAmbientPalette({'album':a,'vybe':b,'night':_night})) {
-          _lastRelay=sig; _relayAt=DateTime.now();
-        }
-        return;
-      }
       final now=DateTime.now();
       for (final z in zones.where((z)=>z.enabled && z.address.isNotEmpty)) {
         final c=preview(z);
@@ -281,7 +231,7 @@ class AmbientSync {
     });
   }
   void _step() {
-    if (!enabled || !_active || _configuring || !usesBluetooth) { _stopMotion(); return; }
+    if (!enabled || !_active || _configuring) { _stopMotion(); return; }
     final now=DateTime.now();
     for(final z in zones.where((z)=>z.enabled && z.address.isNotEmpty)) {
       final to=_target[z.id];
@@ -326,7 +276,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
   @override
   void dispose(){timer?.cancel();super.dispose();}
   Future<void> _refresh() async {
-    if(busy || refreshing || !sync.usesBluetooth) return;
+    if(busy || refreshing) return;
     refreshing=true;
     try {
       final result=await sync.status(zone);
@@ -381,18 +331,8 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
         const Text('Coordinate physical lighting with VYBE. Configure while parked; no flashing effects.'),
         SwitchListTile(title:const Text('Enable Ambient Sync'),value:sync.enabled,
           onChanged:busy?null:(v)=>run(()=>sync.setEnabled(v))),
-        picker<String>('Connection mode',sync.mode,const [
-          DropdownMenuItem(value:'direct',child:Text('Direct Bluetooth')),
-          DropdownMenuItem(value:'phone',child:Text('VYBE Connect • use phone lighting')),
-          DropdownMenuItem(value:'relay',child:Text('Phone • accept paired head unit palette')),
-        ],(v)=>run(()=>sync.setMode(v))),
         if(error.isNotEmpty)Text(error,style:const TextStyle(color:Colors.orange)),
-        if(sync.mode=='phone')...[
-          const SizedBox(height:12),
-          const Text('On the phone, enable Ambient Sync and select Phone • accept paired head unit palette. Configure the lights, colors and brightness there. The head unit sends its current palettes over the existing VYBE Connect connection.'),
-          Text('VYBE Connect: ${VybeLink.instance.status}'),
-        ]else...[
-          if(sync.mode=='relay')Text(sync._remoteValid?'Receiving head unit palette':'Waiting for paired head unit palette'),
+        const Text('Lights connect directly to this device. When using VYBE Connect, enable Ambient Sync on whichever device is paired to the lights.'),
           const Divider(),
           const Text('Lighting zones',style:TextStyle(fontSize:18,fontWeight:FontWeight.w600)),
           const Text('Assign one Bluetooth controller per zone, up to four. Close other lighting apps before connecting.'),
@@ -467,7 +407,6 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
           SwitchListTile(title:const Text('Dim with VYBE night mode'),value:sync.nightDim,onChanged:busy?null:(v)=>changed(()=>sync.nightDim=v)),
           if(sync.nightDim)slider('Night brightness: ${sync.nightPercent}% of selected level',sync.nightPercent.toDouble(),10,100,(v)=>sync.nightPercent=v.round()),
           const Text('Music palette modes hold the last color when paused. Fixed color can run without playback. Saved controllers reconnect automatically while enabled and active.'),
-        ],
       ]),
     ));
   }
