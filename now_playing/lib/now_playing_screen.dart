@@ -663,7 +663,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       ambient.hold(clearPalette: !model.active || model.isSpotifyAdvertisement);
       return;
     }
-    final artPalette = model.art?.palette;
+    final artPalette = model.art?.ambientPalette;
     if (artPalette == null) {
       // Do not flash a placeholder color while the next cover is loading.
       ambient.hold(clearPalette: true);

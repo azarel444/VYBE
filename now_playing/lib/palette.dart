@@ -42,13 +42,16 @@ class ArtAssets {
   final Uint8List bytes;
   final ui.Image tiny;
   final ArtPalette palette;
+  /// Accent-sensitive palette for physical lighting. Same image and decode.
+  final ArtPalette ambientPalette;
   /// Legacy compatibility flag. Decodable images are not rejected based on
   /// their color distribution or layout; minimalist album covers are valid.
   final bool flat;
   /// Fraction of the blurred artwork in the left/center text area that is near-white.
   final double nearWhiteTextCoverage;
   ArtAssets(this.bytes, this.tiny, this.palette,
-      {this.flat = false, this.nearWhiteTextCoverage = 0});
+      {ArtPalette? ambientPalette, this.flat = false, this.nearWhiteTextCoverage = 0})
+      : ambientPalette = ambientPalette ?? palette;
 
   static Future<ArtAssets?> load(Uint8List bytes) async {
     try {
@@ -56,13 +59,13 @@ class ArtAssets {
       final frame = await codec.getNextFrame();
       final img = frame.image;
       final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
-      final palette = data == null
-          ? ArtPalette.fallback
+      final palettes = data == null
+          ? (ArtPalette.fallback, ArtPalette.neutral)
           : _extract(data, img.width, img.height);
       // A valid decoded image is artwork. Do not guess whether it is a
       // placeholder from pixel colors: that rejects real minimalist covers.
       const flat = false;
-      return ArtAssets(bytes, img, palette, flat: flat,
+      return ArtAssets(bytes, img, palettes.$1, ambientPalette: palettes.$2, flat: flat,
           nearWhiteTextCoverage: data == null ? 0 : _nearWhiteCoverage(data, img.width, img.height));
     } catch (_) {
       return null;
@@ -89,9 +92,10 @@ class ArtAssets {
   /// bins weighted by how vivid they are, and the biggest bins win. If the
   /// art only has one real hue, the other two are lighter and deeper shades
   /// of that same hue (never a made-up different hue).
-  static ArtPalette _extract(ByteData d, int w, int h) {
+  static (ArtPalette, ArtPalette) _extract(ByteData d, int w, int h) {
     const bins = 12;
     final wt = List<double>.filled(bins, 0.0);
+    final counts = List<int>.filled(bins, 0);
     final sSum = List<double>.filled(bins, 0.0);
     final vSum = List<double>.filled(bins, 0.0);
     final xSum = List<double>.filled(bins, 0.0);
@@ -107,6 +111,7 @@ class ArtAssets {
       final score = hsv.saturation * hsv.value;
       final bi = (hsv.hue ~/ 30) % bins;
       wt[bi] += score;
+      counts[bi]++;
       sSum[bi] += hsv.saturation * score;
       vSum[bi] += hsv.value * score;
       final rad = hsv.hue * math.pi / 180;
@@ -124,7 +129,11 @@ class ArtAssets {
       Color gray(double mul) => HSVColor.fromAHSV(
               1, 215, 0.08, (mul * (0.7 + 0.3 * v)).clamp(0.0, 1.0).toDouble())
           .toColor();
-      return ArtPalette(gray(1.0), gray(0.8), gray(0.62));
+      final screen = ArtPalette(gray(1.0), gray(0.8), gray(0.62));
+      // Do not turn the screen's synthetic blue-gray tint into a fully
+      // saturated blue light on monochrome artwork.
+      const neutral = ArtPalette(Colors.white, Colors.white, Colors.white);
+      return (screen, neutral);
     }
 
     HSVColor rep(int i) {
@@ -160,7 +169,31 @@ class ArtAssets {
     third ??= HSVColor.fromAHSV(1, second.hue,
         math.min(1.0, second.saturation * 1.1), second.value * 0.72);
 
-    return ArtPalette(_vivid(first), _vivid(second), _vivid(third));
+    final screen = ArtPalette(_vivid(first), _vivid(second), _vivid(third));
+
+    // Lighting gradients need distinct actual accents, even on covers
+    // dominated by a large colored background. Reuse the existing hue
+    // statistics; no additional image decode or per-frame processing.
+    // Require a minimum amount of real pixel support and chroma weight,
+    // rather than rejecting accents solely for being small relative to
+    // the dominant hue. Keep neighboring hues from filling every slot.
+    final accents = <HSVColor>[first];
+    for (final i in order.skip(1)) {
+      if (wt[i] < wt[order[0]] * .006) break;
+      if (counts[i] < math.max(12, n * .002) || wt[i] < n * .0015) continue;
+      final candidate = rep(i);
+      if (accents.any((c) => _hueDist(c.hue, candidate.hue) < 35)) continue;
+      accents.add(candidate);
+      if (accents.length == 3) break;
+    }
+    // Do not invent missing colors. The gradient may reuse the primary
+    // hue on genuinely single-color art, but not when accents qualify.
+    final ambient = ArtPalette(
+      accents[0].toColor(),
+      (accents.length > 1 ? accents[1] : accents[0]).toColor(),
+      (accents.length > 2 ? accents[2] : accents[0]).toColor(),
+    );
+    return (screen, ambient);
   }
 
   static double _hueDist(double a, double b) {
