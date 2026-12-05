@@ -128,13 +128,13 @@ class CoverflowScene extends StatelessWidget {
         ..sort((a, b) => b.slot.abs().compareTo(a.slot.abs()));
       // Keep the composition intact when a player exposes no adjacent
       // artwork (common with Bluetooth and album-only playback). These
-      // are visual sleeves only, never inserted into the actual queue.
+      // are visual placeholder sleeves, never copies of the center cover.
       final current = activeCover;
       if (current != null && current.isNotEmpty) {
         for (final slot in const [-1, 1]) {
           if (!side.any((entry) => entry.slot == slot)) {
-            side.add(CoverflowCover(id: 'visual-current:$slot',
-                slot: slot, title: '', artist: '', thumb: current));
+            side.add(CoverflowCover(id: 'visual-placeholder:$slot',
+                slot: slot, title: '', artist: ''));
           }
         }
         side.sort((a, b) => b.slot.abs().compareTo(a.slot.abs()));

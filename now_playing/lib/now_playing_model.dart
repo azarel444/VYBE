@@ -392,29 +392,67 @@ class NowPlayingModel extends ChangeNotifier {
 
   void _checkCoverflowRepeatedArtwork() {
     final serial = ++_coverflowRepeatCheckSerial;
-    final candidates = List<CoverflowCover>.of(_coverflowCandidates)
-      ..sort((a, b) => a.slot.abs().compareTo(b.slot.abs()));
-    final usedSlots = <int>{};
-    final entries = candidates.where((entry) =>
-        entry.slot != 0 && entry.slot.abs() <= 3 &&
-        usedSlots.add(entry.slot)).toList();
-    if (entries.isEmpty) {
+    final candidates = List<CoverflowCover>.of(_coverflowCandidates);
+    final token = _coverflowToken;
+    final activeBytes = art?.bytes;
+    if (candidates.isEmpty) {
       _publishCoverflowSelection(const <CoverflowCover>[]);
       return;
     }
-    unawaited(() async {
-      final selected = <CoverflowCover>[];
-      for (final entry in entries) {
+
+    // Compare against the visible center even during a track transition.
+    // The preserved candidates are rechecked when incoming art arrives.
+    unawaited(_pruneCoverflowRepeatedArtwork(
+        activeBytes, candidates, serial, token));
+  }
+
+  Future<void> _pruneCoverflowRepeatedArtwork(
+      Uint8List? activeArt, List<CoverflowCover> candidates,
+      int serial, int token) async {
+    bool stale() => _disposed || serial != _coverflowRepeatCheckSerial ||
+        token != _coverflowToken;
+    final centerSample = activeArt == null ? null : await _coverflowImageSample(activeArt);
+    if (stale()) return;
+
+    final usedBytes = <Uint8List>[if (activeArt != null) activeArt];
+    final usedSamples = <Uint8List>[
+      if (centerSample != null) centerSample,
+    ];
+    final selected = <CoverflowCover>[];
+    for (final side in const [-1, 1]) {
+      final ordered = candidates.where((c) =>
+          c.slot * side > 0).toList()
+        ..sort((a, b) => a.slot.abs().compareTo(b.slot.abs()));
+      var count = 0;
+      final missing = <CoverflowCover>[];
+      for (final entry in ordered) {
+        if (count == 3) break;
         final bytes = entry.thumb;
-        final rejected = bytes == null || bytes.isEmpty ||
-            await _queuePlaceholder(bytes);
-        if (_disposed || serial != _coverflowRepeatCheckSerial) return;
-        selected.add(rejected ? entry.withoutThumbnail() : entry);
+        if (bytes == null || bytes.isEmpty || await _queuePlaceholder(bytes)) {
+          if (stale()) return;
+          // Retain a real missing-art slot, but prefer distinct real albums.
+          if (entry.slot.abs() <= 3) missing.add(entry.withoutThumbnail());
+          continue;
+        }
+        if (stale()) return;
+        if (usedBytes.any((old) =>
+            identical(old, bytes) || listEquals(old, bytes))) continue;
+        final sample = await _coverflowImageSample(bytes);
+        if (stale()) return;
+        if (sample != null &&
+            usedSamples.any((old) => _coverflowSameArtwork(old, sample))) {
+          continue;
+        }
+        selected.add(entry.atSlot(side * ++count));
+        usedBytes.add(bytes);
+        if (sample != null) usedSamples.add(sample);
       }
-      if (!_disposed && serial == _coverflowRepeatCheckSerial) {
-        _publishCoverflowSelection(selected);
+      for (final entry in missing) {
+        if (count == 3) break;
+        selected.add(entry.atSlot(side * ++count));
       }
-    }());
+    }
+    if (!stale()) _publishCoverflowSelection(selected);
   }
 
   void _rememberCoverflowPrevious(String oldTitle, String oldArtist,
