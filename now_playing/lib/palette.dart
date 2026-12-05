@@ -60,12 +60,12 @@ class ArtAssets {
       final img = frame.image;
       final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
       final palettes = data == null
-          ? (ArtPalette.fallback, ArtPalette.neutral)
+          ? <ArtPalette>[ArtPalette.fallback, ArtPalette.neutral]
           : _extract(data, img.width, img.height);
       // A valid decoded image is artwork. Do not guess whether it is a
       // placeholder from pixel colors: that rejects real minimalist covers.
       const flat = false;
-      return ArtAssets(bytes, img, palettes.$1, ambientPalette: palettes.$2, flat: flat,
+      return ArtAssets(bytes, img, palettes[0], ambientPalette: palettes[1], flat: flat,
           nearWhiteTextCoverage: data == null ? 0 : _nearWhiteCoverage(data, img.width, img.height));
     } catch (_) {
       return null;
@@ -92,7 +92,7 @@ class ArtAssets {
   /// bins weighted by how vivid they are, and the biggest bins win. If the
   /// art only has one real hue, the other two are lighter and deeper shades
   /// of that same hue (never a made-up different hue).
-  static (ArtPalette, ArtPalette) _extract(ByteData d, int w, int h) {
+  static List<ArtPalette> _extract(ByteData d, int w, int h) {
     const bins = 12;
     final wt = List<double>.filled(bins, 0.0);
     final counts = List<int>.filled(bins, 0);
@@ -133,7 +133,7 @@ class ArtAssets {
       // Do not turn the screen's synthetic blue-gray tint into a fully
       // saturated blue light on monochrome artwork.
       const neutral = ArtPalette(Colors.white, Colors.white, Colors.white);
-      return (screen, neutral);
+      return <ArtPalette>[screen, neutral];
     }
 
     HSVColor rep(int i) {
@@ -193,7 +193,7 @@ class ArtAssets {
       (accents.length > 1 ? accents[1] : accents[0]).toColor(),
       (accents.length > 2 ? accents[2] : accents[0]).toColor(),
     );
-    return (screen, ambient);
+    return <ArtPalette>[screen, ambient];
   }
 
   static double _hueDist(double a, double b) {
