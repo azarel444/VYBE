@@ -186,6 +186,21 @@ class ArtAssets {
       accents.add(candidate);
       if (accents.length == 3) break;
     }
+    // Prefer widely separated accents first (e.g. yellow, pink and blue).
+    // A warm or cool cover can have distinct adjacent hues instead:
+    // crimson and orange may be just 20 degrees apart. Fill unoccupied
+    // slots from these stronger nearby clusters, not duplicate primary
+    // shades. Require more pixel support for the relaxed separation pass.
+    if (accents.length < 3) {
+      for (final i in order.skip(1)) {
+        if (wt[i] < wt[order[0]] * .02) break;
+        if (counts[i] < math.max(12, n * .005) || wt[i] < n * .0015) continue;
+        final candidate = rep(i);
+        if (accents.any((c) => _hueDist(c.hue, candidate.hue) < 16)) continue;
+        accents.add(candidate);
+        if (accents.length == 3) break;
+      }
+    }
     // Do not invent missing colors. The gradient may reuse the primary
     // hue on genuinely single-color art, but not when accents qualify.
     final ambient = ArtPalette(
