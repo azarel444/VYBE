@@ -292,7 +292,28 @@ jobs:
           echo "Certificate SHA-256: $EXPECTED_CERT" >> "$GITHUB_STEP_SUMMARY"
           echo "Android versionCode: $((10000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Verify APK archive integrity and Android 10 compatibility
+        run: |
+          set -euo pipefail
+          TOOLS="$(dirname "$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)")"
+          cd build/app/outputs/flutter-apk
+          for apk in *.apk; do
+            unzip -tq "$apk"
+            "$TOOLS/zipalign" -c -P 16 4 "$apk"
+            "$TOOLS/apksigner" verify --min-sdk-version 29 --max-sdk-version 29 "$apk"
+            "$TOOLS/aapt" dump badging "$apk" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|native-code:)'
+            stat -c '%n %s bytes' "$apk"
+          done
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          echo '### APK file checksums' >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v4
         with:
           name: now-playing-apks
-          path: now_playing/build/app/outputs/flutter-apk/*.apk
+          path: |
+            now_playing/build/app/outputs/flutter-apk/*.apk
+            now_playing/build/app/outputs/flutter-apk/SHA256SUMS.txt
