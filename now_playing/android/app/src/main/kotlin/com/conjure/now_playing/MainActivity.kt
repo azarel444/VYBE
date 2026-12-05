@@ -456,6 +456,7 @@ open class MainActivity : FlutterActivity() {
                 }
                 "save" -> {
                     val report = call.argument<String>("report")
+                    val stability = call.argument<String>("kind") == "stability"
                     if (report == null || performanceExport != null) {
                         result.error("export", "No report or export already open", null)
                     } else {
@@ -463,7 +464,7 @@ open class MainActivity : FlutterActivity() {
                         val launchLog = launchPrefs.getString("launch_diagnostics", "No launch events yet.")
                         // The user can reproduce an auto-launch failure before
                         // opening VYBE and export the native trace on the SD card.
-                        performanceExport = Pair(report + "\n\nAuto-launch diagnostics (latest native events)\n" +
+                        performanceExport = if (stability) Pair(report, result) else Pair(report + "\n\nAuto-launch diagnostics (latest native events)\n" +
                             "notificationListenerConnected=${MediaListenerService.instance != null}\n" +
                             "overlayPermission=${Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)}\n" +
                             "batteryOptimizationExempt=${batteryExempt()}\n" +
@@ -474,7 +475,8 @@ open class MainActivity : FlutterActivity() {
                             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                 addCategory(Intent.CATEGORY_OPENABLE)
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_TITLE, "VYBE-performance-${System.currentTimeMillis()}.txt")
+                                val kind = if (stability) "stability" else "performance"
+                                putExtra(Intent.EXTRA_TITLE, "VYBE-$kind-${System.currentTimeMillis()}.txt")
                             }
                             startActivityForResult(intent, performanceExportCode)
                         } catch (e: Exception) {

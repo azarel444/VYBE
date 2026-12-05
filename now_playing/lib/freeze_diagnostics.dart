@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 /// The Android watchdog lives on an independent worker and persists hangs.
 class FreezeDiagnostics {
   static const _channel = MethodChannel('vybe/stability');
+  static const _exportChannel = MethodChannel('vybe/performance');
   static Timer? _timer;
   static bool _pending = false;
   static String _screen = 'Starting VYBE';
@@ -59,6 +60,24 @@ class FreezeDiagnostics {
           ),
         ),
         actions: [
+          FilledButton(
+            onPressed: () async {
+              try {
+                final saved = await _exportChannel.invokeMethod<bool>('save',
+                    {'report': report, 'kind': 'stability'});
+                if (saved == true && dialogContext.mounted) {
+                  ScaffoldMessenger.of(dialogContext).showSnackBar(
+                    const SnackBar(content: Text('Crash & freeze report saved')));
+                }
+              } catch (error) {
+                if (dialogContext.mounted) {
+                  ScaffoldMessenger.of(dialogContext).showSnackBar(
+                    SnackBar(content: Text('Export failed: $error')));
+                }
+              }
+            },
+            child: const Text('Save to file'),
+          ),
           TextButton(
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: report));

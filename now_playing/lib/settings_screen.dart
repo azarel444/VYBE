@@ -138,7 +138,7 @@ class SettingsScreen extends StatelessWidget {
           'Start capture, reproduce lag, return here to stop and save a report to your memory card.',
           'Performance report', () => PerformanceDiagnostics.showPanel(context)),
       _action('Crash & freeze report',
-          'View the last detected UI hang and recent Android process exits. Stored locally; copy after restarting VYBE.',
+          'View the last detected UI hang and recent Android process exits. Save the report to a memory card or USB drive after restarting VYBE.',
           'View report', () => FreezeDiagnostics.showReport(context)),
       _section('Settings storage diagnostics'),
       _action('Inspect saved settings',
