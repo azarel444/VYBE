@@ -8,22 +8,34 @@ class AmbientZone {
   final int id;
   String address, name, protocol;
   int slot;
-  bool enabled;
+  String style;
+  bool reversed, enabled;
   AmbientZone(this.id, {this.address = '', this.name = '', this.protocol = 'symphony',
-    this.slot = 0, this.enabled = true});
+    this.slot = 0, this.style = 'solid', this.reversed = false, this.enabled = true});
   Map<String,dynamic> toJson() => {'id':id,'address':address,'name':name,
-    'protocol':protocol,'slot':slot,'enabled':enabled};
+    'protocol':protocol,'slot':slot,'style':style,'reversed':reversed,'enabled':enabled};
   static AmbientZone fromJson(Map m) => AmbientZone((m['id'] as int).clamp(0,3).toInt(),
     address:m['address'] as String? ?? '',name:m['name'] as String? ?? '',
     protocol:m['protocol'] == 'segment' ? 'segment' : 'symphony',
-    slot:((m['slot'] as int?) ?? 0).clamp(0,2).toInt(),enabled:m['enabled'] != false);
+    slot:((m['slot'] as int?) ?? 0).clamp(0,2).toInt(),
+    style: m['style']=='two'?'two':m['style']=='three'?'three':'solid',
+    reversed:m['reversed']==true,enabled:m['enabled'] != false);
 }
 
 class _Output {
   final Color color;
   final int level;
-  const _Output(this.color,this.level);
-  bool same(_Output? other) => other != null && color.value == other.color.value && level == other.level;
+  final List<Color>? segments;
+  const _Output(this.color,this.level,[this.segments]);
+  Color at(int i) => segments?[i] ?? color;
+  bool same(_Output? other) {
+    if (other==null || color.value!=other.color.value || level!=other.level ||
+        (segments==null)!=(other.segments==null)) return false;
+    if (segments!=null) {
+      for(var i=0;i<20;i++) { if(at(i).value!=other.at(i).value) return false; }
+    }
+    return true;
+  }
 }
 
 /// BLE output stays separate from rendering. A bounded transition clock runs
@@ -62,7 +74,7 @@ class AmbientSync {
     saturation = (p.getDouble('ambient.saturation') ?? 1).clamp(0.0,1.0).toDouble();
     nightDim = p.getBool('ambient.nightDim') ?? true;
     nightPercent = (p.getInt('ambient.nightPercent') ?? 40).clamp(10,100).toInt();
-    fadeMs = (p.getInt('ambient.fadeMs') ?? 800).clamp(0,3000).toInt();
+    fadeMs = (p.getInt('ambient.fadeMs') ?? 800).clamp(0,5000).toInt();
     fixed = Color(p.getInt('ambient.fixed') ?? 0xFFFF005E);
     // Migrate the single-controller settings without losing the tested protocol.
     try {
@@ -186,7 +198,10 @@ class AmbientSync {
   Color? preview(AmbientZone z) {
     final colors=source=='album' ? _art : _vybe;
     final c=source=='fixed'?fixed:colors?[z.slot];
-    if (c==null) return null;
+    return c==null ? null : _adjust(c);
+  }
+
+  Color _adjust(Color c) {
     final hsv=HSVColor.fromColor(c);
     // A multiplier capped at 1 only preserves the original, often pastel,
     // saturation. Make the upper half a real vibrancy boost instead.
@@ -198,6 +213,42 @@ class AmbientSync {
     return hsv.withSaturation(adjusted.clamp(0.0,1.0).toDouble())
       .withValue(1).toColor();
   }
+  // Interpolate hue along the short arc; do not sweep unrelated hues
+  // when one endpoint is white or neutral.
+  Color _blend(Color from,Color to,double t) {
+    if(t<=0)return from;
+    if(t>=1)return to;
+    final a=HSVColor.fromColor(from),b=HSVColor.fromColor(to);
+    final ah=a.saturation<.03?b.hue:a.hue;
+    final bh=b.saturation<.03?ah:b.hue;
+    final delta=(bh-ah+540)%360-180;
+    return HSVColor.fromAHSV(1,(ah+delta*t+360)%360,
+      a.saturation+(b.saturation-a.saturation)*t,1).toColor();
+  }
+
+  List<Color>? gradient(AmbientZone z) {
+    if(z.protocol!='segment' || z.style=='solid' || source=='fixed')return null;
+    final palette=source=='album'?_art:_vybe;
+    if(palette==null)return null;
+    final stops=[
+      _adjust(palette[z.slot]),
+      _adjust(palette[(z.slot+1)%3]),
+      if(z.style=='three')_adjust(palette[(z.slot+2)%3]),
+    ];
+    final colors=List<Color>.generate(20,(i){
+      final p=i/19*(stops.length-1);
+      final j=p.floor().clamp(0,stops.length-2).toInt();
+      return _blend(stops[j],stops[j+1],p-j);
+    },growable:false);
+    return z.reversed?colors.reversed.toList(growable:false):colors;
+  }
+  _Output? _desired(AmbientZone z) {
+    final c=preview(z);
+    if(c==null)return null;
+    final g=gradient(z);
+    return _Output(g?.first??c,outputBrightness,g);
+  }
+
   int get outputBrightness => (brightness*(_night && nightDim?nightPercent/100:1))
     .round().clamp(1,100).toInt();
 
@@ -207,12 +258,23 @@ class AmbientSync {
     await save();
     await _write(z,_Output(c,brightness),manual:true);
   }
+  Future<void> testGradient(AmbientZone z) async {
+    if(z.protocol!='segment')return;
+    enabled=false; _stopMotion(); _updateRetry(); _last.clear();
+    await save();
+    const a=Color(0xffff0000),b=Color(0xff0000ff);
+    final sections=List<Color>.generate(20,(i)=>_blend(a,b,i/19),growable:false);
+    await _write(z,_Output(sections.first,brightness,sections),manual:true);
+  }
+
   Future<void> _write(AmbientZone z,_Output o,{bool manual=false}) async {
     if (_sending.contains(z.id) || z.address.isEmpty) return;
     _sending.add(z.id);
     try {
       final s=await call('color',{'zone':z.id,'address':z.address,'protocol':z.protocol,
-        'r':o.color.red,'g':o.color.green,'b':o.color.blue,'brightness':o.level,'manual':manual});
+        'r':o.color.red,'g':o.color.green,'b':o.color.blue,'brightness':o.level,'manual':manual,
+        if(o.segments!=null)'segments':o.segments!.map((c)=>c.value & 0xffffff).toList(),
+        if(z.protocol=='symphony' && !manual)'fadeMs':fadeMs});
       if (zones.contains(z) && (s['ready']==true || s['state']=='Connecting' ||
         s['state']=='Discovering services' || s['state']=='Rediscovering empty GATT database' ||
         s['state']=='Negotiating packet size')) {
@@ -226,9 +288,8 @@ class AmbientSync {
     // Do not wake a timer for unchanged palette notifications.
     final changed = zones.any((z) {
       if (!z.enabled || z.address.isEmpty) return false;
-      final c = preview(z);
-      if (c == null) return false;
-      final next = _Output(c, outputBrightness);
+      final next = _desired(z);
+      if (next == null) return false;
       return !next.same(_target[z.id] ?? _last[z.id]);
     });
     if (!changed) return;
@@ -237,14 +298,13 @@ class AmbientSync {
       if (!enabled || !_active || _configuring) return;
       final now=DateTime.now();
       for (final z in zones.where((z)=>z.enabled && z.address.isNotEmpty)) {
-        final c=preview(z);
-        if(c==null) continue;
-        final next=_Output(c,outputBrightness);
+        final next=_desired(z);
+        if(next==null) continue;
         if(next.same(_target[z.id]) || (!_target.containsKey(z.id) && next.same(_last[z.id]))) continue;
         _target[z.id]=next; _origin[z.id]=_last[z.id] ?? next;
         // Start with a visible first step instead of waiting a full 200 ms
         // for the first transition tick; preserve the bounded update rate.
-        _started[z.id]=now.subtract(Duration(milliseconds:fadeMs < 100 ? fadeMs : 100));
+        _started[z.id]=now.subtract(Duration(milliseconds:fadeMs < 50 ? fadeMs : 50));
       }
       _step();
     });
@@ -256,18 +316,20 @@ class AmbientSync {
       final to=_target[z.id];
       if(to==null || _sending.contains(z.id)) continue;
       final from=_origin[z.id] ?? to;
-      final t=fadeMs==0 || _last[z.id]==null ? 1.0 :
+      // 3B controllers accept a native fade duration in one packet.
+      // E1 03 has no duration field, so crossfade its 20 sections locally.
+      final t=z.protocol=='symphony' || fadeMs==0 || _last[z.id]==null ? 1.0 :
         (now.difference(_started[z.id] ?? now).inMilliseconds/fadeMs).clamp(0.0,1.0).toDouble();
-      final a=HSVColor.fromColor(from.color), b=HSVColor.fromColor(to.color);
-      final delta=(b.hue-a.hue+540)%360-180;
-      final c=HSVColor.fromAHSV(1,(a.hue+delta*t+360)%360,
-        a.saturation+(b.saturation-a.saturation)*t,1).toColor();
-      final o=t>=1?to:_Output(c,(from.level+(to.level-from.level)*t).round());
+      final eased=t*t*(3-2*t);
+      final sections=t>=1 || (from.segments==null && to.segments==null) ? null :
+        List<Color>.generate(20,(i)=>_blend(from.at(i),to.at(i),eased),growable:false);
+      final o=t>=1?to:_Output(sections?.first??_blend(from.color,to.color,eased),
+        (from.level+(to.level-from.level)*eased).round(),sections);
       if(!o.same(_last[z.id])) unawaited(_write(z,o));
       if(t>=1) { _target.remove(z.id); _origin.remove(z.id); _started.remove(z.id); }
     }
     if(_target.isNotEmpty) {
-      _fade ??= Timer.periodic(const Duration(milliseconds:200),(_)=>_step());
+      _fade ??= Timer.periodic(const Duration(milliseconds:100),(_)=>_step());
     } else { _fade?.cancel(); _fade=null; }
   }
 }
@@ -390,6 +452,17 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
               DropdownMenuItem(value:1,child:Text('Secondary')),
               DropdownMenuItem(value:2,child:Text('Accent')),
             ],(v)=>changed(()=>z.slot=v)),
+            if(z.protocol=='segment')...[
+              picker<String>('Lighting style',z.style,const [
+                DropdownMenuItem(value:'solid',child:Text('Solid color')),
+                DropdownMenuItem(value:'two',child:Text('Two-color gradient')),
+                DropdownMenuItem(value:'three',child:Text('Three-color gradient')),
+              ],(v)=>changed(()=>z.style=v)),
+              if(z.style!='solid')SwitchListTile(title:const Text('Reverse gradient direction'),
+                value:z.reversed,onChanged:busy?null:(v)=>changed(()=>z.reversed=v)),
+              if(sync.source=='fixed' && z.style!='solid')
+                const Text('Fixed color uses solid lighting. Select Album or VYBE palette for gradients.'),
+            ]else const Text('Gradients require an addressable IOTBT Segment controller.'),
             const Text('Manual RGB tests pause automatic output.'),
             Wrap(spacing:10,runSpacing:8,children:[
               for(final entry in const [MapEntry('Red',Color(0xFFFF0000)),
@@ -399,6 +472,9 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
                   foregroundColor:entry.key=='White'?Colors.black:Colors.white),
                   onPressed:busy||state['ready']!=true?null:()=>run(()=>sync.test(z,entry.value)),
                   child:Text(entry.key)),
+              if(z.protocol=='segment')
+                OutlinedButton(onPressed:busy||state['ready']!=true?null:()=>run(()=>sync.testGradient(z)),
+                  child:const Text('Test gradient')),
             ]),
           ],
           const Divider(),
@@ -418,13 +494,18 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
               (v)=>sync.fixed=HSVColor.fromAHSV(1,v,1,1).toColor()),
           ],
           if(sync.preview(z)!=null)Row(children:[
-            Container(width:48,height:32,decoration:BoxDecoration(color:sync.preview(z),borderRadius:BorderRadius.circular(6))),
+            Container(width:sync.gradient(z)==null?48:144,height:32,
+              decoration:BoxDecoration(color:sync.preview(z),
+                gradient:sync.gradient(z)==null?null:LinearGradient(colors:sync.gradient(z)!),
+                borderRadius:BorderRadius.circular(6))),
             const SizedBox(width:12),Expanded(child:Text('Zone ${z.id+1} target • ${sync.outputBrightness}% brightness')),
           ]),
           slider('Brightness: ${sync.brightness}%',sync.brightness.toDouble(),5,100,(v)=>sync.brightness=v.round()),
           slider('Saturation: ${(sync.saturation*100).round()}%',sync.saturation,0,1,(v)=>sync.saturation=v),
           const Text('50% = original palette saturation • 100% = fully saturated hue • 0% = white.'),
-          slider('Transition: ${(sync.fadeMs/1000).toStringAsFixed(1)} seconds',sync.fadeMs.toDouble(),0,3000,(v)=>sync.fadeMs=(v/100).round()*100),
+          slider('Track color fade: ${sync.fadeMs==0?"Instant":"${(sync.fadeMs/1000).toStringAsFixed(1)} seconds"}',
+            sync.fadeMs.toDouble(),0,5000,(v)=>sync.fadeMs=(v/100).round()*100),
+          const Text('Gradients crossfade together when the track changes. Longer fades make changes more gradual.'),
           SwitchListTile(title:const Text('Dim with VYBE night mode'),value:sync.nightDim,onChanged:busy?null:(v)=>changed(()=>sync.nightDim=v)),
           if(sync.nightDim)slider('Night brightness: ${sync.nightPercent}% of selected level',sync.nightPercent.toDouble(),10,100,(v)=>sync.nightPercent=v.round()),
           const Text('Music palette modes hold the last color when paused. Fixed color can run without playback. Saved controllers reconnect automatically while enabled and active.'),

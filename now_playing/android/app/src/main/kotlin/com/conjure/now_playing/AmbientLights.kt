@@ -92,11 +92,19 @@ class AmbientLights(private val activity: Activity) {
                     val a = call.argument<String>("address") ?: ""
                     val p = call.argument<String>("protocol") ?: "symphony"
                     val manual = call.argument<Boolean>("manual") == true
-                    val rgb = intArrayOf(
+                    val base = intArrayOf(
                         (call.argument<Int>("r") ?: 0).coerceIn(0,255),
                         (call.argument<Int>("g") ?: 0).coerceIn(0,255),
                         (call.argument<Int>("b") ?: 0).coerceIn(0,255),
                         (call.argument<Int>("brightness") ?: 30).coerceIn(1,100))
+                    val segments = call.argument<List<Int>>("segments")
+                    // The same 20-entry E1 03 payload is used for solid and
+                    // gradient output; no new transport or device settings.
+                    val rgb = if (p == "segment" && segments?.size == 20)
+                        base + segments.map { it and 0xffffff }.toIntArray()
+                    else if (p == "symphony")
+                        base + intArrayOf((call.argument<Int>("fadeMs") ?: 500).coerceIn(0,5000) / 10)
+                    else base
                     if (permitted() && a.isNotEmpty()) {
                         if (address != a || protocol != p || gatt == null) connect(a, p, false)
                         if (address == a && protocol == p && gatt != null) {
@@ -320,16 +328,27 @@ class AmbientLights(private val activity: Activity) {
             (hsv[1] * 100).roundToInt().coerceIn(0,100)
         val v = rgb[3]
         val payload = if (protocol == "segment") {
-            // E1 03: 20 identical entries, as used for solid color on IOTBT 173.
-            byteArrayOf(0xe1.toByte(),3,0,20,0,0,20) +
-                ByteArray(80) { i -> when (i % 4) {
-                    0 -> 0xa1.toByte(); 1 -> (hs shr 8).toByte()
-                    2 -> hs.toByte(); else -> v.toByte()
-                } }
+            // E1 03: 20 sections, one HSV entry per section. With no
+            // gradient, preserve the original proven repeated-color packet.
+            val entries = ByteArray(80)
+            for (i in 0 until 20) {
+                val packed = if (rgb.size == 24) {
+                    val c = rgb[4+i]
+                    Color.RGBToHSV((c shr 16) and 255, (c shr 8) and 255, c and 255, hsv)
+                    (hsv[0].roundToInt().coerceIn(0,360) shl 7) or
+                        (hsv[1] * 100).roundToInt().coerceIn(0,100)
+                } else hs
+                entries[i*4] = 0xa1.toByte()
+                entries[i*4+1] = (packed shr 8).toByte()
+                entries[i*4+2] = packed.toByte()
+                entries[i*4+3] = v.toByte()
+            }
+            byteArrayOf(0xe1.toByte(),3,0,20,0,0,20) + entries
         } else {
-            // 3B A1 HSV with a 0.5-second native fade (where supported).
+            // 3B A1 native fade, 24-bit big-endian in 10 ms units.
+            val fade = rgb.getOrElse(4) { 50 }
             val b = byteArrayOf(0x3b,0xa1.toByte(),(hs shr 8).toByte(),hs.toByte(),
-                v.toByte(),0,0,0,0,50,0,0,0)
+                v.toByte(),0,0,(fade shr 16).toByte(),(fade shr 8).toByte(),fade.toByte(),0,0,0)
             b[12] = b.take(12).sumOf { it.toInt() and 255 }.toByte()
             b
         }
