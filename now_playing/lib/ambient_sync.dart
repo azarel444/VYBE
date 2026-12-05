@@ -117,8 +117,21 @@ class AmbientSync {
   Future<Map<String,dynamic>> status(AmbientZone z) => call('status',{'zone':z.id});
   Future<void> connect(AmbientZone z) async {
     if (z.address.isEmpty) return;
-    _last.remove(z.id);
-    await call('connect',{'zone':z.id,'address':z.address,'protocol':z.protocol});
+    final alreadyConfiguring = _configuring;
+    _configuring = true;
+    _stopMotion();
+    try {
+      // A manual connect is an explicit request to enable and retry this
+      // zone, including after using its Disconnect button.
+      z.enabled = true;
+      _last.remove(z.id);
+      await save();
+      await call('connect',{'zone':z.id,'address':z.address,'protocol':z.protocol});
+    } finally {
+      _configuring = alreadyConfiguring;
+      _updateRetry();
+      if (!_configuring) _schedule();
+    }
   }
   Future<void> select(AmbientZone z,String address,String name,String protocol) async {
     if (zones.any((other)=>other.id!=z.id && other.address==address)) {
@@ -169,8 +182,19 @@ class AmbientSync {
     await save(); _schedule();
   }
 
+  bool _sameColors(List<Color>? a, List<Color>? b) {
+    if (identical(a,b)) return true;
+    if (a==null || b==null || a.length!=b.length) return false;
+    for (var i=0;i<a.length;i++) { if (a[i]!=b[i]) return false; }
+    return true;
+  }
   void updatePalette(List<Color>? art,List<Color>? waveform,bool night) {
+    final changed = !_playing || _night!=night ||
+        !_sameColors(_art,art) || !_sameColors(_waveform,waveform);
     _art=art; _waveform=waveform; _night=night; _playing=true;
+    // Model notifications also carry FFT and progress; never reconstruct
+    // 20-segment gradients for every unchanged notification.
+    if (!changed) return;
     if (!_staticSource && _sourceColors==null) _stopMotion();
     _updateRetry(); _schedule();
   }
@@ -191,7 +215,9 @@ class AmbientSync {
       for (final z in zones.where((z)=>z.enabled && z.address.isNotEmpty)) {
         unawaited(status(z).then<void>((s) {
           if (!enabled || !_active || !z.enabled || !zones.contains(z)) return;
-          if (s['ready']!=true) { _last.remove(z.id); _schedule(); }
+          if (s['ready']!=true && s['scanning']!=true) {
+            _last.remove(z.id); _schedule();
+          }
         }).catchError((Object _) {}));
       }
     });
@@ -302,7 +328,9 @@ class AmbientSync {
         s['state']=='Negotiating packet size')) {
         _last[z.id]=o;
       }
-    } catch (_) { /* Retry on the next bounded heartbeat. */ }
+    } catch (_) {
+      _last.remove(z.id); // Never treat a rejected command as delivered.
+    }
     finally { _sending.remove(z.id); }
   }
   void _schedule() {
@@ -351,7 +379,7 @@ class AmbientSync {
       if(t>=1) { _target.remove(z.id); _origin.remove(z.id); _started.remove(z.id); }
     }
     if(_target.isNotEmpty) {
-      _fade ??= Timer.periodic(const Duration(milliseconds:100),(_)=>_step());
+      _fade ??= Timer.periodic(const Duration(milliseconds:200),(_)=>_step());
     } else { _fade?.cancel(); _fade=null; }
   }
 }
@@ -506,7 +534,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
             DropdownMenuItem(value:'album',child:Text('Album artwork')),
             DropdownMenuItem(value:'brand',child:Text('VYBE Palette')),
             DropdownMenuItem(value:'fixed',child:Text('Fixed custom color')),
-          ],(v)=>changed(()=>sync.setSource(v)),
+          ],(v)=>changed(()=>sync.setSource(v))),
           Text(sync.source=='waveform'
             ? 'Follows the active visualizer palette, including theme overrides. Lighting brightness and saturation remain independent.'
             : sync.source=='album' ? 'Uses the shared extracted album accents before screen-specific color adjustments.'

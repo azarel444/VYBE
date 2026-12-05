@@ -111,7 +111,6 @@ class _MusicVideoThemeState extends State<MusicVideoTheme>
   static const _ytMusic = 'com.google.android.apps.youtube.music';
 
   late final WebViewController _web;
-  late final Widget _videoSurface;
   Timer? _callTimer;
   bool _busy = false;
   bool _embedded = false;
@@ -187,9 +186,6 @@ class _MusicVideoThemeState extends State<MusicVideoTheme>
       unawaited((_web.platform as AndroidWebViewController)
           .setMediaPlaybackRequiresUserGesture(false));
     }
-    // Preserve a stable platform view widget across progress, metadata
-    // and overlay updates; it must not be reconstructed for each tick.
-    _videoSurface = WebViewWidget(controller: _web);
     unawaited(_loadOverlayChoices());
     _callTimer = Timer.periodic(const Duration(milliseconds: 1100), (_) {
       unawaited(_checkCall());
@@ -1564,7 +1560,7 @@ document.head.appendChild(tag);
                 child: Listener(
                   behavior: HitTestBehavior.translucent,
                   onPointerDown: (_) => widget.onToggleUtilityMenu(),
-                  child: _videoSurface,
+                  child: WebViewWidget(controller: _web),
                 ),
               ),
             ),
@@ -1654,8 +1650,7 @@ document.head.appendChild(tag);
           if (!portrait)
             Positioned(left: discLeft, top: discTop,
               width: discSide, height: discSide,
-              child: IgnorePointer(child: RepaintBoundary(
-                child: widget.buildVinyl(discSide)))),
+              child: IgnorePointer(child: widget.buildVinyl(discSide))),
           Positioned(
             left: artLeft, top: artTop,
             width: artSide, height: artSide,

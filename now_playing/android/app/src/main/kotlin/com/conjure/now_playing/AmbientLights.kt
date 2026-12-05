@@ -48,6 +48,8 @@ class AmbientLights(private val activity: Activity) {
     private var lastSent: IntArray? = null
     private var lastAttempt = -20000L
     private var closed = false
+    private var reconnectPending = false
+    private var connectGeneration = 0
 
     private fun permissions(): Array<String> = if (Build.VERSION.SDK_INT >= 31)
         arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
@@ -105,9 +107,9 @@ class AmbientLights(private val activity: Activity) {
                     else if (p == "symphony")
                         base + intArrayOf((call.argument<Int>("fadeMs") ?: 500).coerceIn(0,5000) / 10)
                     else base
-                    if (permitted() && a.isNotEmpty()) {
-                        if (address != a || protocol != p || gatt == null) connect(a, p, false)
-                        if (address == a && protocol == p && gatt != null) {
+                    if (permitted() && a.isNotEmpty() && scan == null) {
+                        if (address != a || protocol != p || (gatt == null && !reconnectPending)) connect(a, p, false)
+                        if (address == a && protocol == p && (gatt != null || reconnectPending)) {
                             if (manual) lastSent = null
                             // The newest target supersedes a previously queued
                             // color, even when it matches the last transmitted one.
@@ -176,6 +178,8 @@ class AmbientLights(private val activity: Activity) {
     }
 
     private fun disconnect() {
+        connectGeneration++
+        reconnectPending = false
         stopScan()
         val old = gatt
         gatt = null
@@ -188,7 +192,8 @@ class AmbientLights(private val activity: Activity) {
         address = ""
         mtu = 23
         state = "Disconnected"
-        try { old?.disconnect(); old?.close() } catch (_: Exception) {}
+        try { old?.disconnect() } catch (_: Exception) {}
+        try { old?.close() } catch (_: Exception) {}
     }
 
     private fun fail(connection: BluetoothGatt, message: String) {
@@ -197,13 +202,16 @@ class AmbientLights(private val activity: Activity) {
         disconnect()
         address = oldAddress
         state = message
+        detail = "Connection released. Connect saved to retry."
         discoveryReport += "\nResult: " + message
     }
 
     private fun connect(a: String, p: String, explicit: Boolean) {
         if (closed || !BluetoothAdapter.checkBluetoothAddress(a) || p !in listOf("symphony", "segment")) return
         if (!permitted()) return
-        if (gatt != null && address == a && protocol == p) return
+        if (gatt != null && address == a && protocol == p &&
+            (ready || !explicit)) return
+        if (!explicit && (reconnectPending || scan != null)) return
         val now = SystemClock.elapsedRealtime()
         if (!explicit && now - lastAttempt < 12000) return
         lastAttempt = now
@@ -215,15 +223,33 @@ class AmbientLights(private val activity: Activity) {
         state = "Connecting"
         detail = ""
         discoveryReport = "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\nAndroid SDK: " + Build.VERSION.SDK_INT + "\nController: " + a + "\nProtocol: " + p + "\nConnecting with TRANSPORT_LE"
-        val dev = ad.getRemoteDevice(a)
-        gatt = if (Build.VERSION.SDK_INT >= 23)
-            dev.connectGatt(activity.applicationContext, false, callback, BluetoothDevice.TRANSPORT_LE)
-        else dev.connectGatt(activity.applicationContext, false, callback)
-        val connection = gatt
+        val generation = connectGeneration
+        reconnectPending = true
+        // Older vendor Bluetooth stacks need time to release a closed GATT
+        // client before a fresh connection. Manual retry bypasses backoff.
         main.postDelayed({
-            if (connection != null && gatt === connection && !ready)
-                fail(connection, "Connection timed out")
-        }, 15000)
+            if (closed || generation != connectGeneration) return@postDelayed
+            reconnectPending = false
+            try {
+                val dev = ad.getRemoteDevice(a)
+                gatt = if (Build.VERSION.SDK_INT >= 23)
+                    dev.connectGatt(activity.applicationContext, false, callback, BluetoothDevice.TRANSPORT_LE)
+                else dev.connectGatt(activity.applicationContext, false, callback)
+                val connection = gatt
+                if (connection == null) {
+                    state = "Connection could not start — retry"
+                    pending = null
+                } else main.postDelayed({
+                    if (gatt === connection && !ready)
+                        fail(connection, "Connection timed out")
+                }, 15000)
+            } catch (e: Exception) {
+                state = "Connection failed — retry"
+                detail = e.javaClass.simpleName + ": " + (e.message ?: "")
+                pending = null
+                discoveryReport += "\n" + detail
+            }
+        }, if (Build.VERSION.SDK_INT <= 29) 600L else 0L)
     }
 
     private val callback = object : BluetoothGattCallback() {
