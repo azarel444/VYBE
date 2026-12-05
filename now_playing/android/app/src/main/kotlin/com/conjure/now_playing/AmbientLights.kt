@@ -326,7 +326,10 @@ class AmbientLights(private val activity: Activity) {
         Color.RGBToHSV(rgb[0], rgb[1], rgb[2], hsv)
         val hs = (hsv[0].roundToInt().coerceIn(0,360) shl 7) or
             (hsv[1] * 100).roundToInt().coerceIn(0,100)
-        val v = rgb[3]
+        // Brightness is an output ceiling. Preserve the RGB mix's value
+        // so intermediate gradient/fade colors match the preview instead
+        // of being forced to full value after HSV conversion.
+        val v = (rgb[3] * hsv[2]).roundToInt().coerceIn(1,100)
         val payload = if (protocol == "segment") {
             // E1 03: 20 sections, one HSV entry per section. With no
             // gradient, preserve the original proven repeated-color packet.
@@ -341,7 +344,10 @@ class AmbientLights(private val activity: Activity) {
                 entries[i*4] = 0xa1.toByte()
                 entries[i*4+1] = (packed shr 8).toByte()
                 entries[i*4+2] = packed.toByte()
-                entries[i*4+3] = v.toByte()
+                val sectionValue = if (rgb.size == 24)
+                    (rgb[3] * hsv[2]).roundToInt().coerceIn(1,100)
+                else v
+                entries[i*4+3] = sectionValue.toByte()
             }
             byteArrayOf(0xe1.toByte(),3,0,20,0,0,20) + entries
         } else {

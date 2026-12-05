@@ -213,17 +213,14 @@ class AmbientSync {
     return hsv.withSaturation(adjusted.clamp(0.0,1.0).toDouble())
       .withValue(1).toColor();
   }
-  // Interpolate hue along the short arc; do not sweep unrelated hues
-  // when one endpoint is white or neutral.
+  // Mix actual RGB channels, not the hue wheel. Complementary colors
+  // blend toward neutral rather than introducing unrelated saturated hues
+  // (e.g. yellow -> blue must not sweep through bright green).
+  // Do not boost saturation again after mixing the palette endpoints.
   Color _blend(Color from,Color to,double t) {
     if(t<=0)return from;
     if(t>=1)return to;
-    final a=HSVColor.fromColor(from),b=HSVColor.fromColor(to);
-    final ah=a.saturation<.03?b.hue:a.hue;
-    final bh=b.saturation<.03?ah:b.hue;
-    final delta=(bh-ah+540)%360-180;
-    return HSVColor.fromAHSV(1,(ah+delta*t+360)%360,
-      a.saturation+(b.saturation-a.saturation)*t,1).toColor();
+    return Color.lerp(from,to,t)!;
   }
 
   List<Color>? gradient(AmbientZone z) {
