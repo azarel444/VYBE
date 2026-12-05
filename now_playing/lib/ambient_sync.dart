@@ -61,7 +61,8 @@ class AmbientSync {
   final Map<int,_Output> _last = {}, _target = {}, _origin = {};
   final Map<int,DateTime> _started = {};
   final Set<int> _sending = {};
-  bool get _active => _playing || source == 'fixed';
+  bool get _staticSource => source == 'fixed' || source == 'brand';
+  bool get _active => _playing || _staticSource;
 
   Future<void> load() => _loading ??= _load();
   Future<void> _load() async {
@@ -170,13 +171,15 @@ class AmbientSync {
 
   void updatePalette(List<Color>? art,List<Color>? waveform,bool night) {
     _art=art; _waveform=waveform; _night=night; _playing=true;
-    if (source!='fixed' && _sourceColors==null) _stopMotion();
+    if (!_staticSource && _sourceColors==null) _stopMotion();
     _updateRetry(); _schedule();
   }
   void hold({bool clearPalette=false}) {
     _playing=false;
     if (clearPalette) { _art=null; _waveform=null; }
-    if (source!='fixed') { _stopMotion(); _updateRetry(); }
+    if (!_staticSource) _stopMotion();
+    _updateRetry();
+    if (_staticSource) _schedule();
   }
   void _updateRetry() {
     if (!_loaded || !enabled || !_active) {
@@ -198,8 +201,16 @@ class AmbientSync {
     _fade?.cancel(); _fade=null;
     _target.clear(); _origin.clear(); _started.clear();
   }
+  void setSource(String value) {
+    if (source == value) return;
+    source = value;
+    // Cancel the old source's pending target, retaining the last output as
+    // the origin for a smooth transition to the new source.
+    _stopMotion();
+    refreshColor();
+  }
   void refreshColor() {
-    if (source!='fixed' && _sourceColors==null) _stopMotion();
+    if (!_staticSource && _sourceColors==null) _stopMotion();
     _updateRetry(); _schedule();
   }
   List<Color>? get _sourceColors {
@@ -495,11 +506,11 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
             DropdownMenuItem(value:'album',child:Text('Album artwork')),
             DropdownMenuItem(value:'brand',child:Text('VYBE Palette')),
             DropdownMenuItem(value:'fixed',child:Text('Fixed custom color')),
-          ],(v)=>changed(()=>sync.source=v)),
+          ],(v)=>changed(()=>sync.setSource(v)),
           Text(sync.source=='waveform'
             ? 'Follows the active visualizer palette, including theme overrides. Lighting brightness and saturation remain independent.'
             : sync.source=='album' ? 'Uses the shared extracted album accents before screen-specific color adjustments.'
-            : sync.source=='brand' ? 'Always uses VYBE signature pink and purple colors.'
+            : sync.source=='brand' ? 'Always uses VYBE signature pink and purple colors, even without music playing.'
             : 'Uses your selected custom color.'),
           if(sync.source=='fixed')...[
             Wrap(spacing:10,runSpacing:10,children:[
@@ -510,6 +521,14 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
             slider('Custom hue',HSVColor.fromColor(sync.fixed).hue,0,359,
               (v)=>sync.fixed=HSVColor.fromAHSV(1,v,1,1).toColor()),
           ],
+          if(!sync.enabled)
+            const Text('Lighting output is off. Enable Ambient Sync to apply these colors.')
+          else if(!z.enabled)
+            const Text('This zone is disabled. Enable the zone to apply these colors.')
+          else if(z.address.isEmpty)
+            const Text('Select a Bluetooth controller to apply these colors.')
+          else if(!sync._active)
+            const Text('Waiting for music playback. The lights hold their last color.'),
           if(sync.preview(z)!=null)Row(children:[
             Container(width:sync.gradient(z)==null?48:144,height:32,
               decoration:BoxDecoration(color:sync.preview(z),
@@ -525,7 +544,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
           const Text('Gradients crossfade together when the track changes. Longer fades make changes more gradual.'),
           SwitchListTile(title:const Text('Dim with VYBE night mode'),value:sync.nightDim,onChanged:busy?null:(v)=>changed(()=>sync.nightDim=v)),
           if(sync.nightDim)slider('Night brightness: ${sync.nightPercent}% of selected level',sync.nightPercent.toDouble(),10,100,(v)=>sync.nightPercent=v.round()),
-          const Text('Music palette modes hold the last color when paused. Fixed color can run without playback. Saved controllers reconnect automatically while enabled and active.'),
+          const Text('Music palette modes hold the last color when paused. VYBE Palette and Fixed Color can run without playback. Saved controllers reconnect automatically while enabled and active.'),
       ]),
     ));
   }
