@@ -188,7 +188,14 @@ class AmbientSync {
     final c=source=='fixed'?fixed:colors?[z.slot];
     if (c==null) return null;
     final hsv=HSVColor.fromColor(c);
-    return hsv.withSaturation((hsv.saturation*saturation).clamp(0.0,1.0).toDouble())
+    // A multiplier capped at 1 only preserves the original, often pastel,
+    // saturation. Make the upper half a real vibrancy boost instead.
+    // Truly neutral artwork remains neutral, rather than inventing a hue.
+    final original = hsv.saturation;
+    final adjusted = original < .03 ? 0.0 : saturation <= .5
+        ? original * saturation * 2
+        : original + (1 - original) * (saturation - .5) * 2;
+    return hsv.withSaturation(adjusted.clamp(0.0,1.0).toDouble())
       .withValue(1).toColor();
   }
   int get outputBrightness => (brightness*(_night && nightDim?nightPercent/100:1))
@@ -216,7 +223,16 @@ class AmbientSync {
   }
   void _schedule() {
     if (!_loaded || !enabled || !_active || _configuring) return;
-    _coalesce ??= Timer(const Duration(milliseconds:200),() {
+    // Do not wake a timer for unchanged palette notifications.
+    final changed = zones.any((z) {
+      if (!z.enabled || z.address.isEmpty) return false;
+      final c = preview(z);
+      if (c == null) return false;
+      final next = _Output(c, outputBrightness);
+      return !next.same(_target[z.id] ?? _last[z.id]);
+    });
+    if (!changed) return;
+    _coalesce ??= Timer(const Duration(milliseconds:60),() {
       _coalesce=null;
       if (!enabled || !_active || _configuring) return;
       final now=DateTime.now();
@@ -225,7 +241,10 @@ class AmbientSync {
         if(c==null) continue;
         final next=_Output(c,outputBrightness);
         if(next.same(_target[z.id]) || (!_target.containsKey(z.id) && next.same(_last[z.id]))) continue;
-        _target[z.id]=next; _origin[z.id]=_last[z.id] ?? next; _started[z.id]=now;
+        _target[z.id]=next; _origin[z.id]=_last[z.id] ?? next;
+        // Start with a visible first step instead of waiting a full 200 ms
+        // for the first transition tick; preserve the bounded update rate.
+        _started[z.id]=now.subtract(Duration(milliseconds:fadeMs < 100 ? fadeMs : 100));
       }
       _step();
     });
@@ -373,8 +392,9 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
             ],(v)=>changed(()=>z.slot=v)),
             const Text('Manual RGB tests pause automatic output.'),
             Wrap(spacing:10,runSpacing:8,children:[
-              for(final entry in [MapEntry('Red',Colors.red),MapEntry('Green',Colors.green),
-                MapEntry('Blue',Colors.blue),MapEntry('White',Colors.white)])
+              for(final entry in const [MapEntry('Red',Color(0xFFFF0000)),
+                MapEntry('Green',Color(0xFF00FF00)),MapEntry('Blue',Color(0xFF0000FF)),
+                MapEntry('White',Color(0xFFFFFFFF))])
                 FilledButton(style:FilledButton.styleFrom(backgroundColor:entry.value,
                   foregroundColor:entry.key=='White'?Colors.black:Colors.white),
                   onPressed:busy||state['ready']!=true?null:()=>run(()=>sync.test(z,entry.value)),
@@ -403,6 +423,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
           ]),
           slider('Brightness: ${sync.brightness}%',sync.brightness.toDouble(),5,100,(v)=>sync.brightness=v.round()),
           slider('Saturation: ${(sync.saturation*100).round()}%',sync.saturation,0,1,(v)=>sync.saturation=v),
+          const Text('50% = original palette saturation • 100% = fully saturated hue • 0% = white.'),
           slider('Transition: ${(sync.fadeMs/1000).toStringAsFixed(1)} seconds',sync.fadeMs.toDouble(),0,3000,(v)=>sync.fadeMs=(v/100).round()*100),
           SwitchListTile(title:const Text('Dim with VYBE night mode'),value:sync.nightDim,onChanged:busy?null:(v)=>changed(()=>sync.nightDim=v)),
           if(sync.nightDim)slider('Night brightness: ${sync.nightPercent}% of selected level',sync.nightPercent.toDouble(),10,100,(v)=>sync.nightPercent=v.round()),
