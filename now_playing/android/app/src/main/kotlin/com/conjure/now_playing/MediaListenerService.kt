@@ -68,8 +68,6 @@ class MediaListenerService : NotificationListenerService() {
     private val userChangeAt = HashMap<String, Long>()
     private val endedAt = HashMap<String, Long>()
     private var lastLaunch = 0L
-    private var pendingLaunch: Long? = null
-    private var pendingLaunchPkg: String? = null
     private fun trace(pkg: String, detail: String) {
         val prefs = getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE)
         val old = prefs.getString("launch_diagnostics", "") ?: ""
@@ -145,8 +143,6 @@ class MediaListenerService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         instance = null
-        pendingLaunch = null
-        pendingLaunchPkg = null
         main.removeCallbacks(missedTrackCheck)
         main.removeCallbacks(autoClose)
         bubble?.hide()
@@ -462,56 +458,18 @@ class MediaListenerService : NotificationListenerService() {
         if (prefs.getBoolean("avoidNav", true) && navigationActive(prefs)) { trace(pkg, "blocked: navigation"); return }
         if (inCall()) { trace(pkg, "blocked: call"); return }
         if (now - lastLaunch < 3000L) { trace(pkg, "blocked: launch cooldown"); return }
-        // An accepted startActivity request does not prove the Activity
-        // actually became foreground. Some head units keep the player on top
-        // during its own playback-start transition. Retry once, after that
-        // transition, only for the same still-playing track.
-        val track = keyOf(c.metadata)
-        lastLaunch = now
-        pendingLaunch = now
-        pendingLaunchPkg = pkg
         try {
             val i = Intent(this, MainActivity::class.java)
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             trace(pkg, "attempting launch; overlayPermission=${android.os.Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(this)}")
             startActivity(i)
             trace(pkg, "startActivity returned (foreground not guaranteed)")
+            lastLaunch = now
+            userChangeAt.remove(pkg)
         } catch (error: Exception) {
             trace(pkg, "launch exception: ${error.message}")
             Log.w("VYBE", "Automatic launch rejected for $pkg", error)
         }
-        userChangeAt.remove(pkg)
-        main.postDelayed({
-            if (instance !== this@MediaListenerService || pendingLaunch != now) return@postDelayed
-            val current = watches.firstOrNull { it.c.sessionToken == c.sessionToken }?.c
-            if (MainActivity.visible || current == null ||
-                current.playbackState?.state != PlaybackState.STATE_PLAYING ||
-                keyOf(current.metadata) != track || track.isEmpty() ||
-                !prefs.getBoolean("openOnMusic", true) ||
-                !PlayerFilter.allowed(prefs, pkg, PlayerFilter.classify(this, pkg, current.metadata)) ||
-                (prefs.getBoolean("avoidNav", true) && navigationActive(prefs)) || inCall()) {
-                trace(pkg, "foreground retry cancelled: visibility, playback or launch guard changed")
-                pendingLaunch = null
-                pendingLaunchPkg = null
-                return@postDelayed
-            }
-            try {
-                val launcher = packageManager.getLaunchIntentForPackage(packageName)
-                    ?: Intent(this, MainActivity::class.java)
-                launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-                trace(pkg, "foreground not confirmed; one launcher-intent retry")
-                startActivity(launcher)
-            } catch (error: Exception) {
-                trace(pkg, "foreground retry exception: ${error.message}")
-            }
-            main.postDelayed({
-                if (pendingLaunch == now) {
-                    trace(pkg, "foreground still not confirmed after retry")
-                    pendingLaunch = null
-                    pendingLaunchPkg = null
-                }
-            }, 1800L)
-        }, 900L)
     }
 
     // ----------------------------------------------------------- navigation
@@ -733,11 +691,6 @@ class MediaListenerService : NotificationListenerService() {
 
     /** VYBE itself came on or off screen. The overlay steps aside for it. */
     fun vybeVisible(visible: Boolean) {
-        if (visible && pendingLaunch != null) {
-            trace(pendingLaunchPkg ?: packageName, "foreground confirmed: VYBE activity resumed")
-            pendingLaunch = null
-            pendingLaunchPkg = null
-        }
         drive?.setSuppressed(visible)
     }
 
