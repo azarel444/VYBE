@@ -13,13 +13,19 @@ class AmbientSync {
   String name = '';
   String protocol = 'symphony';
   String source = 'vybe';
+  int paletteSlot = 0;
   int brightness = 30;
   double saturation = 1;
   bool nightDim = true;
   bool _loaded = false;
   Future<void>? _loading;
-  Color? _art, _vybe;
+  List<Color>? _art, _vybe;
   bool _night = false;
+  bool _playing = false;
+  bool _configuring = false;
+  Timer? _retryTimer;
+  Timer? _coalesce;
+  bool _needsSync = false;
   String _last = '';
   DateTime _sentAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _sending = false;
@@ -32,10 +38,12 @@ class AmbientSync {
     name = p.getString('ambient.name') ?? '';
     protocol = p.getString('ambient.protocol') ?? 'symphony';
     source = p.getString('ambient.source') ?? 'vybe';
+    paletteSlot = (p.getInt('ambient.paletteSlot') ?? 0).clamp(0,2).toInt();
     brightness = (p.getInt('ambient.brightness') ?? 30).clamp(5, 100).toInt();
     saturation = (p.getDouble('ambient.saturation') ?? 1).clamp(0.0,1.0).toDouble();
     nightDim = p.getBool('ambient.nightDim') ?? true;
     _loaded = true;
+    _updateRetry();
     _sync();
   }
 
@@ -46,6 +54,7 @@ class AmbientSync {
     await p.setString('ambient.name', name);
     await p.setString('ambient.protocol', protocol);
     await p.setString('ambient.source', source);
+    await p.setInt('ambient.paletteSlot', paletteSlot);
     await p.setInt('ambient.brightness', brightness);
     await p.setDouble('ambient.saturation', saturation);
     await p.setBool('ambient.nightDim', nightDim);
@@ -55,10 +64,18 @@ class AmbientSync {
       await _channel.invokeMapMethod<String, dynamic>(method,args) ?? {};
 
   Future<void> select(String a, String n, String p) async {
-    await call('disconnect');
-    address = a; name = n; protocol = p; _last = '';
-    await save();
-    await call('connect', {'address':address,'protocol':protocol});
+    _configuring = true;
+    _cancelQueued();
+    try {
+      await call('disconnect');
+      address = a; name = n; protocol = p; _last = '';
+      await save();
+      await connect();
+    } finally {
+      _configuring = false;
+      _updateRetry();
+      _sync();
+    }
   }
 
   Future<void> connect() async {
@@ -69,26 +86,64 @@ class AmbientSync {
   Future<void> setEnabled(bool value) async {
     enabled = value;
     _last = '';
-    await save();
-    if (enabled) {
-      await connect();
+    _cancelQueued();
+    _configuring = true;
+    _updateRetry();
+    try {
+      await save();
+      if (enabled) {
+        await connect();
+      } else {
+        await call('disconnect');
+      }
+    } finally {
+      _configuring = false;
+      _updateRetry();
       _sync();
-    } else {
-      await call('disconnect');
     }
   }
 
-  Future<void> disconnect() async {
-    enabled = false;
-    _last = '';
-    await save();
-    await call('disconnect');
-  }
+  Future<void> disconnect() => setEnabled(false);
 
-  void updatePalette(Color art, Color vybe, bool night) {
+  void updatePalette(List<Color> art, List<Color> vybe, bool night) {
     _art = art; _vybe = vybe; _night = night;
+    _playing = true;
+    _updateRetry();
     _sync();
   }
+
+  void hold({bool clearPalette = false}) {
+    _playing = false;
+    if (clearPalette) { _art = null; _vybe = null; }
+    _cancelQueued();
+    _updateRetry();
+  }
+
+  void _cancelQueued() {
+    _coalesce?.cancel();
+    _coalesce = null;
+    _needsSync = false;
+  }
+
+  void _updateRetry() {
+    if (!_loaded || !enabled || !_playing || address.isEmpty || _configuring) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      return;
+    }
+    // Only while enabled and music is active; no scan or render ticker.
+    _retryTimer ??= Timer.periodic(const Duration(seconds: 15), (_) {
+      _last = '';
+      _sync();
+    });
+  }
+
+  Color? get previewColor {
+    final colors = source == 'album' ? _art : _vybe;
+    return colors == null ? null : _color(colors[paletteSlot]);
+  }
+
+  int get outputBrightness => _level;
 
   void refreshColor() { _last = ''; _sync(); }
 
@@ -103,6 +158,8 @@ class AmbientSync {
   Future<Map<String,dynamic>> test(Color c) async {
     enabled = false;
     _last = '';
+    _cancelQueued();
+    _updateRetry();
     await save();
     return _send(c, true);
   }
@@ -113,19 +170,41 @@ class AmbientSync {
   });
 
   void _sync() {
-    if (!_loaded || !enabled || address.isEmpty || _sending) return;
-    final color = source == 'album' ? _art : _vybe;
-    if (color == null) return;
-    final c = _color(color);
+    if (!_loaded || !enabled || !_playing || _configuring || address.isEmpty) return;
+    final c = previewColor;
+    if (c == null) return;
+    final sig = '$address/$protocol/${c.value}/$_level';
+    if (_last == sig && DateTime.now().difference(_sentAt).inSeconds < 15) return;
+    if (_sending) { _needsSync = true; return; }
+    // Coalesce fast artwork/settings notifications into the latest palette.
+    // A fixed, short window cannot starve under frequent model notifications.
+    _coalesce ??= Timer(const Duration(milliseconds: 250), () {
+      _coalesce = null;
+      _dispatch();
+    });
+  }
+
+  void _dispatch() {
+    if (!_loaded || !enabled || !_playing || _configuring || address.isEmpty) return;
+    if (_sending) { _needsSync = true; return; }
+    final c = previewColor;
+    if (c == null) return;
     final sig = '$address/$protocol/${c.value}/$_level';
     final now = DateTime.now();
-    // Check a saved connection only on normal model events, at most every
-    // 15 seconds for the same color. Native code deduplicates BLE writes.
     if (_last == sig && now.difference(_sentAt).inSeconds < 15) return;
-    _last = sig; _sentAt = now; _sending = true;
+    _last = sig;
+    _sentAt = now;
+    _sending = true;
+    _needsSync = false;
     unawaited(_send(c, false).then<void>((_) {}).catchError((Object _) {
-      // BLE errors never interrupt Now Playing.
-    }).whenComplete(() { _sending = false; }));
+      // A failed command is retried by the low-rate timer, not a tight loop.
+    }).whenComplete(() {
+      _sending = false;
+      if (_needsSync) {
+        _needsSync = false;
+        _sync();
+      }
+    }));
   }
 }
 
@@ -250,7 +329,9 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
                 child:Text(e.key)),
           ]),
           const Divider(),
-          SwitchListTile(title:const Text('Sync lights with music'), value:sync.enabled,
+          SwitchListTile(title:const Text('Sync lights with music'),
+            subtitle:const Text('Reconnect to the saved controller during playback. Hold the last color when paused.'),
+            value:sync.enabled,
             onChanged:_busy ? null : (v) => _run(() => sync.setEnabled(v))),
           DropdownButtonFormField<String>(value:sync.source,
             decoration:const InputDecoration(labelText:'Color source'),
@@ -260,6 +341,26 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
             ],
             onChanged:(v) { if (v != null) { setState(() => sync.source = v);
               unawaited(sync.save()); sync.refreshColor(); } }),
+          DropdownButtonFormField<int>(
+            value:sync.paletteSlot,
+            decoration:const InputDecoration(labelText:'Palette color'),
+            items:const [
+              DropdownMenuItem(value:0,child:Text('Primary')),
+              DropdownMenuItem(value:1,child:Text('Secondary')),
+              DropdownMenuItem(value:2,child:Text('Accent')),
+            ],
+            onChanged:(v) { if (v != null) { setState(() => sync.paletteSlot = v);
+              unawaited(sync.save()); sync.refreshColor(); } }),
+          if (sync.previewColor != null) ...[
+            const SizedBox(height:12),
+            Row(children:[
+              Container(width:44,height:28,decoration:BoxDecoration(
+                color:sync.previewColor,borderRadius:BorderRadius.circular(6),
+                border:Border.all(color:Colors.white24))),
+              const SizedBox(width:12),
+              Expanded(child:Text('Target color • ${sync.outputBrightness}% output brightness')),
+            ]),
+          ],
           Text('Brightness: ${sync.brightness}%'),
           Slider(value:sync.brightness.toDouble(),min:5,max:100,
             onChanged:(v) => setState(() => sync.brightness=v.round()),

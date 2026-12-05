@@ -100,8 +100,10 @@ class AmbientLights(private val activity: Activity) {
                     if (permitted() && a.isNotEmpty()) {
                         if (address != a || protocol != p || gatt == null) connect(a, p, false)
                         if (address == a && protocol == p && gatt != null) {
-                            if (manual || lastSent?.contentEquals(rgb) != true) pending = rgb
                             if (manual) lastSent = null
+                            // The newest target supersedes a previously queued
+                            // color, even when it matches the last transmitted one.
+                            pending = if (lastSent?.contentEquals(rgb) == true) null else rgb
                             flush()
                         }
                     }

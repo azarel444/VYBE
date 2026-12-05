@@ -466,7 +466,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     }
     _fxGovernor.stop();
     _fxProfiler.stop();
-    if (!widget.driveHost) VybeLink.instance.removeListener(_onLinkFanart);
+    if (!widget.driveHost) {
+      VybeLink.instance.removeListener(_onLinkFanart);
+      AmbientSync.instance.hold(clearPalette: true);
+    }
     model.removeListener(_onModel);
     settings.removeListener(_onSettings);
     RiotSpacingStore.instance.removeListener(_onRiotSpacingChanged);
@@ -654,11 +657,22 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   void _syncAmbient() {
-    if (widget.driveHost || !model.active || !model.playing ||
-        model.isSpotifyAdvertisement) return;
+    if (widget.driveHost) return;
+    final ambient = AmbientSync.instance;
+    if (!model.active || !model.playing || model.isSpotifyAdvertisement) {
+      ambient.hold(clearPalette: !model.active || model.isSpotifyAdvertisement);
+      return;
+    }
     final artPalette = model.art?.palette;
-    if (artPalette == null) return;
-    AmbientSync.instance.updatePalette(artPalette.a, _palette.a, _night);
+    if (artPalette == null) {
+      // Do not flash a placeholder color while the next cover is loading.
+      ambient.hold(clearPalette: true);
+      return;
+    }
+    final activePalette = _palette;
+    ambient.updatePalette(
+      [artPalette.a, artPalette.b, artPalette.c],
+      [activePalette.a, activePalette.b, activePalette.c], _night);
   }
 
   void _onModel() {
