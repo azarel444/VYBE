@@ -39,6 +39,7 @@ class AmbientLights(private val activity: Activity) {
     private var state = "Disconnected"
     private var detail = ""
     private var discoveryReport = "No GATT discovery yet."
+    private var emptyDiscoveryRetried = false
     private var mtu = 23
     private var ready = false
     private var seq = 0
@@ -170,6 +171,7 @@ class AmbientLights(private val activity: Activity) {
         gatt = null
         writer = null
         ready = false
+        emptyDiscoveryRetried = false
         busy = false
         pending = null
         lastSent = null
@@ -224,7 +226,15 @@ class AmbientLights(private val activity: Activity) {
                 }
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     state = "Discovering services"
-                    if (!g.discoverServices()) fail(g, "Service discovery could not start")
+                    // Some older vendor BLE stacks report CONNECTED before
+                    // their GATT database is ready. Leave modern Android alone.
+                    if (Build.VERSION.SDK_INT <= 29) {
+                        discoveryReport += "\nLegacy Android: wait 800 ms before discovery"
+                        main.postDelayed({
+                            if (gatt === g && !ready && !g.discoverServices())
+                                fail(g, "Service discovery could not start")
+                        }, 800L)
+                    } else if (!g.discoverServices()) fail(g, "Service discovery could not start")
                 }
             }
         }
@@ -241,6 +251,16 @@ class AmbientLights(private val activity: Activity) {
                     }
                 }
                 if (status != BluetoothGatt.GATT_SUCCESS) { fail(g, "Service discovery failed: $status"); return@post }
+                if (services.isEmpty() && Build.VERSION.SDK_INT <= 29 && !emptyDiscoveryRetried) {
+                    emptyDiscoveryRetried = true
+                    state = "Rediscovering empty GATT database"
+                    discoveryReport += "\nEmpty successful discovery: one delayed rediscovery"
+                    main.postDelayed({
+                        if (gatt === g && !ready && !g.discoverServices())
+                            fail(g, "Service rediscovery could not start")
+                    }, 1000L)
+                    return@post
+                }
                 writer = services.asSequence().flatMap { it.characteristics.asSequence() }
                     .firstOrNull { it.uuid == writeId && it.properties and
                         (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0 }
