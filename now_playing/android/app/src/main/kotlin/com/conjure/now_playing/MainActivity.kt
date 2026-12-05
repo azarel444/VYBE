@@ -38,7 +38,7 @@ import kotlin.math.pow
 
 open class MainActivity : FlutterActivity() {
 
-    private var ambientLights: AmbientLights? = null
+    private var ambientLights: AmbientLightHub? = null
     private var artworkFolderResult: MethodChannel.Result? = null
     private var cacheFolderResult: MethodChannel.Result? = null
     private val artworkRequestCode = 8943
@@ -401,7 +401,7 @@ open class MainActivity : FlutterActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         // Ambient BLE belongs only to the normal activity, not the Drive engine.
         if (this !is DriveActivity) {
-            val lights = AmbientLights(this).also { ambientLights = it }
+            val lights = AmbientLightHub(this).also { ambientLights = it }
             MethodChannel(messenger, "vybe/ambient").setMethodCallHandler { call, result ->
                 lights.handle(call, result)
             }

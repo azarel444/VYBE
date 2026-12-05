@@ -210,6 +210,19 @@ class VybeLink extends ChangeNotifier {
     }
   }
 
+  // Tiny palette-only messages over the existing paired connection. The
+  // phone chooses its own saved BLE controllers; no remote MAC or GATT writes.
+  void Function(Map data)? onAmbientPalette;
+  bool sendAmbientPalette(Map<String, Object> palette) {
+    final socket = _socket;
+    if (!enabled || role != 'receiver' || socket == null ||
+        !(_model?.isLinkReceiver ?? false)) return false;
+    try {
+      socket.writeln(jsonEncode({'v': 2, 'kind': 'ambient_palette', ...palette}));
+      return true;
+    } catch (_) { return false; }
+  }
+
   void reportVideoReceiver(String id, String state) {
     if (!enabled || role != 'receiver') return;
     final message = '${id.isEmpty ? "No video ID" : id}: $state';
@@ -1145,6 +1158,8 @@ class VybeLink extends ChangeNotifier {
         }
         if (data['kind'] == 'ping') {
           peer.writeln(jsonEncode({'v': 2, 'kind': 'pong'}));
+        } else if (data['kind'] == 'ambient_palette') {
+          if (_senderReceiverIdentityVerified && line.length <= 512) onAmbientPalette?.call(data);
         } else if (data['kind'] == 'video_status') {
           _readVideoReport(data);
         } else if (data['kind'] == 'clearlogo_ack' &&
@@ -2320,6 +2335,10 @@ class VybeLink extends ChangeNotifier {
         if (data is! Map || data['v'] != 2) return;
         _lastPeerResponse = DateTime.now().millisecondsSinceEpoch;
         if (data['kind'] == 'ping') { peer.writeln(jsonEncode({'v': 2, 'kind': 'pong'})); return; }
+        if (data['kind'] == 'ambient_palette') {
+          if (_senderReceiverIdentityVerified && line.length <= 512) onAmbientPalette?.call(data);
+          return;
+        }
         if (data['kind'] == 'video_status') {
           if (_senderReceiverIdentityVerified) _readVideoReport(data);
           return;
