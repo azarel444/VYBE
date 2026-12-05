@@ -7152,7 +7152,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         .clamp(0.0, 1.0).toDouble();
     final spread = (settings.fxSize['Cover Bloom'] ?? 1.0)
         .clamp(.35, 2.5).toDouble();
-    final pad = s * .22 * spread;
+    // Keep the whole gradient inside its paint bounds. A radius above .5
+    // leaves nontransparent color at the side edges and produces a hard box.
+    final pad = s * (.24 + .18 * spread);
     return Positioned(left: -pad, top: -pad, right: -pad, bottom: -pad,
       child: IgnorePointer(child: RepaintBoundary(child: DecoratedBox(
         decoration: BoxDecoration(gradient: RadialGradient(
@@ -7160,8 +7162,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             _palette.a.withOpacity(.56 * strength),
             _palette.b.withOpacity(.25 * strength),
             Colors.transparent],
-          stops: const [0.0, .56, .79, 1.0],
-          radius: .72,
+          stops: const [0.0, .44, .73, 1.0],
+          radius: .5,
         )),
       ))),
     );
