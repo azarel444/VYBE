@@ -615,7 +615,11 @@ class SettingsScreen extends StatelessWidget {
       _choices('FX quality',
         const ['Auto', 'Performance', 'Maximum'],
         s.fxPerformanceMode,
-        (i) => s.update(() { s.fxPerformanceMode = i; s.performance = false; })),
+        (i) => s.update(() {
+          s.fxPerformanceMode = i;
+          s.performance = false;
+          if (i == 0) s.autoFxQuality = true;
+        })),
       _switch('Legacy performance override',
         'Apply the conservative FX budget without stopping animations',
         s.performance, (v) => s.update(() => s.performance = v)),

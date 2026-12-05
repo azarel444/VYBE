@@ -741,6 +741,13 @@ class AppSettings extends ChangeNotifier {
     performance = p.getBool('performance') ?? false;
     autoFxQuality = p.getBool('autoFxQuality') ?? true;
     fxPerformanceMode = _int(p, 'fxPerformanceMode', 0, 0, 2);
+    // New installations start with live Auto quality enabled. Existing
+    // explicitly saved quality choices are preserved.
+    if (p.getInt('fxPerformanceMode') == null) {
+      fxPerformanceMode = 0;
+      autoFxQuality = true;
+      performance = false;
+    }
     night = _int(p, 'night', 1, 0, 2);
     nightStartMinutes = _int(p, 'nightStartMinutes', 1200, 0, 1439);
     nightEndMinutes = _int(p, 'nightEndMinutes', 360, 0, 1439);

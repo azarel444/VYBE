@@ -268,7 +268,13 @@ class _FxLibraryScreenState extends State<FxLibraryScreen> {
                 DropdownMenuItem(value: 1, child: Text('Compatibility — no image distortion shaders')),
                 DropdownMenuItem(value: 2, child: Text('Maximum visuals — no auto downgrade')),
               ],
-              onChanged: (v) { if (v != null) widget.settings.update(() => widget.settings.fxPerformanceMode = v); },
+              onChanged: (v) {
+                if (v != null) widget.settings.update(() {
+                  widget.settings.fxPerformanceMode = v;
+                  widget.settings.performance = false;
+                  if (v == 0) widget.settings.autoFxQuality = true;
+                });
+              },
             ),
             const SizedBox(height: 6),
             Builder(builder: (context) {

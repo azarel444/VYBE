@@ -166,6 +166,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   Duration _last = Duration.zero;
   bool _sceneCovered = false;
   bool _appResumed = true;
+  bool get _standby => !widget.driveHost && !model.active;
+  bool get _sceneTickAllowed => !_sceneCovered && !_diagnosticThemes &&
+      (_appResumed || widget.driveHost);
+  void _syncSceneTicker() {
+    if (_sceneTickAllowed) {
+      if (!_ticker.isActive) { _last = Duration.zero; _ticker.start(); }
+    } else if (_ticker.isActive) {
+      _ticker.stop();
+    }
+  }
 
   bool get _autoQualityRequested => settings.fxPerformanceMode == 0 &&
       settings.autoFxQuality && !settings.performance;
@@ -190,7 +200,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         _sceneCovered = false;
         if (!widget.driveHost) FreezeDiagnostics.mark('Now Playing');
         _last = Duration.zero;
-        if (!_ticker.isActive) _ticker.start();
+        _syncSceneTicker();
         _syncFxGovernor();
         _onSettings();
       }
@@ -402,7 +412,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           const Duration(seconds: 2), (_) => unawaited(_syncDriveConnectArt()));
     }
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(_updateClock);
+      if (!mounted || !_sceneTickAllowed) return;
+      _updateClock();
+      final burnInVisible = !_standby && !widget.driveHost &&
+          settings.burnIn && settings.theme < 3 && settings.theme != 1;
+      if ((_showControls && settings.showClock) ||
+          (burnInVisible && DateTime.now().second % 5 == 0)) {
+        setState(() {});
+      }
     });
     makeNoiseImage().then((img) {
       if (mounted) setState(() => _noise = img);
@@ -473,6 +490,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appResumed = state == AppLifecycleState.resumed;
+    _syncSceneTicker();
     _syncFxGovernor();
     if (_appResumed) {
       model.refresh();
@@ -883,12 +901,25 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   void _onTick(Duration elapsed) {
-    if (_sceneCovered) return;
+    if (!_sceneTickAllowed) return;
     var dt = (elapsed - _last).inMicroseconds / 1e6;
-    if (dt < 0.014) return; // target 60 fps on capable Android displays; adaptive GPU FX handles slower hardware
+    // Gentle standby movement only; independent from live audio/FX.
+    if (dt < (_standby ? .065 : .014)) return;
     _last = elapsed;
     dt = dt.clamp(0.0, 0.1).toDouble();
     _time += dt;
+    if (_standby) {
+      final speed = settings.cinematicAnimationSpeed;
+      if (speed > 0) _artworkMotionPhase.value += dt * speed.clamp(0.0, 3.0).toDouble();
+      if (_showControls) {
+        _slowAcc += dt;
+        if (_slowAcc >= .1) {
+          _slowAcc = 0;
+          _controlsTick.value++;
+        }
+      }
+      return;
+    }
     if (settings.artistLogoMotion > 0) {
       _artistLogoPhase +=
           dt * settings.artistLogoMotion.clamp(0.0, 2.0).toDouble();
@@ -1314,7 +1345,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       );
 
     if (!widget.driveHost) {
-      return Scaffold(backgroundColor: Colors.black, body: content(true));
+      return Scaffold(backgroundColor: Colors.black,
+        body: TickerMode(enabled: _appResumed,
+          child: _standby ? _standbyContent() : content(true)));
     }
 
     // Drive host: this window is see-through. Everything is drawn except a
@@ -1930,34 +1963,49 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // simulated visualizer bass at the last widget rebuild.
       bassSample: _sampleKick,
       renderScale: _sceneRenderScale,
-      paused: _diagnosticThemes || _sceneCovered,
+      paused: _diagnosticThemes || _sceneCovered || (!_appResumed && !widget.driveHost),
       lightOrigin: sceneIndex == 0 ? _goldenHourLightOrigin() : null,
       shaderAsset: sceneAssets[sceneIndex],
     ));
   }
 
-  /// Lightweight animated neon backdrop for the idle player. The portrait and
-  /// landscape splash illustrations remain exclusive to startup so their
-  /// baked-in lettering never competes with live track information.
-  Widget _edgyStandbyBackground() => ClipRect(
-    child: AnimatedBuilder(
-      animation: _slow,
-      // The original neon clouds are expensive to composite individually
-      // every frame. Cache the complete design and move the finished layer.
-      child: const RepaintBoundary(child: CustomPaint(
-        painter: _EdgyStandbyPainter(time: 0, bass: 0, motion: 0),
-        isComplex: true, willChange: false,
-        child: SizedBox.expand(),
+  /// Only one cached photo and a simple transform while nothing is playing.
+  Widget _standbyBackground() => ClipRect(
+    child: _drift(const RepaintBoundary(
+      child: SizedBox.expand(child: Image(
+        image: AssetImage('assets/vybe_album_placeholder.png'),
+        fit: BoxFit.cover, filterQuality: FilterQuality.medium,
       )),
-      builder: (context, child) {
-        final motion = settings.templateBackgroundMotion;
-        return Transform.translate(
-          offset: Offset(math.sin(_time * .11) * 12 * motion,
-              math.cos(_time * .09) * 8 * motion),
-          child: Transform.scale(scale: 1.04, child: child),
-        );
-      },
-    ),
+    ), lightweight: true, standby: true),
+  );
+
+  Widget _standbyContent() => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: _toggleControls,
+    child: Stack(fit: StackFit.expand, children: [
+      _standbyBackground(),
+      const ColoredBox(color: Color(0x99000000)),
+      if (!model.accessGranted)
+        _accessPrompt()
+      else
+        const Center(child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('Nothing playing', textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white, fontSize: 26,
+                fontWeight: FontWeight.w600)),
+            SizedBox(height: 8),
+            Text('Start music in any player app', textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white70, fontSize: 16)),
+          ]),
+        )),
+      if (settings.theme != AppSettings.tMusicVideo && settings.showClock)
+        _controlsClockHeader(),
+      if (settings.theme == AppSettings.tMusicVideo)
+        _musicVideoUtilityPopup()
+      else
+        _controls(),
+    ]),
   );
 
   /// Only build fallback visuals when the Music Video embed is unavailable.
@@ -1972,6 +2020,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final hasAlbum = art != null && !art.flat;
     Widget background = showFanart
         ? Image.memory(fanart!, fit: BoxFit.cover,
+            cacheWidth: _photoDecodeWidth,
             alignment: Alignment.center, gaplessPlayback: true,
             filterQuality: FilterQuality.medium,
             errorBuilder: (context, error, stack) => hasAlbum
@@ -2000,12 +2049,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         child: background,
       );
     }
-    // Use the same photo layer as the regular background path. Avoid
-    // transformed intermediate filter surfaces for fanart on tier 0.
-    if (showFanart && _fxTier == 0) {
-      background = RepaintBoundary(child: background);
-    } else if (showFanart || (!useAnimated && hasAlbum)) {
-      background = _drift(RepaintBoundary(child: background));
+    // Restore motion on every still-image MVP source, even at tier zero.
+    if (!useAnimated) {
+      background = _drift(RepaintBoundary(child: background),
+          lightweight: _fxTier == 0);
     }
     // MVP owns its own video fades and global darkness overlay.
     // Apply the independent fanart dim control only to the photo.
@@ -2029,7 +2076,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       return const ColoredBox(color: Color(0xFF090911));
     }
     if (!model.active && !widget.driveHost) {
-      return _edgyStandbyBackground();
+      return _standbyBackground();
     }
     if (!widget.driveHost &&
         (settings.theme == AppSettings.tCinematic ||
@@ -2079,6 +2126,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // The 96 px palette sample must never fill a backdrop.
   // A display-sized image-cache decode protects slow head units from decoding
   // enormous camera originals while avoiding blurry, blown-up thumbnails.
+  int get _photoDecodeWidth {
+    final size = MediaQuery.sizeOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return (size.longestSide * dpr * 1.35).round().clamp(720, 2560).toInt();
+  }
+
   Widget _albumBackgroundImage(ArtAssets art) {
     final screen = MediaQuery.sizeOf(context);
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
@@ -2102,6 +2155,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       final fanartBlur = (settings.bgBlur - 6.0)
           .clamp(0.0, 12.0).toDouble();
       final fanartImage = Image.memory(displayFanart,
+          cacheWidth: _photoDecodeWidth,
           fit: BoxFit.cover, gaplessPlayback: true,
           filterQuality: FilterQuality.high);
       Widget fanart = Stack(fit: StackFit.expand, children: [
@@ -2175,18 +2229,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// GPU-composited motion applied to the decoded artwork or fanart layer,
   /// never to metadata or transport controls. Motion selections are per-theme.
   /// Overscan prevents exposed edges even with rotation/perspective movement.
-  Widget _drift(Widget child) {
+  Widget _drift(Widget child, {bool lightweight = false, bool standby = false}) {
     return AnimatedBuilder(
       animation: _artworkMotionPhase,
       child: child,
       builder: (context, c) {
         final size = MediaQuery.sizeOf(context);
         final phase = _artworkMotionPhase.value;
-        final intensity = (settings.bgEffects
+        final intensity = (standby ? 1.0 : settings.bgEffects
             ? settings.kMotion.clamp(0.0, 1.0) : 0.0).toDouble();
         double dx = 0, dy = 0, scale = 1.0, rotation = 0;
         double rotateX = 0, rotateY = 0;
-        switch (settings.artworkMotionType) {
+        switch (standby ? 0 : settings.artworkMotionType) {
           case 1: // Ken Burns: drifting push/pull, not a continuous zoom.
             final push = (math.sin(phase * .17) + 1.0) * .5;
             scale = 1.17 + .16 * intensity * push;
@@ -2226,6 +2280,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             scale = 1.28;
             dx = math.sin(phase * .16) * size.width * .085 * intensity;
             dy = math.cos(phase * .12) * size.height * .075 * intensity;
+        }
+        if (lightweight || (settings.fxPerformanceMode != 2 && _fxTier == 0)) {
+          // At reduced quality retain visible movement even for the
+          // perspective preset, using only a cheap affine transform.
+          return Transform.translate(offset: Offset(dx, dy),
+            child: Transform.scale(scale: scale, child: c));
         }
         // Perspective is needed only for actual 3D artwork motion.
         // Avoid forcing a perspective transform on ordinary flat photos.
@@ -7962,77 +8022,6 @@ class _CinematicWavePainter extends CustomPainter {
   bool shouldRepaint(_CinematicWavePainter old) =>
       old.color != color || old.gain != gain || old.style != style;
 }
-
-/// Obsidian / neon pink / electric purple idle animation. No shaders or
-/// offscreen blurs: safe for low-powered Android head units.
-class _EdgyStandbyPainter extends CustomPainter {
-  final double time;
-  final double bass;
-  final double motion;
-  const _EdgyStandbyPainter({
-    required this.time, required this.bass, required this.motion});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final phase = time * motion.clamp(0.0, 1.0);
-    canvas.drawRect(rect, Paint()..color = const Color(0xFF0B0B0F));
-    canvas.drawRect(rect, Paint()..shader = ui.Gradient.radial(
-      Offset(size.width * .48, size.height * .4),
-      size.longestSide * .8,
-      [const Color(0xFF340745), const Color(0xFF18051F),
-       const Color(0xFF0B0B0F)],
-      [0, .52, 1]));
-
-    // Broad translucent overlapping clouds approximate the smoke and
-    // illuminated atmosphere of the campaign art without GPU blur filters.
-    for (var i = 0; i < 9; i++) {
-      final k = i.toDouble();
-      final dx = math.sin(phase * .11 + k * 1.7) * size.width * .045;
-      final dy = math.cos(phase * .09 + k * 1.3) * size.height * .04;
-      final center = Offset(
-        size.width * (.12 + (i % 4) * .24) + dx,
-        size.height * (.16 + (i ~/ 4) * .28) + dy);
-      final radius = size.longestSide * (.25 + (i % 3) * .065);
-      final color = i.isEven
-          ? const Color(0xFFFF005E) : const Color(0xFF8A00FF);
-      canvas.drawRect(rect, Paint()..shader = ui.Gradient.radial(
-        center, radius,
-        [color.withOpacity(.20), color.withOpacity(.07),
-         color.withOpacity(0)],
-        [0, .43, 1]));
-    }
-
-    // Diagonal, gently drifting neon strokes: bright core, colored halo,
-    // and fine highlight. Their geometry stays fixed in performance mode.
-    final drift = math.sin(phase * .19) * size.width * .035;
-    for (var i = 0; i < 3; i++) {
-      final start = Offset(size.width * (.69 + i * .07) + drift,
-          -size.height * .07);
-      final end = Offset(size.width * (.23 + i * .075) + drift,
-          size.height * (.48 + i * .065));
-      final color = i == 1
-          ? const Color(0xFF8A00FF) : const Color(0xFFFF005E);
-      for (final widthFactor in <double>[.028, .012, .003]) {
-        canvas.drawLine(start, end, Paint()
-          ..color = color.withOpacity(widthFactor == .003 ? .83 : .18)
-          ..strokeWidth = math.max(1.0, size.shortestSide * widthFactor)
-          ..strokeCap = StrokeCap.round);
-      }
-    }
-    final shine = Offset(size.width * .9, size.height * .76);
-    canvas.drawRect(rect, Paint()..shader = ui.Gradient.radial(
-      shine, size.longestSide * .35,
-      [const Color(0xFFFF005E).withOpacity(.22),
-       const Color(0xFF8A00FF).withOpacity(0)]));
-  }
-
-  @override
-  bool shouldRepaint(covariant _EdgyStandbyPainter old) =>
-      old.time != time || old.bass != bass || old.motion != motion;
-}
-
-
 
 /// Single source of truth for the angled album-label frame geometry.
 /// Shared by its painter and the padded text viewport, so a change to the
