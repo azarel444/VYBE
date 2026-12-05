@@ -1,4 +1,5 @@
 import 'local_artwork_scan.dart';
+import 'ambient_sync.dart';
 import 'freeze_diagnostics.dart';
 import 'performance_diagnostics.dart';
 import 'vybe_link_settings.dart';
@@ -40,6 +41,7 @@ class SettingsScreen extends StatelessWidget {
     'Navigation',
     'Permissions',
     'VYBE Link',
+    'Ambient Sync',
     if (_showDiagnostics) 'Integrations',
   ];
 
@@ -98,6 +100,7 @@ class SettingsScreen extends StatelessWidget {
                       _page(_navigation(context)),
                       _page(_permissions(context)),
                       const VybeLinkSettings(),
+                      const AmbientSyncPage(),
                       if (_showDiagnostics) const IntegrationDiagnostics(),
                     ],
                   ),

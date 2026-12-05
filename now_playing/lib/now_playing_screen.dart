@@ -1,4 +1,5 @@
 import 'onboarding.dart';
+import 'ambient_sync.dart';
 import 'freeze_diagnostics.dart';
 import 'performance_diagnostics.dart';
 import 'vybe_link.dart';
@@ -398,6 +399,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (!widget.driveHost) {
       VybeLink.instance.addListener(_onLinkFanart);
       VybeLink.instance.initialize(model);
+      unawaited(AmbientSync.instance.load().then((_) {
+        if (mounted) _syncAmbient();
+      }));
     }
     _ticker = createTicker(_onTick)..start();
     _syncFxGovernor();
@@ -649,8 +653,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _loadFanart();
   }
 
+  void _syncAmbient() {
+    if (widget.driveHost || !model.active || !model.playing ||
+        model.isSpotifyAdvertisement) return;
+    final artPalette = model.art?.palette;
+    if (artPalette == null) return;
+    AmbientSync.instance.updatePalette(artPalette.a, _palette.a, _night);
+  }
+
   void _onModel() {
     if (!mounted) return;
+    _syncAmbient();
     PerformanceDiagnostics.event('model notifications');
     _checkTrack();
     _scheduleSmartPrefetch();
@@ -784,6 +797,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   void _onSettings() {
     if (!mounted) return;
     PerformanceDiagnostics.event('settings notifications');
+    _syncAmbient();
     // FX-only edits do not need to reconfigure Android media capture,
     // launch rules, artwork timers, or hidden scene widgets on every drag.
     if (_sceneCovered && settings.fxLibraryEditing) return;
@@ -851,6 +865,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     }
     if (_lastNightBrightness != _night) {
       _lastNightBrightness = _night;
+      _syncAmbient();
       _brightnessChannel.invokeMethod<void>('setNight', _night).catchError((Object _) {});
     }
     if (settings.burnIn) {

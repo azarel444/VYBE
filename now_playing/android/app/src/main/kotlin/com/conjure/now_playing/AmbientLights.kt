@@ -1,0 +1,327 @@
+package com.conjure.now_playing
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.bluetooth.*
+import android.bluetooth.le.*
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.util.UUID
+import kotlin.math.roundToInt
+
+/**
+ * Opt-in, single-controller BLE prototype. No media/session or Wi-Fi hooks.
+ * Protocol reference: 8none1/lednetwf_ble, protocol_docs/04, 05 and 19.
+ * Only solid-colour commands are implemented; no configuration writes.
+ */
+@SuppressLint("MissingPermission")
+class AmbientLights(private val activity: Activity) {
+    private val main = Handler(Looper.getMainLooper())
+    private val adapter get() =
+        (activity.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+    private val writeId = UUID.fromString("0000ff01-0000-1000-8000-00805f9b34fb")
+    private val serviceId = UUID.fromString("0000ffff-0000-1000-8000-00805f9b34fb")
+    private val devices = linkedMapOf<String, Map<String, Any>>()
+    private var scan: ScanCallback? = null
+    private var scanner: BluetoothLeScanner? = null
+    private var gatt: BluetoothGatt? = null
+    private var writer: BluetoothGattCharacteristic? = null
+    private var address = ""
+    private var protocol = "symphony"
+    private var state = "Disconnected"
+    private var detail = ""
+    private var mtu = 23
+    private var ready = false
+    private var seq = 0
+    private var pending: IntArray? = null
+    private var busy = false
+    private var lastSent: IntArray? = null
+    private var lastAttempt = -20000L
+    private var closed = false
+
+    private fun permissions(): Array<String> = if (Build.VERSION.SDK_INT >= 31)
+        arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+    else if (Build.VERSION.SDK_INT >= 23) arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    else emptyArray()
+
+    private fun permitted() = permissions().all {
+        Build.VERSION.SDK_INT < 23 || activity.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun status(): Map<String, Any> = mapOf(
+        "state" to state, "detail" to detail, "ready" to ready,
+        "scanning" to (scan != null), "address" to address, "mtu" to mtu,
+        "devices" to devices.values.toList()
+    )
+
+    fun handle(call: MethodCall, result: MethodChannel.Result) {
+        try {
+            when (call.method) {
+                "status" -> result.success(status())
+                "scan" -> {
+                    if (!permitted()) {
+                        if (Build.VERSION.SDK_INT >= 23)
+                            activity.requestPermissions(permissions(), 8956)
+                        state = "Grant Bluetooth permission, then scan again"
+                    } else startScan()
+                    result.success(status())
+                }
+                "stopScan" -> { stopScan(); result.success(status()) }
+                "disconnect" -> { disconnect(); result.success(status()) }
+                "connect" -> {
+                    val a = call.argument<String>("address") ?: ""
+                    val p = call.argument<String>("protocol") ?: "symphony"
+                    if (!permitted()) {
+                        if (Build.VERSION.SDK_INT >= 23)
+                            activity.requestPermissions(permissions(), 8956)
+                        state = "Grant Bluetooth permission, then connect again"
+                    } else connect(a, p, true)
+                    result.success(status())
+                }
+                "color" -> {
+                    val a = call.argument<String>("address") ?: ""
+                    val p = call.argument<String>("protocol") ?: "symphony"
+                    val manual = call.argument<Boolean>("manual") == true
+                    val rgb = intArrayOf(
+                        (call.argument<Int>("r") ?: 0).coerceIn(0,255),
+                        (call.argument<Int>("g") ?: 0).coerceIn(0,255),
+                        (call.argument<Int>("b") ?: 0).coerceIn(0,255),
+                        (call.argument<Int>("brightness") ?: 30).coerceIn(1,100))
+                    if (permitted() && a.isNotEmpty()) {
+                        if (address != a || protocol != p || gatt == null) connect(a, p, false)
+                        if (address == a && protocol == p && gatt != null) {
+                            if (manual || lastSent?.contentEquals(rgb) != true) pending = rgb
+                            if (manual) lastSent = null
+                            flush()
+                        }
+                    }
+                    result.success(status())
+                }
+                else -> result.notImplemented()
+            }
+        } catch (e: Exception) {
+            detail = e.javaClass.simpleName + ": " + (e.message ?: "")
+            result.error("ambient", detail, null)
+        }
+    }
+
+    private fun stopScan() {
+        val cb = scan
+        scan = null
+        try { if (cb != null) scanner?.stopScan(cb) } catch (_: Exception) {}
+        scanner = null
+        if (state == "Scanning") state = "Scan complete"
+    }
+
+    private fun startScan() {
+        stopScan()
+        val a = adapter
+        if (a == null || !a.isEnabled) { state = "Bluetooth unavailable or off"; return }
+        val sc = a.bluetoothLeScanner ?: run { state = "BLE scanner unavailable"; return }
+        devices.clear()
+        detail = ""
+        val cb = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                main.post {
+                    if (scan !== this) return@post
+                    val record = result.scanRecord
+                    val name = record?.deviceName ?: runCatching { result.device.name }.getOrNull() ?: ""
+                    val ids = record?.manufacturerSpecificData
+                    var vendor = false
+                    if (ids != null) for (i in 0 until ids.size())
+                        if (ids.keyAt(i) in 0x5a00..0x5aff) vendor = true
+                    val serviceData = record?.serviceData?.keys?.any {
+                        it.uuid.toString().startsWith("00005a", ignoreCase = true)
+                    } == true
+                    val known = vendor || serviceData || record?.serviceUuids?.any { it.uuid == serviceId } == true ||
+                        name.startsWith("IOTBT", true) || name.startsWith("LEDnet", true) ||
+                        name.startsWith("Controller", true) || name.startsWith("Zengge", true)
+                    val addr = result.device.address
+                    if (known || name.isNotBlank()) devices[addr] = mapOf(
+                        "address" to addr, "name" to name.ifBlank { "BLE light candidate" },
+                        "rssi" to result.rssi, "candidate" to known,
+                        "protocol" to if (name.startsWith("IOTBT", true) || serviceData) "segment" else "symphony"
+                    )
+                }
+            }
+            override fun onScanFailed(errorCode: Int) {
+                main.post { if (scan === this) { stopScan(); state = "Scan failed: $errorCode" } }
+            }
+        }
+        scan = cb
+        scanner = sc
+        state = "Scanning"
+        sc.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb)
+        main.postDelayed({ if (scan === cb) stopScan() }, 10000)
+    }
+
+    private fun disconnect() {
+        stopScan()
+        val old = gatt
+        gatt = null
+        writer = null
+        ready = false
+        busy = false
+        pending = null
+        lastSent = null
+        address = ""
+        mtu = 23
+        state = "Disconnected"
+        try { old?.disconnect(); old?.close() } catch (_: Exception) {}
+    }
+
+    private fun fail(connection: BluetoothGatt, message: String) {
+        if (gatt !== connection) return
+        val oldAddress = address
+        disconnect()
+        address = oldAddress
+        state = message
+    }
+
+    private fun connect(a: String, p: String, explicit: Boolean) {
+        if (closed || !BluetoothAdapter.checkBluetoothAddress(a) || p !in listOf("symphony", "segment")) return
+        if (!permitted()) return
+        if (gatt != null && address == a && protocol == p) return
+        val now = SystemClock.elapsedRealtime()
+        if (!explicit && now - lastAttempt < 12000) return
+        lastAttempt = now
+        disconnect()
+        val ad = adapter
+        if (ad == null || !ad.isEnabled) { state = "Bluetooth unavailable or off"; return }
+        address = a
+        protocol = p
+        state = "Connecting"
+        detail = ""
+        val dev = ad.getRemoteDevice(a)
+        gatt = if (Build.VERSION.SDK_INT >= 23)
+            dev.connectGatt(activity.applicationContext, false, callback, BluetoothDevice.TRANSPORT_LE)
+        else dev.connectGatt(activity.applicationContext, false, callback)
+        val connection = gatt
+        main.postDelayed({
+            if (connection != null && gatt === connection && !ready)
+                fail(connection, "Connection timed out")
+        }, 15000)
+    }
+
+    private val callback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            main.post {
+                if (gatt !== g) return@post
+                if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    fail(g, "Disconnected (GATT $status)"); return@post
+                }
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    state = "Discovering services"
+                    if (!g.discoverServices()) fail(g, "Service discovery could not start")
+                }
+            }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            main.post {
+                if (gatt !== g) return@post
+                if (status != BluetoothGatt.GATT_SUCCESS) { fail(g, "Service discovery failed: $status"); return@post }
+                writer = g.services.asSequence().flatMap { it.characteristics.asSequence() }
+                    .firstOrNull { it.uuid == writeId && it.properties and
+                        (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0 }
+                if (writer == null) { fail(g, "Unsupported controller: FF01 write service missing"); return@post }
+                state = "Negotiating packet size"
+                if (!g.requestMtu(185)) finishReady(g)
+            }
+        }
+
+        override fun onMtuChanged(g: BluetoothGatt, newMtu: Int, status: Int) {
+            main.post {
+                if (gatt !== g) return@post
+                if (status == BluetoothGatt.GATT_SUCCESS) mtu = newMtu
+                finishReady(g)
+            }
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            main.post {
+                if (gatt !== g || c.uuid != writeId || !busy) return@post
+                busy = false
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    fail(g, "Color write failed: $status")
+                } else {
+                    detail = "Color command sent; confirm the light changed"
+                    flush()
+                }
+            }
+        }
+    }
+
+    private fun finishReady(g: BluetoothGatt) {
+        if (gatt !== g) return
+        if (mtu < if (protocol == "segment") 98 else 24) {
+            fail(g, "Controller packet size too small (MTU $mtu)")
+            return
+        }
+        ready = true
+        state = "Connected"
+        detail = "Ready for color test ($protocol, MTU $mtu)"
+        flush()
+    }
+
+    private fun packet(rgb: IntArray): ByteArray {
+        val hsv = FloatArray(3)
+        Color.RGBToHSV(rgb[0], rgb[1], rgb[2], hsv)
+        val hs = (hsv[0].roundToInt().coerceIn(0,360) shl 7) or
+            (hsv[1] * 100).roundToInt().coerceIn(0,100)
+        val v = rgb[3]
+        val payload = if (protocol == "segment") {
+            // E1 03: 20 identical entries, as used for solid color on IOTBT 173.
+            byteArrayOf(0xe1.toByte(),3,0,20,0,0,20) +
+                ByteArray(80) { i -> when (i % 4) {
+                    0 -> 0xa1.toByte(); 1 -> (hs shr 8).toByte()
+                    2 -> hs.toByte(); else -> v.toByte()
+                } }
+        } else {
+            // 3B A1 HSV with a 0.5-second native fade (where supported).
+            val b = byteArrayOf(0x3b,0xa1.toByte(),(hs shr 8).toByte(),hs.toByte(),
+                v.toByte(),0,0,0,0,50,0,0,0)
+            b[12] = b.take(12).sumOf { it.toInt() and 255 }.toByte()
+            b
+        }
+        seq = (seq + 1) and 255
+        return byteArrayOf(0,seq.toByte(),0x80.toByte(),0,0,payload.size.toByte(),
+            (payload.size + 1).toByte(),0x0b) + payload
+    }
+
+    private fun flush() {
+        val g = gatt ?: return
+        val c = writer ?: return
+        val rgb = pending ?: return
+        if (!ready || busy) return
+        if (lastSent?.contentEquals(rgb) == true) { pending = null; return }
+        pending = null
+        val bytes = packet(rgb)
+        if (bytes.size > mtu - 3) { fail(g, "Color packet exceeds MTU"); return }
+        c.writeType = if (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        c.value = bytes
+        busy = true
+        lastSent = rgb
+        try {
+            if (!g.writeCharacteristic(c)) { fail(g, "Color write could not start"); return }
+            main.postDelayed({
+                if (gatt === g && busy && lastSent === rgb) {
+                    fail(g, "Color write timed out")
+                }
+            }, 4000)
+        } catch (e: Exception) {
+            fail(g, "Color write error: " + e.javaClass.simpleName)
+        }
+    }
+
+    fun close() { closed = true; disconnect(); main.removeCallbacksAndMessages(null) }
+}
