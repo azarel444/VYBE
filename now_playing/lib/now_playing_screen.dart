@@ -1133,7 +1133,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     PerformanceDiagnostics.event('scene builds');
     final vhs = _vhsOn;
     final fx = vhs ? settings.vhsEffects : 0.0;
-    final heavy = true; // FX budget governs layers; never freeze the scene.
+    // Keep the original selected theme layout on standby, but suspend
+    // expensive live scene FX until music resumes. The photo still drifts.
+    final heavy = !_standby;
 
     Widget content(bool controlsInside) => GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -1184,7 +1186,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     settings.theme == AppSettings.tCoverflow),
             if (heavy && settings.theme != AppSettings.tMusicVideo)
               ..._extraFx(),
-            if (vhs && !_gpuFxActive && _fxTier > 0 &&
+            if (heavy && vhs && !_gpuFxActive && _fxTier > 0 &&
                 settings.theme != AppSettings.tMusicVideo)
               FxComposite(mode: settings.fxBlendMode['VHS'] ?? 0,
               opacity: settings.fxBlendOpacity['VHS'] ?? 1.0,
@@ -1311,12 +1313,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 );
               }),
             // These sit on top of everything, so they must not catch touches.
-            if (vhs && _fxTier == 0 &&
+            if (heavy && vhs && _fxTier == 0 &&
                 settings.theme != AppSettings.tMusicVideo)
               IgnorePointer(child: RepaintBoundary(
                 child: CustomPaint(painter: ScanlinePainter(alpha: .16 * fx)),
               )),
-            if (vhs && !_gpuFxActive && _fxTier > 0 &&
+            if (heavy && vhs && !_gpuFxActive && _fxTier > 0 &&
                 settings.theme != AppSettings.tMusicVideo)
               IgnorePointer(
                 child: FxComposite(
@@ -1331,7 +1333,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
               ),
             // Music Video's independent VHS intensity starts at OFF (0).
             // Skip every VHS layer when zero; only draw overlays on demand.
-            if (!widget.driveHost &&
+            if (heavy && !widget.driveHost &&
                 settings.theme == AppSettings.tMusicVideo &&
                 settings.musicVideoVhs > 0.0)
               IgnorePointer(
@@ -1376,7 +1378,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (!widget.driveHost) {
       return Scaffold(backgroundColor: Colors.black,
         body: TickerMode(enabled: _appResumed,
-          child: _standby ? _standbyContent() : content(true)));
+          child: content(true)));
     }
 
     // Drive host: this window is see-through. Everything is drawn except a
@@ -2008,38 +2010,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     ), lightweight: true, standby: true),
   );
 
-  Widget _standbyContent() => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap: _toggleControls,
-    child: Stack(fit: StackFit.expand, children: [
-      _standbyBackground(),
-      const ColoredBox(color: Color(0x99000000)),
-      if (!model.accessGranted)
-        _accessPrompt()
-      else
-        const Center(child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('Nothing playing', textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white, fontSize: 26,
-                fontWeight: FontWeight.w600)),
-            SizedBox(height: 8),
-            Text('Start music in any player app', textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white70, fontSize: 16)),
-          ]),
-        )),
-      if (settings.theme != AppSettings.tMusicVideo && settings.showClock)
-        _controlsClockHeader(),
-      if (settings.theme == AppSettings.tMusicVideo)
-        _musicVideoUtilityPopup()
-      else
-        _controls(),
-    ]),
-  );
-
   /// Only build fallback visuals when the Music Video embed is unavailable.
   /// Preserve album/fanart motion and source, plus all photo filters.
   Widget _musicVideoFallbackBackground() {
+    if (_standby) return _standbyBackground();
     // MVP uses the same persisted source choices as the other fanart themes.
     // Do not consult the legacy backgroundSource/fanartMode controls here.
     final fanart = _displayFanart;
