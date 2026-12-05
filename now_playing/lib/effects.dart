@@ -552,6 +552,9 @@ class RaysPainter extends CustomPainter {
 /// Timestamped kick-like low-frequency onsets from ACTUAL Android FFT.
 /// No simulated beat clock, repeated frame sampling, or free-running pulses.
 class RippleState {
+  final bool bassShockwave;
+  int detectedOnsets = 0;
+  RippleState({this.bassShockwave = false});
   // Shared event stream for Beat Pulse, Beat Ripples, and Bass Shockwave.
   // Only new Android FFT frames can add events; the synthetic visualizer
   // never generates a kick.
@@ -625,11 +628,19 @@ class RippleState {
     final energyGate = math.max(0.028, _lowFloor * 0.11);
     final lowDominant = low >= mid * 0.79 &&
         lowRise >= midRise * 1.12 + 0.006;
-    final hit = low >= 0.105 &&
-        lowRise >= riseGate &&
-        low >= _lowFloor + energyGate &&
-        lowDominant &&
-        now - _lastBeat >= 0.22;
+    final hit = bassShockwave
+        // A visible bass-energy shockwave may follow a broader low-frequency
+        // transient, not only a clean isolated kick. Still use genuine FFT.
+        ? (low >= .055 &&
+            lowRise >= math.max(.010, _riseFloor * 1.25) &&
+            low >= _lowFloor + math.max(.010, _lowFloor * .04) &&
+            lowRise >= midRise * .60 &&
+            now - _lastBeat >= .26)
+        : (low >= 0.105 &&
+            lowRise >= riseGate &&
+            low >= _lowFloor + energyGate &&
+            lowDominant &&
+            now - _lastBeat >= 0.22);
 
     // Follow the musical bed slowly, without letting the candidate kick
     // shift its own detection threshold before testing it.
@@ -639,6 +650,7 @@ class RippleState {
     _lastMid = mid;
     if (hit) {
       _lastBeat = now;
+      detectedOnsets++;
       starts.add(now);
       if (starts.length > 8) starts.removeAt(0);
     }
@@ -957,8 +969,10 @@ class ExpandedFxPainter extends CustomPainter {
           final color = palette.at(f);
           canvas.drawCircle(shockCenter, radius, Paint()..style = PaintingStyle.stroke
             ..strokeWidth = 15 + 18 * clock.bass
-            ..color = color.withOpacity((1 - f) * .22 * k)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 13));
+            ..color = color.withOpacity((1 - f) * .15 * k));
+          canvas.drawCircle(shockCenter, radius, Paint()..style = PaintingStyle.stroke
+            ..strokeWidth = 7 + 9 * clock.bass
+            ..color = color.withOpacity((1 - f) * .32 * k));
           canvas.drawCircle(shockCenter, radius, Paint()..style = PaintingStyle.stroke
             ..strokeWidth = 2 + 7 * clock.bass * k
             ..color = color.withOpacity((1 - f) * .82 * k));

@@ -24,6 +24,10 @@ class CoverflowCover {
     artUri: artUri, thumb: bytes,
   );
 
+  CoverflowCover withoutThumbnail() => CoverflowCover(
+    id: id, slot: slot, title: title, artist: artist, artUri: artUri,
+  );
+
   CoverflowCover atSlot(int value) => CoverflowCover(
     id: id, slot: value, title: title, artist: artist,
     artUri: artUri, thumb: thumb,

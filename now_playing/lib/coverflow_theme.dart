@@ -124,8 +124,7 @@ class CoverflowScene extends StatelessWidget {
       final portraitHeaderTop = math.max(
           safeTop, (upperCoverEdge - portraitHeaderHeight) * .5);
       final side = queue.where((e) =>
-          e.slot != 0 && e.slot.abs() <= (portrait ? 2 : 3) &&
-          e.thumb != null && e.thumb!.isNotEmpty).toList()
+          e.slot != 0 && e.slot.abs() <= (portrait ? 2 : 3)).toList()
         ..sort((a, b) => b.slot.abs().compareTo(a.slot.abs()));
       // Keep the composition intact when a player exposes no adjacent
       // artwork (common with Bluetooth and album-only playback). These
@@ -494,7 +493,10 @@ class CoverflowScene extends StatelessWidget {
               cacheWidth: active ? 1024 : distance == 1 ? 768
                   : distance == 2 ? 640 : 512,
               filterQuality: FilterQuality.medium,
-              gaplessPlayback: true)
+              gaplessPlayback: true,
+              errorBuilder: (context, error, stack) => Image.asset(
+                'assets/vybe_album_placeholder.png',
+                width: size, height: size, fit: BoxFit.cover))
           : Image.asset('assets/vybe_album_placeholder.png',
               width: size, height: size, fit: BoxFit.cover),
     );

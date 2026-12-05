@@ -109,6 +109,7 @@ class NowPlayingModel extends ChangeNotifier {
   String _coverflowQueueSignature = '';
   int _coverflowToken = 0;
   int _coverflowRepeatCheckSerial = 0;
+  final Map<Uint8List, Future<bool>> _coverflowPlaceholderChecks = {};
   // Preserve ALL real queue/history candidates when identical artwork is
   // skipped. Otherwise the removed first previous sleeve can never be
   // replaced by an older, different album cover.
@@ -368,21 +369,52 @@ class NowPlayingModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  // A cover represents a real track, not a unique album. Keep identical
-  // artwork when neighboring tracks share an album and preserve queue slots.
-  // Do not decode every image merely to decide whether it may be displayed.
+  // Inspect real queue artwork once, including linked and cached images.
+  // Never let a music player's branded placeholder bypass the main cover
+  // rejection path. Keep the actual slot even when its artwork is missing.
+  Future<bool> _queuePlaceholder(Uint8List bytes) {
+    final cached = _coverflowPlaceholderChecks[bytes];
+    if (cached != null) return cached;
+    if (_coverflowPlaceholderChecks.length >= 64) {
+      _coverflowPlaceholderChecks.remove(_coverflowPlaceholderChecks.keys.first);
+    }
+    final check = () async {
+      final hash = _imageFingerprint(bytes);
+      if (_automaticPlaceholderHashes.contains(hash) ||
+          _markedPlaceholders.contains(hash)) return true;
+      final rejected = await MusicoletPlaceholder.matches(bytes);
+      if (rejected) _automaticPlaceholderHashes.add(hash);
+      return rejected;
+    }();
+    _coverflowPlaceholderChecks[bytes] = check;
+    return check;
+  }
+
   void _checkCoverflowRepeatedArtwork() {
-    final selected = <CoverflowCover>[];
-    final usedSlots = <int>{};
+    final serial = ++_coverflowRepeatCheckSerial;
     final candidates = List<CoverflowCover>.of(_coverflowCandidates)
       ..sort((a, b) => a.slot.abs().compareTo(b.slot.abs()));
-    for (final entry in candidates) {
-      if (entry.slot == 0 || entry.slot.abs() > 3 ||
-          entry.thumb == null || entry.thumb!.isEmpty ||
-          !usedSlots.add(entry.slot)) continue;
-      selected.add(entry);
+    final usedSlots = <int>{};
+    final entries = candidates.where((entry) =>
+        entry.slot != 0 && entry.slot.abs() <= 3 &&
+        usedSlots.add(entry.slot)).toList();
+    if (entries.isEmpty) {
+      _publishCoverflowSelection(const <CoverflowCover>[]);
+      return;
     }
-    _publishCoverflowSelection(selected);
+    unawaited(() async {
+      final selected = <CoverflowCover>[];
+      for (final entry in entries) {
+        final bytes = entry.thumb;
+        final rejected = bytes == null || bytes.isEmpty ||
+            await _queuePlaceholder(bytes);
+        if (_disposed || serial != _coverflowRepeatCheckSerial) return;
+        selected.add(rejected ? entry.withoutThumbnail() : entry);
+      }
+      if (!_disposed && serial == _coverflowRepeatCheckSerial) {
+        _publishCoverflowSelection(selected);
+      }
+    }());
   }
 
   void _rememberCoverflowPrevious(String oldTitle, String oldArtist,
@@ -564,7 +596,8 @@ class NowPlayingModel extends ChangeNotifier {
       final width = frame.image.width;
       final height = frame.image.height;
       frame.image.dispose();
-      if (width >= 550 && height >= 550) return;
+      if (width >= 550 && height >= 550 &&
+          !await _queuePlaceholder(original)) return;
       if (_disposed || token != _coverflowToken) return;
       // Avoid competing with the current song's primary album-art request.
       if (albumArtPriorityPending) {

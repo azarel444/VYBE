@@ -273,12 +273,24 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
       _compactSlider('Logo size', s.artistLogoScale, .5, 2,
         (s.artistLogoScale * 100).round().toString() + '%',
         (v) => s.artistLogoScale = v),
-      // The Music Video VHS layer is opt-in; zero adds no overlay or GPU cost.
-      if (s.theme == AppSettings.tMusicVideo)
-        _compactSlider('VHS effect', s.musicVideoVhs, 0, 1,
-          s.musicVideoVhs == 0 ? 'Off' :
-            (s.musicVideoVhs * 100).round().toString() + '%',
-          (v) => s.musicVideoVhs = v),
+      // MVP keeps its video-specific overlay. Other themes control the
+      // same saved VHS effect and strength as the FX library.
+      _compactSlider('VHS effect',
+        s.theme == AppSettings.tMusicVideo ? s.musicVideoVhs :
+            (s.fxVhs ? s.vhsEffects : 0.0), 0, 1,
+        s.theme == AppSettings.tMusicVideo
+          ? (s.musicVideoVhs == 0 ? 'Off' :
+              '${(s.musicVideoVhs * 100).round()}%')
+          : (!s.fxVhs || s.vhsEffects == 0 ? 'Off' :
+              '${(s.vhsEffects * 100).round()}%'),
+        (v) {
+          if (s.theme == AppSettings.tMusicVideo) {
+            s.musicVideoVhs = v;
+          } else {
+            s.vhsEffects = v;
+            s.fxVhs = v > 0;
+          }
+        }),
       if (fanartPhotoControls)
         _compactSlider('Fanart dim', s.cinematicDarkness, 0, 1,
           (s.cinematicDarkness * 100).round().toString() + '%',

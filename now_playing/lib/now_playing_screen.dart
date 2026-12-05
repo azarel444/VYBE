@@ -217,6 +217,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   final _fxProfiler = FxFrameProfiler();
   int _fxTier = 2;
   final ripples = RippleState();
+  final _shockwaves = RippleState(bassShockwave: true);
   final _artKey = GlobalKey(); // lets rings and rays find the cover
   final _fxViewportKey = GlobalKey(); // coordinate space for every shader pass
   final _bokehLayerKey = GlobalKey();
@@ -337,6 +338,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           'fanartBlur': settings.cinematicBlur,
           'backgroundDarkness': settings.bgOverlay,
           'gpuFxActive': _gpuFxActive,
+          'realAudio': model.realActive,
+          'fftFrame': model.fftFrame,
+          'shockwaveOnsets': _shockwaves.detectedOnsets,
+          'kickOnsets': ripples.detectedOnsets,
           'launchOnMusic': settings.musicStart,
           'accessGranted': model.accessGranted,
           'genreFanart': _displayingGenre,
@@ -767,8 +772,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // A material change adds/removes padding around the synthetic logo.
     // Recompute wrap/marquee measurements so no old widths are reused.
     _artistWidthCache.clear();
-    if (model.visualizerEnabled != settings.visualizer) {
-      model.setVisualizer(settings.visualizer);
+    final wantsRealAudio = settings.visualizer ||
+        (settings.extraFx['Bass Shockwave'] ?? false);
+    if (model.visualizerEnabled != wantsRealAudio) {
+      model.setVisualizer(wantsRealAudio);
     }
     _syncFxGovernor();
     _fxTier = _autoQualityRequested ? _fxGovernor.tier :
@@ -899,6 +906,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     sim.update(dt, model.playing, real: model.realActive ? model.fft : null);
     ripples.update(_time, model.realActive ? model.fft : null,
         model.fftFrame, model.playing);
+    _shockwaves.update(_time, model.realActive ? model.fft : null,
+        model.fftFrame, model.playing && (settings.extraFx['Bass Shockwave'] ?? false));
     final kickPulse = ripples.pulseAt(_time);
     particles.t += dt * (0.25 + 1.2 * kickPulse);
     grid.scroll += dt * (0.12 + 0.9 * kickPulse);
@@ -1115,7 +1124,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     settings.theme == AppSettings.tCoverflow),
             if (heavy && settings.theme != AppSettings.tMusicVideo)
               ..._extraFx(),
-            if (vhs && !_gpuFxActive &&
+            if (vhs && !_gpuFxActive && _fxTier > 0 &&
                 settings.theme != AppSettings.tMusicVideo)
               FxComposite(mode: settings.fxBlendMode['VHS'] ?? 0,
               opacity: settings.fxBlendOpacity['VHS'] ?? 1.0,
@@ -1242,7 +1251,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 );
               }),
             // These sit on top of everything, so they must not catch touches.
-            if (vhs && !_gpuFxActive &&
+            if (vhs && _fxTier == 0 &&
+                settings.theme != AppSettings.tMusicVideo)
+              IgnorePointer(child: RepaintBoundary(
+                child: CustomPaint(painter: ScanlinePainter(alpha: .16 * fx)),
+              )),
+            if (vhs && !_gpuFxActive && _fxTier > 0 &&
                 settings.theme != AppSettings.tMusicVideo)
               IgnorePointer(
                 child: FxComposite(
@@ -2927,6 +2941,19 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     'Light Rays', 'Twinkling Stars', 'Floating Particles',
   };
 
+  bool get _shockwaveGpuAllocated {
+    if (!_gpuFxActive || settings.theme == AppSettings.tCoverflow ||
+        !(settings.extraFx['Bass Shockwave'] ?? false) ||
+        (settings.extraStrength['Bass Shockwave'] ?? .8) <= 0) return false;
+    final tier = settings.fxPerformanceMode == 2 ? 2 : _fxTier;
+    final limit = tier == 0 ? 1 : tier == 1 ? 3 : 21;
+    const earlier = ['Liquid Refraction', 'Vortex Tunnel', 'Prism Shards',
+      'Holographic Interference'];
+    final used = earlier.where((name) => settings.extraFx[name] == true &&
+        (settings.extraStrength[name] ?? .8) > 0).length;
+    return used < limit;
+  }
+
   List<Widget> _shaderFxLayers({
     bool coverflowBackdropOnly = false,
     bool coverflowMidOnly = false,
@@ -3001,13 +3028,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         builder: (context, _) {
           final origin = _currentFxOrigin();
           if (origin == null) return const SizedBox.expand();
+          final onsetState = i == 4 ? _shockwaves : ripples;
+          final pulseAge = onsetState.starts.isEmpty ? 99.0 :
+              (_time - onsetState.starts.last).clamp(0.0, 99.0).toDouble();
+          // Do not run an idle fullscreen shockwave shader between attacks.
+          if (i == 4 && (!model.playing || pulseAge >= 1.3))
+            return const SizedBox.expand();
           return RefractionShaderLayer(
           key: ValueKey('gpu-fx-$name'),
           time: fxClock.t,
           bass: model.playing ? fxClock.bass : 0,
           // Recompute on each animation tick; do not capture a stale onset.
-          pulseAge: ripples.starts.isEmpty ? 99.0 :
-              (_time - ripples.starts.last).clamp(0.0, 99.0).toDouble(),
+          pulseAge: pulseAge,
           mode: i,
           reducedQuality: tier == 0,
           strength: strength,
@@ -3107,13 +3139,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             // Coverflow retains the depth-anchored shockwave painter.
             // Do not replace real distortion with costly painted lines
             // when the renderer cannot support it at the lowest tier.
-            (tier > 0 && !_gpuFxActive ||
-                (coverflow && i == 1 && coverflowDepthOnly && tier > 0)))
+            (i == 1 ? !_shockwaveGpuAllocated :
+                (tier > 0 && !_gpuFxActive)))
           layer(AppSettings.extraFxNames[i], ExpandedFxPainter(mode: i, clock: fxClock, palette: p,
             artKey: _artKey,
             layerKey: _expandedFxLayerKeys[i],
             pinnedOrigin: localOrigin(AppSettings.extraFxNames[i]),
-            bassOnsets: i == 1 ? ripples : null,
+            bassOnsets: i == 1 ? _shockwaves : null,
             k: settings.extraStrength[AppSettings.extraFxNames[i]] ?? 0.8, repaint: _tick),
             layerKey: _expandedFxLayerKeys[i]),
       if (inPlane('Nebula Haze') && settings.fxNebula && !_gpuFxActive)
