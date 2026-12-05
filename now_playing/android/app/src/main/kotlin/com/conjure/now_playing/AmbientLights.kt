@@ -38,6 +38,7 @@ class AmbientLights(private val activity: Activity) {
     private var protocol = "symphony"
     private var state = "Disconnected"
     private var detail = ""
+    private var discoveryReport = "No GATT discovery yet."
     private var mtu = 23
     private var ready = false
     private var seq = 0
@@ -59,7 +60,7 @@ class AmbientLights(private val activity: Activity) {
     private fun status(): Map<String, Any> = mapOf(
         "state" to state, "detail" to detail, "ready" to ready,
         "scanning" to (scan != null), "address" to address, "mtu" to mtu,
-        "devices" to devices.values.toList()
+        "devices" to devices.values.toList(), "discoveryReport" to discoveryReport
     )
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
@@ -184,6 +185,7 @@ class AmbientLights(private val activity: Activity) {
         disconnect()
         address = oldAddress
         state = message
+        discoveryReport += "\nResult: " + message
     }
 
     private fun connect(a: String, p: String, explicit: Boolean) {
@@ -200,6 +202,7 @@ class AmbientLights(private val activity: Activity) {
         protocol = p
         state = "Connecting"
         detail = ""
+        discoveryReport = "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\nAndroid SDK: " + Build.VERSION.SDK_INT + "\nController: " + a + "\nProtocol: " + p + "\nConnecting with TRANSPORT_LE"
         val dev = ad.getRemoteDevice(a)
         gatt = if (Build.VERSION.SDK_INT >= 23)
             dev.connectGatt(activity.applicationContext, false, callback, BluetoothDevice.TRANSPORT_LE)
@@ -215,6 +218,7 @@ class AmbientLights(private val activity: Activity) {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             main.post {
                 if (gatt !== g) return@post
+                discoveryReport += "\nConnection callback: status=$status state=$newState"
                 if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
                     fail(g, "Disconnected (GATT $status)"); return@post
                 }
@@ -228,11 +232,23 @@ class AmbientLights(private val activity: Activity) {
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             main.post {
                 if (gatt !== g) return@post
+                val services = g.services
+                discoveryReport += "\nDiscovery callback: status=$status service count=${services.size}"
+                for (service in services) {
+                    discoveryReport += "\nService ${service.uuid}"
+                    for (characteristic in service.characteristics) {
+                        discoveryReport += "\n  Characteristic ${characteristic.uuid} properties=0x${characteristic.properties.toString(16)}"
+                    }
+                }
                 if (status != BluetoothGatt.GATT_SUCCESS) { fail(g, "Service discovery failed: $status"); return@post }
-                writer = g.services.asSequence().flatMap { it.characteristics.asSequence() }
+                writer = services.asSequence().flatMap { it.characteristics.asSequence() }
                     .firstOrNull { it.uuid == writeId && it.properties and
                         (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0 }
-                if (writer == null) { fail(g, "Unsupported controller: FF01 write service missing"); return@post }
+                if (writer == null) {
+                    val found = services.any { service -> service.characteristics.any { it.uuid == writeId } }
+                    fail(g, if (found) "FF01 found but not writable" else "FF01 missing from ${services.size} discovered services")
+                    return@post
+                }
                 state = "Negotiating packet size"
                 if (!g.requestMtu(185)) finishReady(g)
             }
@@ -241,6 +257,7 @@ class AmbientLights(private val activity: Activity) {
         override fun onMtuChanged(g: BluetoothGatt, newMtu: Int, status: Int) {
             main.post {
                 if (gatt !== g) return@post
+                discoveryReport += "\nMTU callback: status=$status mtu=$newMtu"
                 if (status == BluetoothGatt.GATT_SUCCESS) mtu = newMtu
                 finishReady(g)
             }
@@ -262,13 +279,15 @@ class AmbientLights(private val activity: Activity) {
 
     private fun finishReady(g: BluetoothGatt) {
         if (gatt !== g) return
-        if (mtu < if (protocol == "segment") 98 else 24) {
-            fail(g, "Controller packet size too small (MTU $mtu)")
+        val requiredMtu = if (protocol == "segment") 98 else 24
+        if (mtu < requiredMtu) {
+            fail(g, "MTU $mtu too small for $protocol (needs $requiredMtu)")
             return
         }
         ready = true
         state = "Connected"
         detail = "Ready for color test ($protocol, MTU $mtu)"
+        discoveryReport += "\nResult: " + detail
         flush()
     }
 

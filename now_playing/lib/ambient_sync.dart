@@ -184,6 +184,27 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
         Text(_status['state']?.toString() ?? 'Disconnected', style: const TextStyle(fontSize:18)),
         Text(_status['detail']?.toString() ?? ''),
         if (_error.isNotEmpty) Text(_error, style: const TextStyle(color:Colors.orange)),
+        if (_status['discoveryReport'] != null) ...[
+          TextButton(onPressed: () {
+            final report = _status['discoveryReport'].toString();
+            showDialog<void>(context:context,builder:(ctx) => AlertDialog(
+              title:const Text('Ambient Bluetooth diagnostics'),
+              content:SizedBox(width:640,child:SingleChildScrollView(child:SelectableText(report))),
+              actions:[
+                TextButton(onPressed:() async {
+                  try {
+                    final saved = await const MethodChannel('vybe/performance').invokeMethod<bool>('save',
+                      {'report':report,'kind':'ambient'});
+                    if (saved == true && ctx.mounted) Navigator.of(ctx).pop();
+                  } catch (e) {
+                    if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content:Text('Export failed: $e')));
+                  }
+                },child:const Text('Save to file')),
+                TextButton(onPressed:() => Navigator.of(ctx).pop(),child:const Text('Close')),
+              ],
+            ));
+          },child:const Text('Bluetooth diagnostics')),
+        ],
         const SizedBox(height:12),
         Wrap(spacing:10, runSpacing:8, children:[
           FilledButton.icon(onPressed:_busy ? null : () => _run(() async { await sync.call('scan'); }),
