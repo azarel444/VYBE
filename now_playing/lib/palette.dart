@@ -10,6 +10,9 @@ class ArtPalette {
   final Color a, b, c;
   const ArtPalette(this.a, this.b, this.c);
 
+  static const brand = ArtPalette(
+    Color(0xFFFF005E), Color(0xFF8A00FF), Color(0xFFCB32FF));
+
   static const fallback = ArtPalette(
     Color(0xFF3DE0D0), // teal
     Color(0xFF8B5CFF), // violet
@@ -42,7 +45,7 @@ class ArtAssets {
   final Uint8List bytes;
   final ui.Image tiny;
   final ArtPalette palette;
-  /// Accent-sensitive palette for physical lighting. Same image and decode.
+  /// Raw album accents from the same selection used by the visual palette.
   final ArtPalette ambientPalette;
   /// Legacy compatibility flag. Decodable images are not rejected based on
   /// their color distribution or layout; minimalist album covers are valid.
@@ -88,10 +91,9 @@ class ArtAssets {
     return total == 0 ? 0 : white / total;
   }
 
-  /// Colors come only from the art itself: pixels are grouped into 12 hue
-  /// bins weighted by how vivid they are, and the biggest bins win. If the
-  /// art only has one real hue, the other two are lighter and deeper shades
-  /// of that same hue (never a made-up different hue).
+  /// Select meaningful album accents once. The visual palette lifts those
+  /// colors for readability; the raw lighting palette retains their original
+  /// saturation and value. Both are prepared together with the artwork.
   static List<ArtPalette> _extract(ByteData d, int w, int h) {
     const bins = 12;
     final wt = List<double>.filled(bins, 0.0);
@@ -150,30 +152,9 @@ class ArtAssets {
     final order = List<int>.generate(bins, (i) => i)
       ..sort((x, y) => wt[y].compareTo(wt[x]));
     final first = rep(order[0]);
-    HSVColor? second;
-    HSVColor? third;
-    for (final i in order.skip(1)) {
-      if (wt[i] < wt[order[0]] * 0.12) break;
-      final c = rep(i);
-      if (second == null) {
-        if (_hueDist(c.hue, first.hue) >= 35) second = c;
-      } else if (_hueDist(c.hue, first.hue) >= 35 &&
-          _hueDist(c.hue, second.hue) >= 35) {
-        third = c;
-        break;
-      }
-    }
-    // Same hue, different shade: always related to the art.
-    second ??= HSVColor.fromAHSV(1, first.hue, first.saturation * 0.65,
-        math.min(1.0, first.value + 0.15));
-    third ??= HSVColor.fromAHSV(1, second.hue,
-        math.min(1.0, second.saturation * 1.1), second.value * 0.72);
-
-    final screen = ArtPalette(_vivid(first), _vivid(second), _vivid(third));
-
-    // Lighting gradients need distinct actual accents, even on covers
-    // dominated by a large colored background. Reuse the existing hue
-    // statistics; no additional image decode or per-frame processing.
+    // Select distinct actual accents for both visuals and lighting, even
+    // on covers dominated by a large colored background. No additional
+    // image decode or per-frame processing.
     // Require a minimum amount of real pixel support and chroma weight,
     // rather than rejecting accents solely for being small relative to
     // the dominant hue. Keep neighboring hues from filling every slot.
@@ -203,11 +184,19 @@ class ArtAssets {
     }
     // Do not invent missing colors. The gradient may reuse the primary
     // hue on genuinely single-color art, but not when accents qualify.
-    final ambient = ArtPalette(
-      accents[0].toColor(),
-      (accents.length > 1 ? accents[1] : accents[0]).toColor(),
-      (accents.length > 2 ? accents[2] : accents[0]).toColor(),
-    );
+    final rawFirst = accents[0];
+    final rawSecond = accents.length > 1 ? accents[1] : rawFirst;
+    final rawThird = accents.length > 2 ? accents[2] : rawFirst;
+    final ambient = ArtPalette(rawFirst.toColor(), rawSecond.toColor(), rawThird.toColor());
+    // Keep visual contrast for genuinely single-hue covers without
+    // inventing extra hues. Otherwise both outputs use the same accents.
+    final screenSecond = accents.length > 1 ? rawSecond :
+        HSVColor.fromAHSV(1, rawFirst.hue, rawFirst.saturation * .65,
+            math.min(1.0, rawFirst.value + .15));
+    final screenThird = accents.length > 2 ? rawThird :
+        HSVColor.fromAHSV(1, rawThird.hue,
+            math.min(1.0, rawThird.saturation * 1.1), rawThird.value * .72);
+    final screen = ArtPalette(_vivid(rawFirst), _vivid(screenSecond), _vivid(screenThird));
     return <ArtPalette>[screen, ambient];
   }
 

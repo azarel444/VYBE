@@ -284,8 +284,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   // Brand colors are the idle fallback only; active tracks retain their
   // extracted album-art colors and existing custom/VHS palette overrides.
-  static const ArtPalette _brandPalette = ArtPalette(
-    Color(0xFFFF005E), Color(0xFF8A00FF), Color(0xFFCB32FF));
+  static const ArtPalette _brandPalette = ArtPalette.brand;
 
   ArtPalette get _palette {
     if (settings.useVybePalette) return _brandPalette;
@@ -664,15 +663,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       return;
     }
     final artPalette = model.art?.ambientPalette;
-    if (artPalette == null) {
-      // Do not flash a placeholder color while the next cover is loading.
-      ambient.hold(clearPalette: true);
-      return;
-    }
-    final activePalette = _palette;
-    ambient.updatePalette(
-      [artPalette.a, artPalette.b, artPalette.c],
-      [activePalette.a, activePalette.b, activePalette.c], _night);
+    // A deliberate theme override is available without album art. Otherwise
+    // keep the physical lights steady during a missing-cover transition.
+    final hasOverride = settings.useVybePalette || settings.accentPalette != null ||
+        (_vhsOn && settings.vhsVaporwave);
+    final activePalette = artPalette != null || hasOverride ? _palette : null;
+    ambient.updatePalette(artPalette?.colors, activePalette?.colors, _night);
   }
 
   void _onModel() {

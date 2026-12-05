@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'palette.dart';
 
 class AmbientZone {
   final int id;
@@ -45,7 +46,7 @@ class AmbientSync {
   static final instance = AmbientSync._();
   static const _channel = MethodChannel('vybe/ambient');
   bool enabled = false;
-  String source = 'vybe'; // vybe, album, fixed
+  String source = 'waveform'; // waveform, album, brand, fixed
   int brightness = 30;
   double saturation = 1;
   bool nightDim = true;
@@ -55,7 +56,7 @@ class AmbientSync {
   final List<AmbientZone> zones = [AmbientZone(0)];
   bool _loaded = false, _playing = false, _night = false, _configuring = false;
   Future<void>? _loading;
-  List<Color>? _art, _vybe;
+  List<Color>? _art, _waveform;
   Timer? _retry, _coalesce, _fade;
   final Map<int,_Output> _last = {}, _target = {}, _origin = {};
   final Map<int,DateTime> _started = {};
@@ -68,8 +69,10 @@ class AmbientSync {
     enabled = p.getBool('ambient.enabled') ?? false;
     // Discard the abandoned relay mode; lighting always runs locally.
     await p.remove('ambient.mode');
-    source = p.getString('ambient.source') ?? 'vybe';
-    if (!['vybe','album','fixed'].contains(source)) source = 'vybe';
+    source = p.getString('ambient.source') ?? 'waveform';
+    // The old "VYBE active palette" was the visualizer palette, not a
+    // fixed brand palette. Preserve existing album/fixed choices.
+    if (!['waveform','album','brand','fixed'].contains(source)) source = 'waveform';
     brightness = (p.getInt('ambient.brightness') ?? 30).clamp(5,100).toInt();
     saturation = (p.getDouble('ambient.saturation') ?? 1).clamp(0.0,1.0).toDouble();
     nightDim = p.getBool('ambient.nightDim') ?? true;
@@ -165,13 +168,14 @@ class AmbientSync {
     await save(); _schedule();
   }
 
-  void updatePalette(List<Color> art,List<Color> vybe,bool night) {
-    _art=art; _vybe=vybe; _night=night; _playing=true;
+  void updatePalette(List<Color>? art,List<Color>? waveform,bool night) {
+    _art=art; _waveform=waveform; _night=night; _playing=true;
+    if (source!='fixed' && _sourceColors==null) _stopMotion();
     _updateRetry(); _schedule();
   }
   void hold({bool clearPalette=false}) {
     _playing=false;
-    if (clearPalette) { _art=null; _vybe=null; }
+    if (clearPalette) { _art=null; _waveform=null; }
     if (source!='fixed') { _stopMotion(); _updateRetry(); }
   }
   void _updateRetry() {
@@ -194,9 +198,19 @@ class AmbientSync {
     _fade?.cancel(); _fade=null;
     _target.clear(); _origin.clear(); _started.clear();
   }
-  void refreshColor() { _updateRetry(); _schedule(); }
+  void refreshColor() {
+    if (source!='fixed' && _sourceColors==null) _stopMotion();
+    _updateRetry(); _schedule();
+  }
+  List<Color>? get _sourceColors {
+    switch(source) {
+      case 'album': return _art;
+      case 'brand': return ArtPalette.brand.colors;
+      default: return _waveform;
+    }
+  }
   Color? preview(AmbientZone z) {
-    final colors=source=='album' ? _art : _vybe;
+    final colors=_sourceColors;
     final c=source=='fixed'?fixed:colors?[z.slot];
     return c==null ? null : _adjust(c);
   }
@@ -225,7 +239,7 @@ class AmbientSync {
 
   List<Color>? gradient(AmbientZone z) {
     if(z.protocol!='segment' || z.style=='solid' || source=='fixed')return null;
-    final palette=source=='album'?_art:_vybe;
+    final palette=_sourceColors;
     if(palette==null)return null;
     final stops=[
       _adjust(palette[z.slot]),
@@ -458,7 +472,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
               if(z.style!='solid')SwitchListTile(title:const Text('Reverse gradient direction'),
                 value:z.reversed,onChanged:busy?null:(v)=>changed(()=>z.reversed=v)),
               if(sync.source=='fixed' && z.style!='solid')
-                const Text('Fixed color uses solid lighting. Select Album or VYBE palette for gradients.'),
+                const Text('Fixed color uses solid lighting. Select Waveform, Album or VYBE Palette for gradients.'),
             ]else const Text('Gradients require an addressable IOTBT Segment controller.'),
             const Text('Manual RGB tests pause automatic output.'),
             Wrap(spacing:10,runSpacing:8,children:[
@@ -477,10 +491,16 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
           const Divider(),
           const Text('Lighting appearance',style:TextStyle(fontSize:18,fontWeight:FontWeight.w600)),
           picker<String>('Color source',sync.source,const [
-            DropdownMenuItem(value:'vybe',child:Text('VYBE active palette')),
+            DropdownMenuItem(value:'waveform',child:Text('Waveform Sync')),
             DropdownMenuItem(value:'album',child:Text('Album artwork')),
+            DropdownMenuItem(value:'brand',child:Text('VYBE Palette')),
             DropdownMenuItem(value:'fixed',child:Text('Fixed custom color')),
           ],(v)=>changed(()=>sync.source=v)),
+          Text(sync.source=='waveform'
+            ? 'Follows the active visualizer palette, including theme overrides. Lighting brightness and saturation remain independent.'
+            : sync.source=='album' ? 'Uses the shared extracted album accents before screen-specific color adjustments.'
+            : sync.source=='brand' ? 'Always uses VYBE signature pink and purple colors.'
+            : 'Uses your selected custom color.'),
           if(sync.source=='fixed')...[
             Wrap(spacing:10,runSpacing:10,children:[
               for(final c in [Colors.red,Colors.orange,Colors.yellow,Colors.green,Colors.cyan,Colors.blue,Colors.purple,Colors.pink,Colors.white])
