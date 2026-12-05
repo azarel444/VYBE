@@ -8,6 +8,16 @@ import 'palette.dart';
 
 double _c01(double v) => v.clamp(0.0, 1.0).toDouble();
 
+/// Compress the decorative orbits toward the sleeve, not the sleeve or
+/// spectrum themselves. Both quality paths use identical geometry.
+/// Keep the edge halo unchanged and compress the more distant bokeh more.
+double orbitFxRadius(double artR, double multiple) {
+  if (multiple <= 1.02) return artR * multiple;
+  final offset = multiple - 1.0;
+  return artR * (1.0 + math.min(offset, .90) * .43 +
+      math.max(0.0, offset - .90) * .10);
+}
+
 /// Wide, soft wedges of light that fan out from the cover and turn very
 /// slowly. They brighten a little on bass. One path, one shader, one draw.
 class OrbitRaysPainter extends CustomPainter {
@@ -105,7 +115,7 @@ class OrbitRingsPainter extends CustomPainter {
   void _prepareDots() {
     if (_dots != null) return;
     const n = 120;
-    final r = artR * 1.54;
+    final r = orbitFxRadius(artR, 1.54);
     _dots = List<Offset>.generate(n, (i) {
       final a = 2 * math.pi * i / n;
       return Offset(center.dx + math.cos(a) * r, center.dy + math.sin(a) * r);
@@ -153,11 +163,11 @@ class OrbitRingsPainter extends CustomPainter {
     ring
       ..strokeWidth = 1.2
       ..color = light.withOpacity(0.55);
-    canvas.drawCircle(center, artR * 1.46, ring);
+    canvas.drawCircle(center, orbitFxRadius(artR, 1.46), ring);
     ring
       ..strokeWidth = 1.0
       ..color = light.withOpacity(0.25);
-    canvas.drawCircle(center, artR * 1.62, ring);
+    canvas.drawCircle(center, orbitFxRadius(artR, 1.62), ring);
 
     _prepareDots();
     canvas.drawPoints(
@@ -170,11 +180,11 @@ class OrbitRingsPainter extends CustomPainter {
     );
 
     if (compactGlows) {
-      _travelingGlow(canvas, artR * 1.46, artR * .016,
+      _travelingGlow(canvas, orbitFxRadius(artR, 1.46), artR * .016,
           Color.lerp(palette.a, Colors.white, .55)!, .05, .22, .90);
-      _travelingGlow(canvas, artR * 1.62, artR * .013,
+      _travelingGlow(canvas, orbitFxRadius(artR, 1.62), artR * .013,
           Color.lerp(palette.b, Colors.white, .5)!, -.038, .14, .80);
-      _travelingGlow(canvas, artR * 1.9, artR * .01,
+      _travelingGlow(canvas, orbitFxRadius(artR, 1.9), artR * .01,
           Color.lerp(palette.c, Colors.white, .5)!, .026, 0, .55);
       _travelingGlow(canvas, artR * 1.012, artR * .03,
           Color.lerp(palette.a, Colors.white, .7)!, .12, .5, 1);
@@ -184,7 +194,7 @@ class OrbitRingsPainter extends CustomPainter {
     final p = Paint();
     for (int i = 0; i < _orbAng.length; i++) {
       final ang = _orbAng[i] + t * _orbSpeed[i];
-      final rad = artR * _orbRing[i];
+      final rad = orbitFxRadius(artR, _orbRing[i]);
       final pos = Offset(center.dx + math.cos(ang) * rad,
           center.dy + math.sin(ang) * rad);
       final r = artR * _orbSize[i] * (1 + 0.25 * bass);
@@ -227,7 +237,8 @@ class OrbitRingsPainter extends CustomPainter {
     p.style = PaintingStyle.fill;
     for (int i = 0; i < _bkAng.length; i++) {
       final ang = _bkAng[i] + t * 0.01 * (1 + i % 3);
-      final rad = artR * (_bkRad[i] + 0.08 * math.sin(t * 0.3 + i.toDouble()));
+      final rad = orbitFxRadius(artR,
+          _bkRad[i] + .08 * math.sin(t * .3 + i.toDouble()));
       final pos = Offset(center.dx + math.cos(ang) * rad,
           center.dy + math.sin(ang) * rad);
       final r = artR * _bkSize[i];

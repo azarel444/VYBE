@@ -4248,11 +4248,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// Diagonal's cover-side backdrop is deliberately more recessed than the
   /// full-screen blur. Keep this separate from Record Cut's grayscale filter.
   static const _diagonalGrayDark = ColorFilter.matrix(<double>[
-    // Twenty-five percent darker than the previous grayscale panel.
-    // The full-color sleeve, fanart, and white diagonal edge stay intact.
-    .0574, .1931, .0195, 0, 0,
-    .0574, .1931, .0195, 0, 0,
-    .0574, .1931, .0195, 0, 0,
+    // Cap white source artwork at roughly 16% luminance. Only the
+    // recessed grayscale wedge changes, never the color album or fanart.
+    .0340, .1144, .0116, 0, 0,
+    .0340, .1144, .0116, 0, 0,
+    .0340, .1144, .0116, 0, 0,
     0, 0, 0, 1, 0,
   ]);
 
@@ -5428,29 +5428,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             ),
           ),
         ),
-      IgnorePointer(
-        child: RepaintBoundary(
-          child: CustomPaint(
-            painter: OrbitRingsPainter(
-              clock: fxClock,
-              palette: p,
-              center: c,
-              artR: artR,
-              lite: compactOrbit && _fxTier == 0,
-              compactGlows: compactOrbit,
-              streaks: !narrow,
-              repaint: _tick,
-            ),
-          ),
-        ),
-      ),
-      // The thin orbit rings glow, with a light that runs round each one.
-      if (!compactOrbit) _glowRing(c, artR * 1.46, artR * 0.016, glowA,
-          turnsPerSec: 0.05, base: 0.22, arc: 0.9),
-      if (!compactOrbit) _glowRing(c, artR * 1.62, artR * 0.013, glowB,
-          turnsPerSec: -0.038, base: 0.14, arc: 0.8),
-      if (!compactOrbit) _glowRing(c, artR * 1.9, artR * 0.01, glowC,
-          turnsPerSec: 0.026, base: 0.0, arc: 0.55),
       if (settings.visualizer)
         Positioned(
           left: c.dx - reach,
@@ -5474,6 +5451,31 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             ),
           ),
         ),
+      // Decorative orbits overlap the audio spectrum rather than being
+      // pushed outward to surround its maximum height. Keep art on top.
+      IgnorePointer(
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: OrbitRingsPainter(
+              clock: fxClock,
+              palette: p,
+              center: c,
+              artR: artR,
+              lite: compactOrbit && _fxTier == 0,
+              compactGlows: compactOrbit,
+              streaks: !narrow,
+              repaint: _tick,
+            ),
+          ),
+        ),
+      ),
+      // The thin orbit rings glow, with a light that runs round each one.
+      if (!compactOrbit) _glowRing(c, orbitFxRadius(artR, 1.46), artR * 0.016, glowA,
+          turnsPerSec: 0.05, base: 0.22, arc: 0.9),
+      if (!compactOrbit) _glowRing(c, orbitFxRadius(artR, 1.62), artR * 0.013, glowB,
+          turnsPerSec: -0.038, base: 0.14, arc: 0.8),
+      if (!compactOrbit) _glowRing(c, orbitFxRadius(artR, 1.9), artR * 0.01, glowC,
+          turnsPerSec: 0.026, base: 0.0, arc: 0.55),
       // The ring around the cover: a soft glow with a bright arc traveling
       // round it.
       if (!compactOrbit) _glowRing(c, artR * 1.012, artR * 0.03, Color.lerp(p.a, Colors.white, 0.7)!,
