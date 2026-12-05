@@ -276,6 +276,20 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // The embedded player owns playback while YouTube Music is paused.
   // The same Record Cut animation is allowed to keep spinning in this theme.
   bool _musicVideoIsPlaying = false;
+  bool get _videoPriority => !widget.driveHost &&
+      settings.theme == AppSettings.tMusicVideo && _musicVideoIsPlaying;
+  bool get _videoLite => _videoPriority &&
+      (_headUnitControls || settings.headUnitDevice || settings.performance ||
+       settings.fxPerformanceMode == 1);
+
+  void _onMusicVideoPlayback(bool playing) {
+    if (_musicVideoIsPlaying == playing) return;
+    _musicVideoIsPlaying = playing;
+    // The child can report a new track while its parent is building.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && settings.theme == AppSettings.tMusicVideo) setState(() {});
+    });
+  }
   Timer? _hideTimer;
   Timer? _clockTimer;
 
@@ -806,6 +820,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   void _onSettings() {
     if (!mounted) return;
+    if (settings.theme != AppSettings.tMusicVideo) _musicVideoIsPlaying = false;
     PerformanceDiagnostics.event('settings notifications');
     _syncAmbient();
     // FX-only edits do not need to reconfigure Android media capture,
@@ -929,7 +944,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (!_sceneTickAllowed) return;
     var dt = (elapsed - _last).inMicroseconds / 1e6;
     // Gentle standby movement only; independent from live audio/FX.
-    if (dt < (_standby ? .065 : .014)) return;
+    if (dt < (_videoLite ? .065 : _videoPriority ? .032 : _standby ? .065 : .014)) return;
     _last = elapsed;
     dt = dt.clamp(0.0, 0.1).toDouble();
     _time += dt;
@@ -952,9 +967,28 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // A shared clock keeps album-art and fanart motion identical. Integrate
     // the speed rather than multiplying elapsed time: dragging the slider
     // must never jump the photo to a different position.
-    if (settings.cinematicAnimationSpeed > 0) {
+    if (!_videoPriority && settings.cinematicAnimationSpeed > 0) {
       _artworkMotionPhase.value += dt *
           settings.cinematicAnimationSpeed.clamp(0.0, 3.0);
+    }
+
+    // The embedded video has its own clock and no live spectrum or
+    // background FX. Keep only the visible record/metadata animation;
+    // avoid unused FFT smoothing, particles, ripples and shader clocks.
+    if (_videoPriority) {
+      const full = 1 / 1.8;
+      _recSpeed = math.min(full, _recSpeed + full / .75 * dt);
+      _recTurns = (_recTurns + _recSpeed * dt) % 1.0;
+      _recAngle.value = _recTurns;
+      _slowAcc += dt;
+      if (_slowAcc >= .1) {
+        _slowAcc = 0;
+        if (_showControls) _controlsTick.value++;
+      }
+      // Keep visible animated typography and optional VHS alive, but
+      // at the reduced overlay rate on a head unit. Video is not ticked here.
+      _tick.value++;
+      return;
     }
 
     // Visualizer bars may simulate if Android denies audio capture.
@@ -1252,9 +1286,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                         ? settings.bgOverlay.clamp(0.0, .70).toDouble()
                         : settings.bgOverlay,
                     artistLogoScale: settings.artistLogoScale,
-                    onVideoPlaybackChanged: (playing) {
-                      _musicVideoIsPlaying = playing;
-                    },
+                    onVideoPlaybackChanged: _onMusicVideoPlayback,
                     sourcePositionMs: model.positionMs,
                     sourceDurationMs: model.durationMs,
                     sourcePlaying: model.playing,
@@ -1332,7 +1364,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             if (heavy && !widget.driveHost &&
                 settings.theme == AppSettings.tMusicVideo &&
                 settings.musicVideoVhs > 0.0)
-              IgnorePointer(
+              if (_videoLite)
+                IgnorePointer(child: Stack(fit: StackFit.expand,
+                  children: _vhsOverlay(settings.musicVideoVhs, false)))
+              else IgnorePointer(
                 child: FxComposite(
                   mode: settings.fxBlendMode['VHS'] ?? 0,
                   opacity: settings.fxBlendOpacity['VHS'] ?? 1.0,
