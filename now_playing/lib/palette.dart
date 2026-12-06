@@ -100,24 +100,34 @@ class ArtAssets {
     const bins = 12;
     final wt = List<double>.filled(bins, 0.0);
     final counts = List<int>.filled(bins, 0);
+    final strong = List<int>.filled(bins, 0);
+    final coherent = List<int>.filled(bins, 0);
     final sSum = List<double>.filled(bins, 0.0);
     final vSum = List<double>.filled(bins, 0.0);
     final xSum = List<double>.filled(bins, 0.0);
     final ySum = List<double>.filled(bins, 0.0);
     var valueSum = 0.0;
     final n = w * h;
+    // One small label buffer at the existing 96px artwork sample size.
+    // Zero means no usable chroma; 1..12 are the measured hue families.
+    final labels = Uint8List(n);
+    var chromaticCount = 0, brightNeutralCount = 0;
 
     for (int i = 0; i < n; i++) {
       final hsv = HSVColor.fromColor(Color.fromARGB(
           255, d.getUint8(i * 4), d.getUint8(i * 4 + 1), d.getUint8(i * 4 + 2)));
       valueSum += hsv.value;
-      // Require visible RGB chroma as well as saturation and value.
-      // Dark tinted shadows and weak color casts are not vivid accents.
       final score = hsv.saturation * hsv.value;
-      if (hsv.saturation < .27 || hsv.value < .32 || score < .20) continue;
-      final bi = (hsv.hue ~/ 30) % bins;
+      if (score < .09 && hsv.value > .72) brightNeutralCount++;
+      // Moderate chroma may be intentional dark blue lettering or ink.
+      // Eligibility below requires either strong color or spatial support.
+      if (hsv.saturation < .23 || hsv.value < .23 || score < .115) continue;
+      final bi = ((hsv.hue + 15) ~/ 30) % bins;
+      labels[i] = bi + 1;
+      chromaticCount++;
       wt[bi] += score;
       counts[bi]++;
+      if (score >= .23 && hsv.value >= .34) strong[bi]++;
       sSum[bi] += hsv.saturation * score;
       vSum[bi] += hsv.value * score;
       final rad = hsv.hue * math.pi / 180;
@@ -125,11 +135,37 @@ class ArtAssets {
       ySum[bi] += math.sin(rad) * score;
     }
 
-    var total = 0.0;
-    for (final x in wt) {
-      total += x;
+    // Spatial support distinguishes actual printed/painted accent regions
+    // from isolated compression artifacts. No extra image decode or
+    // additional work on animation frames.
+    bool neighbor(int label, int index) {
+      final other = labels[index];
+      if (other == 0) return false;
+      final distance = (label - other).abs();
+      return distance <= 1 || distance == bins - 1;
     }
-    if (n == 0 || total < n * 0.02) {
+    for (var i = 0; i < n; i++) {
+      final label = labels[i];
+      if (label == 0) continue;
+      final x = i % w;
+      var support = 0;
+      if (x > 0 && neighbor(label, i - 1)) support++;
+      if (x + 1 < w && neighbor(label, i + 1)) support++;
+      if (i >= w && neighbor(label, i - w)) support++;
+      if (i + w < n && neighbor(label, i + w)) support++;
+      if (support >= 2) coherent[label - 1]++;
+    }
+    bool eligible(int i) {
+      if (counts[i] < 12 || wt[i] <= 0) return false;
+      final vividAccent = strong[i] >= math.max(8, n * .0008) &&
+          coherent[i] >= math.max(10, n * .001);
+      final coherentAccent = coherent[i] >= math.max(35, n * .009) &&
+          wt[i] / counts[i] >= .145 && vSum[i] / wt[i] >= .32;
+      return vividAccent || coherentAccent;
+    }
+    final order = List<int>.generate(bins, (i) => i).where(eligible).toList()
+      ..sort((x, y) => wt[y].compareTo(wt[x]));
+    if (order.isEmpty) {
       // Black and white or very dark art: stay neutral.
       final v = n == 0 ? 0.8 : valueSum / n;
       Color gray(double mul) => HSVColor.fromAHSV(
@@ -152,38 +188,32 @@ class ArtAssets {
       );
     }
 
-    final order = List<int>.generate(bins, (i) => i)
-      ..sort((x, y) => wt[y].compareTo(wt[x]));
-    final first = rep(order[0]);
-    // Select distinct actual accents for both visuals and lighting, even
-    // on covers dominated by a large colored background. No additional
-    // image decode or per-frame processing.
-    // Require a minimum amount of real pixel support and chroma weight,
-    // rather than rejecting accents solely for being small relative to
-    // the dominant hue. Keep neighboring hues from filling every slot.
-    final accents = <HSVColor>[first];
+    final accents = <HSVColor>[rep(order.first)];
+    // Prefer truly distinct colors, including small coherent lettering.
+    // Never require a small accent to compete with the whole background.
     for (final i in order.skip(1)) {
-      if (wt[i] < wt[order[0]] * .025) break;
-      if (counts[i] < math.max(12, n * .005) || wt[i] < n * .0015) continue;
       final candidate = rep(i);
-      if (accents.any((c) => _hueDist(c.hue, candidate.hue) < 35)) continue;
+      if (accents.any((c) => _hueDist(c.hue, candidate.hue) < 40)) continue;
       accents.add(candidate);
       if (accents.length == 3) break;
     }
-    // Prefer widely separated accents first (e.g. yellow, pink and blue).
-    // A warm or cool cover can have distinct adjacent hues instead:
-    // crimson and orange may be just 20 degrees apart. Fill unoccupied
-    // slots from these stronger nearby clusters, not duplicate primary
-    // shades. Require more pixel support for the relaxed separation pass.
+    // Allow neighboring, substantial hue families (e.g. orange and red)
+    // when the cover lacks more distinct colors. Avoid manufacturing a
+    // third hue from a tiny fringe around an existing color.
     if (accents.length < 3) {
       for (final i in order.skip(1)) {
-        if (wt[i] < wt[order[0]] * .025) break;
-        if (counts[i] < math.max(12, n * .005) || wt[i] < n * .0015) continue;
+        if (wt[i] < wt[order.first] * .12) continue;
         final candidate = rep(i);
         if (accents.any((c) => _hueDist(c.hue, candidate.hue) < 16)) continue;
         accents.add(candidate);
         if (accents.length == 3) break;
       }
+    }
+    // A black-and-white design with colored lettering is not monochrome.
+    // Preserve its genuine bright neutral alongside the selected ink.
+    if (accents.length < 3 && chromaticCount < n * .10 &&
+        brightNeutralCount >= n * .12) {
+      accents.add(const HSVColor.fromAHSV(1, 0, 0, 1));
     }
     // Do not invent missing colors. The gradient may reuse the primary
     // hue on genuinely single-color art, but not when accents qualify.
@@ -209,8 +239,9 @@ class ArtAssets {
   }
 
   /// A gentle lift so colors read well on a dark screen. The hue is kept.
-  static Color _vivid(HSVColor c) => c
-      .withSaturation(math.max(c.saturation, 0.45))
-      .withValue(math.max(c.value, 0.8))
-      .toColor();
+  static Color _vivid(HSVColor c) => c.saturation == 0
+      ? c.toColor()
+      : c.withSaturation(math.max(c.saturation, 0.45))
+          .withValue(math.max(c.value, 0.8))
+          .toColor();
 }
