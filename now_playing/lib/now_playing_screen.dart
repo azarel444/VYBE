@@ -4284,28 +4284,39 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         ),
       ]),
     );
-    // Shade starts precisely at the album edge, underneath the visualizer,
-    // and mirrors when the two panels are swapped.
-    final barsPanel = SizedBox(
-      width: w * 0.09,
-      height: h,
-      child: Stack(fit: StackFit.expand, children: [
-        _edgeVisualizerShadow(vertical: true, reversed: swapped),
-        _edgeBars(w * 0.09, leftEdge: !swapped),
-      ]),
-    );
+    // The entire non-artwork panel owns the metadata center. The spectrum
+    // stays at the album seam as an overlay rather than consuming row width.
     final shortSide = math.min(w, h);
+    final barsWidth = w * .09;
+    final infoInset = settings.visualizer
+        ? math.max(shortSide * .055, barsWidth + shortSide * .015)
+        : shortSide * .055;
     final infoPanel = Expanded(
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: shortSide * .055, vertical: shortSide * .05),
-        child: _edgeMetadata(shortSide),
+      child: SizedBox(
+        height: h,
+        child: Stack(fit: StackFit.expand, children: [
+          if (settings.visualizer)
+            Positioned(
+              left: swapped ? null : 0,
+              right: swapped ? 0 : null,
+              top: 0, bottom: 0, width: barsWidth,
+              child: IgnorePointer(child: Stack(fit: StackFit.expand, children: [
+                _edgeVisualizerShadow(vertical: true, reversed: swapped),
+                _edgeBars(barsWidth, leftEdge: !swapped),
+              ])),
+            ),
+          // Equal clearance on both sides keeps long artist/title labels
+          // away from the bars without shifting their horizontal center.
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: infoInset, vertical: shortSide * .05),
+            child: _edgeMetadata(shortSide),
+          ),
+        ]),
       ),
     );
     return Row(
-      children: swapped
-          ? [infoPanel, if (settings.visualizer) barsPanel, artPanel]
-          : [artPanel, if (settings.visualizer) barsPanel, infoPanel],
+      children: swapped ? [infoPanel, artPanel] : [artPanel, infoPanel],
     );
   }
 
