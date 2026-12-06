@@ -46,14 +46,14 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
 
   int get _backgroundChoice {
     if (_fanartTheme) {
-      if (!s.fanartOverride) return 0; // Artist photos first
+      if (!s.fanartOverride) return s.fanartGenreMix ? 3 : 0;
       return s.fanartFallbackSource == 1 ? 2 : 1;
     }
-    return s.backgroundSource == 6 || (s.backgroundSource == 0 && s.fanartMode == 1) ? 0
-        : s.backgroundSource == 0 ? 1 : 2;
+    return s.backgroundSource == 6 || (s.backgroundSource == 0 && s.fanartMode == 1)
+        ? (s.fanartGenreMix ? 3 : 0) : s.backgroundSource == 0 ? 1 : 2;
   }
 
-  bool get _usingFanart => _backgroundChoice == 0;
+  bool get _usingFanart => _backgroundChoice == 0 || _backgroundChoice == 3;
 
   @override
   void initState() {
@@ -73,12 +73,14 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
 
   void _chooseBackground(int choice) {
     s.update(() {
+      final fan = choice == 0 || choice == 3;
+      s.fanartGenreMix = choice == 3;
       if (_fanartTheme) {
-        s.fanartOverride = choice != 0;
-        if (choice != 0) s.fanartFallbackSource = choice == 2 ? 1 : 0;
+        s.fanartOverride = !fan;
+        if (!fan) s.fanartFallbackSource = choice == 2 ? 1 : 0;
       } else {
-        s.backgroundSource = choice == 0 ? 6 : choice == 1 ? 0 : 1;
-        s.fanartMode = choice == 0 ? 1 : 0;
+        s.backgroundSource = fan ? 6 : choice == 1 ? 0 : 1;
+        s.fanartMode = fan ? 1 : 0;
       }
     });
   }
@@ -197,9 +199,13 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
 
   Widget _genreControls() {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _optionRow('Genre fanart', const ['Off', 'Fallback', 'Prefer genre'],
-        s.genreFanartMode, (i) => s.update(() => s.genreFanartMode = i)),
-      if (s.genreFanartMode != 0) ...[
+      if (!s.fanartGenreMix)
+        _optionRow('Genre fanart', const ['Off', 'Fallback', 'Prefer genre'],
+          s.genreFanartMode, (i) => s.update(() => s.genreFanartMode = i)),
+      if (s.fanartGenreMix)
+        const Text('Alternates artist and genre artwork using the fanart rotation interval.',
+          style: TextStyle(fontSize: 12, color: Colors.white60)),
+      if (s.fanartGenreMix || s.genreFanartMode != 0) ...[
         Row(children: [
           const SizedBox(width: 110, child: Text('Genre', style: TextStyle(fontSize: 13))),
           Expanded(child: DropdownButton<int>(
@@ -378,6 +384,7 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                     Expanded(child: Wrap(alignment: WrapAlignment.end,
                       spacing: 6, runSpacing: 0, children: [
                         _sourceChip(0, 'Fanart'),
+                        _sourceChip(3, 'Fanart + Genre'),
                         _sourceChip(1, 'Album'),
                         _sourceChip(2, 'Animated'),
                       ])),

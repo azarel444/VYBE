@@ -117,6 +117,7 @@ class AppSettings extends ChangeNotifier {
   int fanartFallbackSource = 0; // 0 album art, 1 animated scene
   bool fanartOverride = false;
   int genreFanartMode = 1;
+  bool fanartGenreMix = false;
   int genreFanartSelection = 0;
   bool genreFanartRotate = true;
   bool useArtistClearLogo = true; // Per-theme artist-name replacement.
@@ -308,6 +309,7 @@ class AppSettings extends ChangeNotifier {
     'fanartOverride': fanartOverride,
     'fanartCycleSeconds': fanartCycleSeconds,
     'genreFanartMode': genreFanartMode,
+    'fanartGenreMix': fanartGenreMix,
     'genreFanartSelection': genreFanartSelection,
     'genreFanartRotate': genreFanartRotate,
     'useArtistClearLogo': useArtistClearLogo,
@@ -405,6 +407,7 @@ class AppSettings extends ChangeNotifier {
     fanartOverride = flag('fanartOverride', oldFanartSource != 0);
     fanartCycleSeconds = integer('fanartCycleSeconds', 10, 5, 300);
     genreFanartMode = integer('genreFanartMode', 1, 0, 2);
+    fanartGenreMix = flag('fanartGenreMix', false);
     genreFanartSelection = integer('genreFanartSelection', 0, 0, 12);
     genreFanartRotate = flag('genreFanartRotate', true);
     useArtistClearLogo = flag('useArtistClearLogo', true);
@@ -649,6 +652,7 @@ class AppSettings extends ChangeNotifier {
         (fanartThemeSource != 0);
     fanartCycleSeconds = _int(p, 'fanartCycleSeconds', 10, 5, 300);
     genreFanartMode = _int(p, 'genreFanartMode', 1, 0, 2);
+    fanartGenreMix = p.getBool('fanartGenreMix') ?? false;
     genreFanartSelection = _int(p, 'genreFanartSelection', 0, 0, 12);
     genreFanartRotate = p.getBool('genreFanartRotate') ?? true;
     useArtistClearLogo = p.getBool('useArtistClearLogo') ?? true;
@@ -877,6 +881,7 @@ class AppSettings extends ChangeNotifier {
     await p.setBool('fanartOverride', fanartOverride);
     await p.setInt('fanartCycleSeconds', fanartCycleSeconds);
     await p.setInt('genreFanartMode', genreFanartMode);
+    await p.setBool('fanartGenreMix', fanartGenreMix);
     await p.setInt('genreFanartSelection', genreFanartSelection);
     await p.setBool('genreFanartRotate', genreFanartRotate);
     await p.setBool('useArtistClearLogo', useArtistClearLogo);

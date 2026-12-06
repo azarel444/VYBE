@@ -122,10 +122,9 @@ class AmbientLights(private val activity: Activity) {
                         (call.argument<Int>("b") ?: 0).coerceIn(0,255),
                         (call.argument<Int>("brightness") ?: 30).coerceIn(1,100))
                     val segments = call.argument<List<Int>>("segments")
-                    // E1 03 supports 1–20 color entries. Preserve the
-                    // established 20-entry solid command; gradients use
-                    // their actual entry count.
-                    val rgb = if (p == "segment" && segments != null && segments.size in 2..20)
+                    // Restore the established 20-entry E1 03 format for
+                    // every gradient. Never transmit a partial color table.
+                    val rgb = if (p == "segment" && segments?.size == 20)
                         base + segments.map { it and 0xffffff }.toIntArray()
                     else if (p == "symphony")
                         base + intArrayOf((call.argument<Int>("fadeMs") ?: 500).coerceIn(0,5000) / 10)
@@ -174,7 +173,11 @@ class AmbientLights(private val activity: Activity) {
                 main.post {
                     if (scan !== this) return@post
                     val record = result.scanRecord
-                    val name = record?.deviceName ?: runCatching { result.device.name }.getOrNull() ?: ""
+                    val addr = result.device.address
+                    val previous = devices[addr]
+                    val advertised = record?.deviceName.orEmpty()
+                    val cachedName = runCatching { result.device.name }.getOrNull().orEmpty()
+                    val name = advertised.ifBlank { cachedName.ifBlank { previous?.get("name")?.toString().orEmpty() } }
                     val ids = record?.manufacturerSpecificData
                     var vendor = false
                     if (ids != null) for (i in 0 until ids.size())
@@ -185,11 +188,11 @@ class AmbientLights(private val activity: Activity) {
                     val known = vendor || serviceData || record?.serviceUuids?.any { it.uuid == serviceId } == true ||
                         name.startsWith("IOTBT", true) || name.startsWith("LEDnet", true) ||
                         name.startsWith("Controller", true) || name.startsWith("Zengge", true)
-                    val addr = result.device.address
-                    if (known || name.isNotBlank()) devices[addr] = mapOf(
+                    if (known || name.isNotBlank() || previous != null) devices[addr] = mapOf(
                         "address" to addr, "name" to name.ifBlank { "BLE light candidate" },
                         "rssi" to result.rssi, "candidate" to known,
-                        "protocol" to if (name.startsWith("IOTBT", true) || serviceData) "segment" else "symphony"
+                        "protocol" to if (name.startsWith("IOTBT", true) || serviceData ||
+                            previous?.get("protocol") == "segment") "segment" else "symphony"
                     )
                 }
             }
@@ -392,10 +395,9 @@ class AmbientLights(private val activity: Activity) {
         val payload = if (protocol == "segment") {
             // E1 03: 20 sections, one HSV entry per section. With no
             // gradient, preserve the original proven repeated-color packet.
-            val gradient = rgb.size in 6..24
-            val count = if (gradient) rgb.size - 4 else 20
-            val entries = ByteArray(count * 4)
-            for (i in 0 until count) {
+            val gradient = rgb.size == 24
+            val entries = ByteArray(80)
+            for (i in 0 until 20) {
                 val packed = if (gradient) {
                     val c = rgb[4+i]
                     Color.RGBToHSV((c shr 16) and 255, (c shr 8) and 255, c and 255, hsv)
@@ -410,8 +412,7 @@ class AmbientLights(private val activity: Activity) {
                 else v
                 entries[i*4+3] = sectionValue.toByte()
             }
-            // Byte 3 is fixed 0x14; byte 6 is the actual entry count.
-            byteArrayOf(0xe1.toByte(),3,0,20,0,0,count.toByte()) + entries
+            byteArrayOf(0xe1.toByte(),3,0,20,0,0,20) + entries
         } else {
             // 3B A1 native fade, 24-bit big-endian in 10 ms units.
             val fade = rgb.getOrElse(4) { 50 }

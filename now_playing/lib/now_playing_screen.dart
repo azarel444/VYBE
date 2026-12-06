@@ -103,34 +103,106 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   String _loadedGenre = '';
   int _genreRequest = 0;
   Timer? _genreCycleTimer;
+  Timer? _mixedArtTimer;
+  int _mixedArtSeconds = 0;
+  int _mixedGenreIndex = 0;
+  bool _mixedShowGenre = false;
+  String _mixedTrack = '';
+  String _mixedGenre = '';
+
+  bool get _mixedFanart => settings.fanartGenreMix &&
+      (_isGenreTheme ? !settings.fanartOverride :
+        settings.backgroundSource == 6 ||
+        (settings.backgroundSource == 0 && settings.fanartMode == 1));
+
+  void _syncMixedArtRotation() {
+    if (!_mixedFanart || !model.active) {
+      _mixedArtTimer?.cancel();
+      _mixedArtTimer = null;
+      _mixedTrack = '';
+      _mixedGenre = '';
+      _mixedShowGenre = false;
+      return;
+    }
+    final track = '${model.artist}|${model.title}|${model.album}';
+    if (track != _mixedTrack) {
+      _mixedTrack = track;
+      _mixedShowGenre = false;
+      _mixedArtTimer?.cancel();
+      _mixedArtTimer = null;
+    }
+    if (_mixedGenre != _selectedGenre) {
+      _mixedGenre = _selectedGenre;
+      _mixedGenreIndex = 0;
+    }
+    _fanartCycleTimer?.cancel();
+    final seconds = settings.fanartCycleSeconds.clamp(5, 300).toInt();
+    if (_mixedArtTimer?.isActive == true && _mixedArtSeconds == seconds) return;
+    _mixedArtTimer?.cancel();
+    _mixedArtSeconds = seconds;
+    _mixedArtTimer = Timer.periodic(Duration(seconds: seconds), (_) {
+      if (!mounted || !_mixedFanart || !model.active || !model.playing) return;
+      final artistReady = _fanartArtist == model.artist.trim() && _fanartBytes != null;
+      final genreReady = _genreBytes != null && _loadedGenre == _selectedGenre;
+      final wasGenre = identical(_displayFanart, _genreBytes) && genreReady;
+      if (!artistReady && !genreReady) return;
+      final nextGenre = genreReady && (!artistReady || !wasGenre);
+      setState(() {
+        _mixedShowGenre = nextGenre;
+        if (nextGenre) {
+          final count = GenreFanart.count(_selectedGenre);
+          if (count > 1 && settings.genreFanartRotate) {
+            var next = _fanartRandom.nextInt(count - 1);
+            if (next >= _mixedGenreIndex) next++;
+            _mixedGenreIndex = next;
+          }
+        } else if (artistReady && _fanartGallery.length > 1) {
+          var next = _fanartRandom.nextInt(_fanartGallery.length - 1);
+          if (next >= _fanartGalleryIndex) next++;
+          _fanartGalleryIndex = next;
+          _fanartBytes = _fanartGallery[next];
+        }
+      });
+      _loadGenreFanart();
+      final link = VybeLink.instance;
+      if (!nextGenre && !widget.driveHost && link.enabled && link.role == 'sender') {
+        link.sendFanart(_fanartArtist, _fanartBytes);
+      }
+    });
+  }
 
   bool get _isGenreTheme => settings.theme == AppSettings.tCinematic || settings.theme == AppSettings.tEditorial || settings.theme == AppSettings.tCoverflow || settings.theme == AppSettings.tMusicVideo;
   String get _selectedGenre => settings.genreFanartSelection == 0 ? GenreFanart.normalize(model.genre) : GenreFanart.ids[settings.genreFanartSelection - 1];
   Uint8List? get _displayFanart {
     final artist = _fanartArtist == model.artist.trim() ? _fanartBytes : null;
     final allowArtist = !_isGenreTheme || !settings.fanartOverride;
-    final genre = settings.genreFanartMode != 0 && _loadedGenre == _selectedGenre ? _genreBytes : null;
+    final genre = (settings.genreFanartMode != 0 || _mixedFanart) &&
+        _loadedGenre == _selectedGenre ? _genreBytes : null;
     if (!allowArtist) return null;
+    if (_mixedFanart) return _mixedShowGenre ? genre ?? artist : artist ?? genre;
     if (settings.genreFanartMode == 2 && genre != null) return genre;
     return artist ?? genre;
   }
   bool get _displayingGenre => _genreBytes != null && identical(_displayFanart, _genreBytes);
   void _loadGenreFanart() {
-    final enabled = settings.genreFanartMode != 0 && (_isGenreTheme || settings.backgroundSource == 6 || (settings.backgroundSource == 0 && settings.fanartMode == 1)) && (!_isGenreTheme || !settings.fanartOverride);
+    _syncMixedArtRotation();
+    final enabled = (settings.genreFanartMode != 0 || _mixedFanart) && (_isGenreTheme || settings.backgroundSource == 6 || (settings.backgroundSource == 0 && settings.fanartMode == 1)) && (!_isGenreTheme || !settings.fanartOverride);
     final genre = enabled && model.active ? _selectedGenre : '';
     final link = VybeLink.instance;
     // Genre metadata is independent of album-cover lookup and available
     // across themes; resolve once per track while Automatic genre is enabled.
-    final autoGenre = settings.genreFanartMode != 0 &&
+    final autoGenre = (settings.genreFanartMode != 0 || _mixedFanart) &&
         settings.genreFanartSelection == 0 &&
         (enabled || !widget.driveHost || (link.enabled && link.role == 'sender'));
     model.setGenreLookupEnabled(autoGenre);
     if (autoGenre) unawaited(model.resolveGenre());
     model.scheduleGenrePrefetch();
-    if (genre.isNotEmpty && settings.genreFanartRotate && GenreFanart.count(genre) > 1) {
+    if (!_mixedFanart && genre.isNotEmpty && settings.genreFanartRotate && GenreFanart.count(genre) > 1) {
       _genreCycleTimer ??= Timer.periodic(const Duration(seconds: 1), (_) { if (mounted) _loadGenreFanart(); });
     } else { _genreCycleTimer?.cancel(); _genreCycleTimer = null; }
-    final path = GenreFanart.asset(genre, '${model.title}|${model.artist}|${model.album}', model.positionMs, settings.fanartCycleSeconds, settings.genreFanartRotate);
+    final path = _mixedFanart && GenreFanart.ids.contains(genre)
+        ? 'assets/genre_fanart/${genre}_0${_mixedGenreIndex % GenreFanart.count(genre) + 1}.webp'
+        : GenreFanart.asset(genre, '${model.title}|${model.artist}|${model.album}', model.positionMs, settings.fanartCycleSeconds, settings.genreFanartRotate);
     if (path == _genreAsset) return;
     _genreAsset = path;
     final request = ++_genreRequest;
@@ -466,6 +538,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   @override
   void dispose() {
     _genreCycleTimer?.cancel();
+    _mixedArtTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     if (!widget.driveHost) {
       FreezeDiagnostics.snapshot = null;
@@ -1713,6 +1786,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (!widget.driveHost && link.role == 'sender' && _fanartGallery.length > 1) {
       link.registerFanartGallery(_fanartArtist, _fanartGallery);
     }
+    if (_mixedFanart) {
+      _fanartCycleTimer?.cancel();
+      _syncMixedArtRotation();
+      return;
+    }
     final seconds = settings.fanartCycleSeconds.clamp(5, 300);
     if (_fanartCycleTimer?.isActive == true && _activeFanartCycleSeconds == seconds) return;
     _fanartCycleTimer?.cancel();
@@ -2014,6 +2092,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (settings.fxPerformanceMode == 2) return 1.0;
     if (settings.performance || settings.fxPerformanceMode == 1) return .38;
     if (!_autoQualityRequested) return 1.0;
+    // Keep the conservative background resolution on head units through
+    // every track transition; the FX governor can still adapt other effects.
+    if (_headUnitControls || settings.headUnitDevice) return .38;
     return _fxTier == 0 ? .38 : _fxTier == 1 ? .60 : 1.0;
   }
 
@@ -2186,7 +2267,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   int get _photoDecodeWidth {
     final size = MediaQuery.sizeOf(context);
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    return (size.longestSide * dpr * 1.35).round().clamp(720, 2560).toInt();
+    final width = (size.longestSide * dpr * 1.35).round().clamp(720, 2560).toInt();
+    return _limitBackgroundDecode(width);
+  }
+
+  int _limitBackgroundDecode(int width) {
+    if (settings.fxPerformanceMode == 2) return width;
+    if (settings.performance || settings.fxPerformanceMode == 1 ||
+        (_autoQualityRequested && (_headUnitControls || settings.headUnitDevice))) {
+      return math.min(width, 720);
+    }
+    return width;
   }
 
   Widget _albumBackgroundImage(ArtAssets art) {
@@ -2197,7 +2288,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     return Image.memory(
       art.bytes,
       fit: BoxFit.cover,
-      cacheWidth: decodeWidth,
+      cacheWidth: _limitBackgroundDecode(decodeWidth),
       gaplessPlayback: true,
       filterQuality: FilterQuality.high,
     );
@@ -2236,7 +2327,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           opacity: settings.fxBlendOpacity['Background Motion'] ?? 1.0,
           child: fanart);
       }
-      return fanart;
+      return ClipRect(child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 700),
+        layoutBuilder: (current, previous) => Stack(fit: StackFit.expand,
+          children: [...previous, if (current != null) current]),
+        child: SizedBox.expand(
+          key: ValueKey(_displayingGenre ? 'genre:$_genreAsset' :
+              'fanart:$_fanartArtist:$_fanartGalleryIndex'),
+          child: fanart),
+      ));
     }
     final art = model.art;
     final usingVybePlaceholder = art == null || art.flat;
@@ -2390,7 +2489,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         settings.fanartFallbackSource == 0;
     final hasImage = showFanart || useAlbum || useVybePlaceholder;
     final Widget background = showFanart
-        ? Image.memory(fanart, fit: BoxFit.cover,
+        ? Image.memory(fanart, fit: BoxFit.cover, cacheWidth: _photoDecodeWidth,
             alignment: Alignment.topCenter, gaplessPlayback: true)
         : useAlbum
             ? _albumBackgroundImage(art)
@@ -2464,7 +2563,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 sigmaY: showFanart ? 24.0
                     : (settings.cinematicAlbumBlur * 4.0).clamp(0.0, 24.0).toDouble()),
               child: SizedBox.expand(child: showFanart
-                  ? Image.memory(fanart, fit: BoxFit.cover,
+                  ? Image.memory(fanart, fit: BoxFit.cover, cacheWidth: _photoDecodeWidth,
                       alignment: Alignment.topCenter, gaplessPlayback: true)
                   : useAlbum
                       ? _albumBackgroundImage(art!)
@@ -4290,9 +4389,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // stays at the album seam as an overlay rather than consuming row width.
     final shortSide = math.min(w, h);
     final barsWidth = w * .09;
-    final infoInset = settings.visualizer
-        ? math.max(shortSide * .055, barsWidth + shortSide * .015)
-        : shortSide * .055;
+    // Symmetric normal padding, not the entire visualizer width twice.
+    // The seam visualizer is an overlay; let the artist use the full panel.
+    final infoInset = shortSide * .055;
     final infoPanel = Expanded(
       child: SizedBox(
         height: h,
@@ -7094,10 +7193,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         return Align(alignment: a, child: FittedBox(
           fit: BoxFit.scaleDown,
           child: SizedBox(width: layoutWidth,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              for (final line in lines) Align(
-                alignment: a, child: lineWidget(line)),
-            ]),
+            child: _compactRiotLines(lines, fontSize, a, lineWidget),
           ),
         ));
       }

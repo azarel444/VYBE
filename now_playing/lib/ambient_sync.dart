@@ -106,7 +106,13 @@ class AmbientSync {
           slot:(p.getInt('ambient.paletteSlot') ?? 0).clamp(0,2).toInt());
       }
     } catch (_) {}
+    for (final z in zones) {
+      // IOTBT362 is the verified segment controller in this installation.
+      if (z.name.trim().toUpperCase() == 'IOTBT362') z.protocol='segment';
+      z.sections=20;
+    }
     _loaded = true;
+    await save();
     _updateRetry();
     _schedule();
   }
@@ -153,7 +159,9 @@ class AmbientSync {
     _stopMotion();
     try {
       await call('removeZone',{'zone':z.id});
-      z.address=address; z.name=name; z.protocol=protocol;
+      z.address=address; z.name=name;
+      z.protocol=name.trim().toUpperCase()=='IOTBT362'?'segment':protocol;
+      z.sections=20;
       _last.remove(z.id);
       await save();
       await connect(z);
@@ -178,12 +186,39 @@ class AmbientSync {
     await save();
   }
   Future<void> removeZone(AmbientZone z) async {
-    _target.remove(z.id); _origin.remove(z.id); _last.remove(z.id); _started.remove(z.id);
-    await call('removeZone',{'zone':z.id});
-    if (zones.length==1) { z.address=''; z.name=''; }
-    else { zones.remove(z); }
-    await save();
-    _updateRetry();
+    _configuring=true;
+    _stopMotion();
+    try {
+      z.enabled=false;
+      _last.remove(z.id);
+      if (zones.length==1) { zones[0]=AmbientZone(0); }
+      else { zones.remove(z); }
+      await call('removeZone',{'zone':z.id});
+      await save();
+    } finally {
+      _configuring=false;
+      _updateRetry();
+      _schedule();
+    }
+  }
+  Future<void> resetConnections() async {
+    _configuring=true;
+    _stopMotion();
+    try {
+      enabled=false;
+      for(final z in zones) { z.enabled=false; }
+      zones..clear()..add(AmbientZone(0));
+      _last.clear();
+      await call('disconnectAll');
+      final p=await SharedPreferences.getInstance();
+      for(final key in ['ambient.address','ambient.name','ambient.protocol','ambient.paletteSlot']) {
+        await p.remove(key);
+      }
+      await save();
+    } finally {
+      _configuring=false;
+      _updateRetry();
+    }
   }
   Future<void> setZoneEnabled(AmbientZone z,bool value) async {
     z.enabled=value;
@@ -283,29 +318,7 @@ class AmbientSync {
   Color _blend(Color from,Color to,double t) {
     if(t<=0)return from;
     if(t>=1)return to;
-    final mixed=Color.lerp(from,to,t)!;
-    // RGB mixing can add white even when both source colors are fully
-    // saturated. Above the original-saturation position progressively
-    // remove only that additional neutral component. Never rotate hue
-    // through unrelated colors. Deliberately neutral endpoints retain
-    // their neutral contribution.
-    if(saturation<=.5)return mixed;
-    final first=HSVColor.fromColor(from),last=HSVColor.fromColor(to);
-    final hsv=HSVColor.fromColor(mixed);
-    final requested=first.saturation+(last.saturation-first.saturation)*t;
-    final excess=(requested-hsv.saturation).clamp(0.0,1.0).toDouble();
-    if(excess<=.001 || requested<=.001)return mixed;
-    final strength=(saturation-.5)*2;
-    final target=(hsv.saturation+excess*strength).clamp(0.0,1.0).toDouble();
-    // When complementary colors cancel, a vivid transition dims toward
-    // black instead of turning into a white/gray flash. Avoid amplifying
-    // near-zero chroma or inventing a hue at the midpoint.
-    if(hsv.saturation<=.001) {
-      final level=(hsv.value*(1-strength)).clamp(0.0,1.0).toDouble();
-      return hsv.withValue(level).toColor();
-    }
-    final value=(hsv.value*hsv.saturation/target).clamp(0.0,1.0).toDouble();
-    return hsv.withSaturation(target).withValue(value).toColor();
+    return Color.lerp(from,to,t)!;
   }
 
   List<Color>? gradient(AmbientZone z) {
@@ -317,10 +330,10 @@ class AmbientSync {
       _adjust(palette[(z.slot+1)%3]),
       if(z.style=='three')_adjust(palette[(z.slot+2)%3]),
     ];
-    // Native color entries are variable length; automatic sends exactly
-    // the requested palette stops, rather than assuming 20 visible sections.
-    final count=z.sections==0?stops.length:z.sections;
-    final middle=count~/2;
+    // Restore the full-width fixed 20-entry packet. The native controller
+    // must never retain stale sections from a short packet.
+    const count=20;
+    const middle=10;
     final colors=List<Color>.generate(count,(i){
       if(stops.length==2)return _blend(stops[0],stops[1],i/(count-1));
       // Preserve the exact middle palette color even for even counts.
@@ -349,21 +362,24 @@ class AmbientSync {
     if(z.protocol!='segment')return;
     enabled=false; _stopMotion(); _updateRetry(); _last.clear();
     await save();
-    // Three exact native entries, independent of the current song,
-    // saturation, gradient setting or transition.
-    const sections=[Color(0xffff0000),Color(0xff00ff00),Color(0xff0000ff)];
+    // Explicit full-strip RGB test: seven red, six green, seven blue.
+    // No interpolation or palette extraction in this diagnostic.
+    final sections=List<Color>.generate(20,(i)=>i<7?Colors.red:
+      i<13?const Color(0xff00ff00):Colors.blue,growable:false);
     await _write(z,_Output(sections.first,brightness,sections),manual:true);
   }
 
   Future<void> _write(AmbientZone z,_Output o,{bool manual=false}) async {
     if (_sending.contains(z.id) || z.address.isEmpty) return;
     _sending.add(z.id);
+    final address=z.address, protocol=z.protocol;
     try {
       final s=await call('color',{'zone':z.id,'address':z.address,'protocol':z.protocol,
         'r':o.color.red,'g':o.color.green,'b':o.color.blue,'brightness':o.level,'manual':manual,
         if(o.segments!=null)'segments':o.segments!.map((c)=>c.value & 0xffffff).toList(),
         if(z.protocol=='symphony' && !manual)'fadeMs':fadeMs});
-      if (zones.contains(z) && s['accepted']==true) {
+      if (zones.contains(z) && z.address==address && z.protocol==protocol &&
+          z.enabled && s['accepted']==true) {
         _last[z.id]=o;
       } else {
         _last.remove(z.id);
@@ -421,8 +437,13 @@ class AmbientSync {
         },growable:false);
       final o=t>=1?to:_Output(sections?.first??_blend(from.color,to.color,eased),
         (from.level+(to.level-from.level)*eased).round(),sections);
-      if(!o.same(_last[z.id])) unawaited(_write(z,o));
-      if(t>=1) { _target.remove(z.id); _origin.remove(z.id); _started.remove(z.id); }
+      if(!o.same(_last[z.id])) {
+        // Keep the final target pending until accepted, rather than losing
+        // it when an intermediate write is still in progress.
+        unawaited(_write(z,o));
+      } else if(t>=1) {
+        _target.remove(z.id); _origin.remove(z.id); _started.remove(z.id);
+      }
     }
     if(_target.isNotEmpty) {
       _fade ??= Timer.periodic(const Duration(milliseconds:200),(_)=>_step());
@@ -550,6 +571,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
             if(z.address.isNotEmpty)OutlinedButton(onPressed:busy?null:()=>run(()async{await sync.setZoneEnabled(z,false);}),child:const Text('Disconnect zone')),
             TextButton(onPressed:report,child:const Text('Bluetooth diagnostics')),
             TextButton(onPressed:busy?null:()=>run(()async{await sync.removeZone(z);selected=sync.zones.first.id;states.remove(z.id);}),child:const Text('Forget controller / zone')),
+            TextButton(onPressed:busy?null:()=>run(()async{await sync.resetConnections();selected=sync.zones.first.id;states.clear();}),child:const Text('Reset all lighting connections')),
           ]),
           for(final d in devices)ListTile(
             leading:Icon(d['candidate']==true?Icons.lightbulb_outline:Icons.bluetooth),
@@ -564,6 +586,10 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
           ],
           ],
           if(widget.customize && z.address.isNotEmpty)...[
+            Wrap(spacing:8,children:[
+              OutlinedButton(onPressed:busy?null:()=>run(()=>sync.setZoneEnabled(z,false)),child:const Text('Disconnect')),
+              TextButton(onPressed:busy?null:()=>run(()async{await sync.removeZone(z);selected=sync.zones.first.id;states.remove(z.id);}),child:const Text('Forget device')),
+            ]),
             picker<int>('Zone palette color',z.slot,const [
               DropdownMenuItem(value:0,child:Text('Primary')),
               DropdownMenuItem(value:1,child:Text('Secondary')),
@@ -575,12 +601,8 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
                 DropdownMenuItem(value:'two',child:Text('Two-color gradient')),
                 DropdownMenuItem(value:'three',child:Text('Three-color gradient')),
               ],(v)=>changed(()=>z.style=v)),
-              if(z.style!='solid')picker<int>('Gradient color entries',z.sections,const [
-                DropdownMenuItem(value:0,child:Text('Automatic (2 or 3 exact colors)')),
-                DropdownMenuItem(value:5,child:Text('5 blended entries')),
-                DropdownMenuItem(value:9,child:Text('9 blended entries')),
-                DropdownMenuItem(value:20,child:Text('20 blended entries')),
-              ],(v)=>changed(()=>z.sections=v)),
+              if(z.style!='solid')
+                const Text('Full-strip gradient (20 color entries).'),
               if(z.style!='solid')SwitchListTile(title:const Text('Reverse gradient direction'),
                 value:z.reversed,onChanged:busy?null:(v)=>changed(()=>z.reversed=v)),
               if(sync.source=='fixed' && z.style!='solid')
@@ -599,7 +621,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
                   child:Text(entry.key)),
               if(z.protocol=='segment')
                 OutlinedButton(onPressed:busy||state['ready']!=true?null:()=>run(()=>sync.testGradient(z)),
-                  child:const Text('Test 3 RGB colors')),
+                  child:const Text('Test full-strip RGB')),
             ]),
           ],
           if(!widget.customize)

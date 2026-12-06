@@ -487,9 +487,15 @@ class VybeLink extends ChangeNotifier {
       if (epoch != _directEpoch || role != 'receiver') return;
       directSearchActive = false;
       if (_socket == null && !_directPairingInProgress && !_directGroupConnected) {
-        status = directPeers.isEmpty && directRawPeers.isEmpty
-            ? 'No phones found; scan again or try system devices'
-            : 'Select a phone from the list';
+        status = _canResumeSavedDirect
+            ? 'Waiting for saved phone; automatic discovery continues'
+            : directPeers.isEmpty && directRawPeers.isEmpty
+                ? 'No phones found; scan again or try system devices'
+                : 'Select a phone from the list';
+        if (_canResumeSavedDirect) {
+          _trySavedDirectPeer();
+          if (!_directPairingInProgress) _resumeSavedDirect(immediately: true);
+        }
       }
       notifyListeners();
     });
@@ -632,8 +638,22 @@ class VybeLink extends ChangeNotifier {
         } else {
           await _dialPhoneDirect();
         }
-      } else if (!_directPairingInProgress && !directRawScan && !directSearchActive) {
-        await _startDirectNetwork();
+      } else {
+        if (role == 'receiver' && !_directPairingInProgress && !directRawScan) {
+          _trySavedDirectPeer();
+        }
+        // A failed Android negotiation must not keep recovery locked forever.
+        if (autoConnect && _directPairingInProgress && _directPairingStartedMs > 0 &&
+            now - _directPairingStartedMs > 35000) {
+          _directPairingInProgress = false;
+          _directPairingStartedMs = 0;
+          directSearchActive = false;
+          _directSearchTimer?.cancel();
+          try { await _direct.invokeMethod<bool>('cancelAuto'); } catch (_) {}
+        }
+        if (!_directPairingInProgress && !directRawScan && !directSearchActive) {
+          await _startDirectNetwork();
+        }
       }
     } catch (error) {
       directStatus = 'Wi-Fi Direct recovery: $error';
@@ -811,7 +831,7 @@ class VybeLink extends ChangeNotifier {
             break;
           case 'state':
             final radioEnabled = data['enabled'] == true;
-            final wasDisabled = _directRadioEnabled == false;
+            final wasDisabled = _directRadioEnabled != true;
             _directRadioEnabled = radioEnabled;
             if (!radioEnabled) {
               _directGroupConnected = false;
@@ -1567,7 +1587,9 @@ class VybeLink extends ChangeNotifier {
     _resumeSavedDirect(immediately: true);
     _directRecoveryTimer?.cancel();
     _directRecoveryTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (enabled && _directPreferred && _directRequested && !_directResetInProgress && _socket == null && _directAuthorized()) {
+      if (_canResumeSavedDirect && _socket == null) {
+        _resumeSavedDirect();
+      } else if (enabled && _directPreferred && _directRequested && !_directResetInProgress && _socket == null && _directAuthorized()) {
         unawaited(_recoverDirect());
       }
     });
@@ -1601,6 +1623,16 @@ class VybeLink extends ChangeNotifier {
       // Keep UDP pairing discoverable even if it failed after TCP binding.
       if (role == 'receiver' && _server != null && _responder == null) {
         unawaited(_ensureResponder());
+      }
+      if (_canResumeSavedDirect && _socket == null) {
+        _directRequested = true;
+        if (role == 'receiver' && _server == null && !_connecting) {
+          unawaited(connect());
+        }
+        if (_directGroupConnected || role == 'sender' || _server != null) {
+          _resumeSavedDirect();
+        }
+        return;
       }
       if (_connecting || _retry?.isActive == true) return;
       if (_directPreferred && _directRequested) {
