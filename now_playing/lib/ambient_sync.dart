@@ -283,7 +283,29 @@ class AmbientSync {
   Color _blend(Color from,Color to,double t) {
     if(t<=0)return from;
     if(t>=1)return to;
-    return Color.lerp(from,to,t)!;
+    final mixed=Color.lerp(from,to,t)!;
+    // RGB mixing can add white even when both source colors are fully
+    // saturated. Above the original-saturation position progressively
+    // remove only that additional neutral component. Never rotate hue
+    // through unrelated colors. Deliberately neutral endpoints retain
+    // their neutral contribution.
+    if(saturation<=.5)return mixed;
+    final first=HSVColor.fromColor(from),last=HSVColor.fromColor(to);
+    final hsv=HSVColor.fromColor(mixed);
+    final requested=first.saturation+(last.saturation-first.saturation)*t;
+    final excess=(requested-hsv.saturation).clamp(0.0,1.0).toDouble();
+    if(excess<=.001 || requested<=.001)return mixed;
+    final strength=(saturation-.5)*2;
+    final target=(hsv.saturation+excess*strength).clamp(0.0,1.0).toDouble();
+    // When complementary colors cancel, a vivid transition dims toward
+    // black instead of turning into a white/gray flash. Avoid amplifying
+    // near-zero chroma or inventing a hue at the midpoint.
+    if(hsv.saturation<=.001) {
+      final level=(hsv.value*(1-strength)).clamp(0.0,1.0).toDouble();
+      return hsv.withValue(level).toColor();
+    }
+    final value=(hsv.value*hsv.saturation/target).clamp(0.0,1.0).toDouble();
+    return hsv.withSaturation(target).withValue(value).toColor();
   }
 
   List<Color>? gradient(AmbientZone z) {
@@ -596,7 +618,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
           ]),
           slider('Brightness: ${sync.brightness}%',sync.brightness.toDouble(),5,100,(v)=>sync.brightness=v.round()),
           slider('Saturation: ${(sync.saturation*100).round()}%',sync.saturation,0,1,(v)=>sync.saturation=v),
-          const Text('50% = original palette saturation • 100% = fully saturated hue • 0% = white.'),
+          const Text('50% = original palette saturation • 100% = vivid colors, without added white in blends • 0% = white.'),
           slider('Track color fade: ${sync.fadeMs==0?"Instant":"${(sync.fadeMs/1000).toStringAsFixed(1)} seconds"}',
             sync.fadeMs.toDouble(),0,5000,(v)=>sync.fadeMs=(v/100).round()*100),
           const Text('Gradients crossfade together when the track changes. Longer fades make changes more gradual.'),

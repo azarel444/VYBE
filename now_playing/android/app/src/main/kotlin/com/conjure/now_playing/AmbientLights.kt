@@ -46,6 +46,8 @@ class AmbientLights(private val activity: Activity) {
     private var pending: IntArray? = null
     private var busy = false
     private var lastSent: IntArray? = null
+    private var lastColorPacket: ByteArray? = null
+    private var lastColorResult = "No color write yet"
     private var lastAttempt = -20000L
     private var closed = false
     private var reconnectPending = false
@@ -63,7 +65,26 @@ class AmbientLights(private val activity: Activity) {
     private fun status(): Map<String, Any> = mapOf(
         "state" to state, "detail" to detail, "ready" to ready,
         "scanning" to (scan != null), "address" to address, "mtu" to mtu,
-        "devices" to devices.values.toList(), "discoveryReport" to discoveryReport
+        "devices" to devices.values.toList(), "discoveryReport" to (
+            discoveryReport + "\nLatest color write: " + lastColorResult +
+                (lastColorPacket?.let { packet ->
+                    "\nLatest color packet: " + packet.joinToString(" ") { "%02X".format(it.toInt() and 255) } +
+                        if (packet.size >= 15 && (packet[8].toInt() and 255) == 0xe1 &&
+                            (packet[9].toInt() and 255) == 3) {
+                            val count = packet[14].toInt() and 255
+                            "\nHSV entries (" + count + "): " +
+                                (0 until count).mapNotNull { index ->
+                                    val i = 15 + index * 4
+                                    if (i + 3 >= packet.size) null else {
+                                        val hs = ((packet[i+1].toInt() and 255) shl 8) or
+                                            (packet[i+2].toInt() and 255)
+                                        "H=" + (hs shr 7) + " S=" + (hs and 127) +
+                                            " V=" + (packet[i+3].toInt() and 255)
+                                    }
+                                }.joinToString(" | ")
+                        } else ""
+                } ?: "")
+        )
     )
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
@@ -199,6 +220,7 @@ class AmbientLights(private val activity: Activity) {
 
     private fun fail(connection: BluetoothGatt, message: String) {
         if (gatt !== connection) return
+        lastColorResult = message
         val oldAddress = address
         disconnect()
         address = oldAddress
@@ -324,6 +346,7 @@ class AmbientLights(private val activity: Activity) {
             main.post {
                 if (gatt !== g || c.uuid != writeId || !busy) return@post
                 busy = false
+                lastColorResult = "GATT write callback status=$status"
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     fail(g, "Color write failed: $status")
                 } else {
@@ -401,6 +424,8 @@ class AmbientLights(private val activity: Activity) {
         if (lastSent?.contentEquals(rgb) == true) { pending = null; return }
         pending = null
         val bytes = packet(rgb)
+        lastColorPacket = bytes
+        lastColorResult = "Submitted to GATT; awaiting callback"
         if (bytes.size > mtu - 3) { fail(g, "Color packet exceeds MTU"); return }
         c.writeType = if (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
             BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
