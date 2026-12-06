@@ -431,7 +431,8 @@ class AmbientSync {
 }
 
 class AmbientSyncPage extends StatefulWidget {
-  const AmbientSyncPage({super.key});
+  final bool customize;
+  const AmbientSyncPage({super.key, this.customize = false});
   @override
   State<AmbientSyncPage> createState()=>_AmbientSyncPageState();
 }
@@ -447,13 +448,25 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(sync.load().then((_) { if(mounted) {setState((){});_refresh();} }));
-    timer=Timer.periodic(const Duration(seconds:1),(_)=>_refresh());
+    unawaited(sync.load().then((_) {
+      if (mounted) {
+        setState(() {});
+        if (!widget.customize) _refresh();
+      }
+    }));
+    timer=Timer.periodic(const Duration(seconds:1),(_) {
+      if (widget.customize) {
+        // Preview only: no connection status requests while customizing.
+        if (mounted && !busy) setState(() {});
+      } else {
+        _refresh();
+      }
+    });
   }
   @override
   void dispose(){timer?.cancel();super.dispose();}
   Future<void> _refresh() async {
-    if(busy || refreshing) return;
+    if(widget.customize || busy || refreshing) return;
     refreshing=true;
     try {
       final result=await sync.status(zone);
@@ -504,23 +517,28 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
         return ac!=bc?bc.compareTo(ac):(b['rssi'] as int).compareTo(a['rssi'] as int);});
     return Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:820),
       child:ListView(padding:const EdgeInsets.all(18),children:[
-        const Text('Ambient Sync',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
-        const Text('Coordinate physical lighting with VYBE. Configure while parked; no flashing effects.'),
+        if(!widget.customize)...[
+          const Text('Ambient Sync',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
+          const Text('Coordinate physical lighting with VYBE. Configure while parked; no flashing effects.'),
+        ],
         SwitchListTile(title:const Text('Enable Ambient Sync'),value:sync.enabled,
           onChanged:busy?null:(v)=>run(()=>sync.setEnabled(v))),
         if(error.isNotEmpty)Text(error,style:const TextStyle(color:Colors.orange)),
-        const Text('Lights connect directly to this device. When using VYBE Connect, enable Ambient Sync on whichever device is paired to the lights.'),
+        if(!widget.customize)...[
+          const Text('Lights connect directly to this device. When using VYBE Connect, enable Ambient Sync on whichever device is paired to the lights.'),
           const Divider(),
           const Text('Lighting zones',style:TextStyle(fontSize:18,fontWeight:FontWeight.w600)),
           const Text('Assign one Bluetooth controller per zone, up to four. Close other lighting apps before connecting.'),
+        ]else const Text('Lighting zones',style:TextStyle(fontSize:18,fontWeight:FontWeight.w600)),
           Wrap(spacing:8,runSpacing:8,children:[
             for(final item in sync.zones)ChoiceChip(label:Text('Zone ${item.id+1}${item.name.isEmpty?"":" • ${item.name}"}'),
               selected:z.id==item.id,onSelected:busy?null:(_){setState(()=>selected=item.id);_refresh();}),
-            if(sync.zones.length<4)OutlinedButton.icon(onPressed:busy?null:()=>run(sync.addZone),
+            if(!widget.customize && sync.zones.length<4)OutlinedButton.icon(onPressed:busy?null:()=>run(sync.addZone),
               icon:const Icon(Icons.add),label:const Text('Add zone')),
           ]),
           SwitchListTile(title:Text('Zone ${z.id+1} enabled'),value:z.enabled,
             onChanged:busy?null:(v)=>run(()=>sync.setZoneEnabled(z,v))),
+          if(!widget.customize)...[
           Text(z.address.isEmpty?'No controller selected':'${z.name} • ${z.address}'),
           Text(state['state']?.toString()??'Disconnected',style:const TextStyle(fontSize:17)),
           Text(state['detail']?.toString()??''),
@@ -543,6 +561,9 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
               DropdownMenuItem(value:'symphony',child:Text('Zengge Symphony (3B A1)')),
               DropdownMenuItem(value:'segment',child:Text('IOTBT Segment (E1 03)')),
             ],(v)=>run(()=>sync.select(z,z.address,z.name,v))),
+          ],
+          ],
+          if(widget.customize && z.address.isNotEmpty)...[
             picker<int>('Zone palette color',z.slot,const [
               DropdownMenuItem(value:0,child:Text('Primary')),
               DropdownMenuItem(value:1,child:Text('Secondary')),
@@ -565,6 +586,8 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
               if(sync.source=='fixed' && z.style!='solid')
                 const Text('Fixed color uses solid lighting. Select Waveform, Album or VYBE Palette for gradients.'),
             ]else const Text('Gradients require an addressable IOTBT Segment controller.'),
+          ],
+          if(!widget.customize && z.address.isNotEmpty)...[
             const Text('Manual RGB tests pause automatic output.'),
             Wrap(spacing:10,runSpacing:8,children:[
               for(final entry in const [MapEntry('Red',Color(0xFFFF0000)),
@@ -579,6 +602,10 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
                   child:const Text('Test 3 RGB colors')),
             ]),
           ],
+          if(!widget.customize)
+            const Padding(padding:EdgeInsets.symmetric(vertical:16),
+              child:Text('Use Ambient Sync in the floating playback controls to customize color, gradients, brightness, saturation and fades.')),
+          if(widget.customize)...[
           const Divider(),
           const Text('Lighting appearance',style:TextStyle(fontSize:18,fontWeight:FontWeight.w600)),
           picker<String>('Color source',sync.source,const [
@@ -625,6 +652,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
           SwitchListTile(title:const Text('Dim with VYBE night mode'),value:sync.nightDim,onChanged:busy?null:(v)=>changed(()=>sync.nightDim=v)),
           if(sync.nightDim)slider('Night brightness: ${sync.nightPercent}% of selected level',sync.nightPercent.toDouble(),10,100,(v)=>sync.nightPercent=v.round()),
           const Text('Music palette modes hold the last color when paused. VYBE Palette and Fixed Color can run without playback. Saved controllers reconnect automatically while enabled and active.'),
+          ],
       ]),
     ));
   }

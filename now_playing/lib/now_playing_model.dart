@@ -70,7 +70,7 @@ class NowPlayingModel extends ChangeNotifier {
   final Map<String, String> _genreCache = {};
 
   Future<void> resolveGenre() async {
-    if (_disposed || _linkReceiverActive || !active || isSpotifyAdvertisement || !artLookupEnabled || genreSource == 'Artist catalog' || title.trim().isEmpty || artist.trim().isEmpty || _trackKey.isEmpty) return;
+    if (_disposed || _linkReceiverActive || !active || isSpotifyAdvertisement || !artLookupEnabled || (genreSource == 'Artist catalog' || genreSource == 'Player tag') || title.trim().isEmpty || artist.trim().isEmpty || _trackKey.isEmpty) return;
     if (_genreLookupTrack == _trackKey && (_genreLookupRunning || (_genreLookupRetry?.isAfter(DateTime.now()) ?? false))) return;
     final key = _trackKey;
     _genreLookupTrack = key;
@@ -89,7 +89,7 @@ class NowPlayingModel extends ChangeNotifier {
       _genreCache[key] = result;
       if (_genreCache.length > 200) _genreCache.remove(_genreCache.keys.first);
     }
-    if (_trackKey != key || _linkReceiverActive) return;
+    if (_trackKey != key || _linkReceiverActive || genreSource == 'Player tag') return;
     if (result.isNotEmpty) {
       genre = result;
       genreSource = 'Artist catalog';
@@ -1549,7 +1549,7 @@ class NowPlayingModel extends ChangeNotifier {
     if (changed) {
       genre = suppliedGenre;
       genreSource = GenreFanart.normalize(suppliedGenre).isNotEmpty ? 'Player tag' : '';
-    } else if (genreSource != 'Artist catalog' && GenreFanart.normalize(suppliedGenre).isNotEmpty) {
+    } else if (GenreFanart.normalize(suppliedGenre).isNotEmpty) {
       genre = suppliedGenre;
       genreSource = 'Player tag';
     }

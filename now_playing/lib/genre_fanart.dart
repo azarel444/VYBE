@@ -39,8 +39,11 @@ class GenreFanart {
   static String _key(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
   static final Map<String, Future<String>> _pending = {};
   static final Map<String, DateTime> _retryAfter = {};
+  // Genre cache belongs to a MusicBrainz identity, not a display name.
   static final Map<String, String> _artistCache = {};
-  static final _join = RegExp(r'\s+(?:feat(?:uring)?\.?|ft\.?|with|&|and|\+|x|vs\.?)\s+', caseSensitive: false);
+  static final Map<String, String> _identityCache = {};
+  static bool _validId(String id) =>
+      RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}
 
   static String _quoted(String value) =>
       '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
@@ -91,33 +94,117 @@ class GenreFanart {
         a['type'] != 'Search hint' && _key(a['name']?.toString() ?? '') == wanted);
   }
 
-  static Future<String> _lookupArtist(String name) async {
-    final result = await _json('/ws/2/artist/', {'query': 'artist:' + _quoted(name), 'limit': '15'});
-    final artists = result?['artists'];
-    if (artists is! List) return '';
-    final matches = artists.whereType<Map>().where((a) => _matchesArtist(a, name)).toList();
-    // Refuse ambiguous names with different recognized genres.
-    final found = <String>{};
-    for (final match in matches.take(3)) {
-      var genre = '';
-      {
-        final id = match['id']?.toString() ?? '';
-        if (RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id)) {
-          final full = await _json('/ws/2/artist/' + id, {'inc': 'genres+tags'});
-          if (full != null) genre = _genreFrom(full);
-        }
-      }
-      if (genre.isEmpty) genre = _genreFrom(match);
-      if (genre.isNotEmpty) found.add(genre);
+  // An album identity is reusable across tracks only when the recording
+  // actually names the supplied release. Never cache a bare ambiguous name.
+  static bool _knownAlbum(String album) => _key(album).isNotEmpty &&
+      !const ['unknown', 'unknownalbum', 'albumunknown', 'na', 'none', 'null',
+        'notavailable'].contains(_key(album));
+
+  static String _cleanRecording(String title) => title.replaceAll(
+      RegExp(r'\s*[\(\[][^\)\]]*(?:remaster(?:ed)?|official(?: music)? video|lyric video|radio edit|visualizer)[^\)\]]*[\)\]]',
+          caseSensitive: false), '').trim();
+
+  static Set<String> _recordingArtists(Map item, String name) {
+    final credit = item['artist-credit'];
+    final result = <String>{};
+    if (credit is! List) return result;
+    for (final entry in credit.whereType<Map>()) {
+      final artist = entry['artist'];
+      if (artist is! Map) continue;
+      if (!_matchesArtist(artist, name) &&
+          _key(entry['name']?.toString() ?? '') != _key(name)) continue;
+      final id = artist['id']?.toString() ?? '';
+      if (_validId(id)) result.add(id);
     }
-    return found.length == 1 ? found.first : '';
+    return result;
   }
 
-  static Future<String> _cachedArtist(String name) async {
-    final key = _key(name);
-    if (key.isEmpty) return '';
-    final cached = _artistCache[key];
-    if (cached != null) return cached;
+  static Future<String> _genreForId(String id, SharedPreferences? prefs) async {
+    if (!_validId(id)) return '';
+    final cached = _artistCache[id] ??
+        prefs?.getString('vybe_genre_mbid_v4_' + id) ?? '';
+    if (ids.contains(cached)) return cached;
+    final full = await _json('/ws/2/artist/' + id, {'inc': 'genres+tags'});
+    final genre = full == null ? '' : _genreFrom(full);
+    if (genre.isNotEmpty) {
+      if (_artistCache.length >= 300) _artistCache.remove(_artistCache.keys.first);
+      _artistCache[id] = genre;
+      try { await prefs?.setString('vybe_genre_mbid_v4_' + id, genre); } catch (_) {}
+    }
+    return genre;
+  }
+
+  static String _storedIdentity(String key, SharedPreferences? prefs) =>
+      _identityCache[key] ?? prefs?.getString('vybe_genre_identity_v4_' + key) ?? '';
+
+  static Future<void> _rememberIdentity(String key, String id, SharedPreferences? prefs) async {
+    if (_identityCache.length >= 300) _identityCache.remove(_identityCache.keys.first);
+    _identityCache[key] = id;
+    try { await prefs?.setString('vybe_genre_identity_v4_' + key, id); } catch (_) {}
+  }
+
+  static Future<String> _resolve(String name, String title, String album,
+      SharedPreferences? prefs) async {
+    final trackKey = _identityKey(name, album, title);
+    final albumKey = _identityKey(name, album, '');
+    final knownAlbum = _knownAlbum(album);
+    final storedTrack = _storedIdentity(trackKey, prefs);
+    if (_validId(storedTrack)) return _genreForId(storedTrack, prefs);
+    final storedAlbum = knownAlbum ? _storedIdentity(albumKey, prefs) : '';
+    if (_validId(storedAlbum)) return _genreForId(storedAlbum, prefs);
+
+    final cleanTitle = _cleanRecording(title);
+    final exact = <String>{}, albumMatches = <String>{};
+    if (cleanTitle.isNotEmpty) {
+      final result = await _json('/ws/2/recording/', {
+        'query': 'recording:' + _quoted(cleanTitle) + ' AND artist:' + _quoted(name),
+        'limit': '50',
+      });
+      final recordings = result?['recordings'];
+      if (recordings is List) {
+        for (final item in recordings.whereType<Map>()) {
+          if (_key(_cleanRecording(item['title']?.toString() ?? '')) != _key(cleanTitle)) continue;
+          final matches = _recordingArtists(item, name);
+          if (matches.isEmpty) continue;
+          exact.addAll(matches);
+          final releases = item['releases'];
+          if (knownAlbum && releases is List && releases.whereType<Map>().any((release) =>
+              _key(release['title']?.toString() ?? '') == _key(album))) {
+            albumMatches.addAll(matches);
+          }
+        }
+        // Incomplete result pages cannot prove uniqueness. An exact album
+        // match can still establish the identity when no other match exists.
+        final complete = ((result?['count'] as num?) ?? recordings.length) <= recordings.length;
+        final candidates = albumMatches.isNotEmpty ? albumMatches : exact;
+        if (candidates.length > 1) return '';
+        if (candidates.length == 1 && (complete || albumMatches.isNotEmpty)) {
+          final id = candidates.first;
+          await _rememberIdentity(trackKey, id, prefs);
+          if (albumMatches.length == 1) await _rememberIdentity(albumKey, id, prefs);
+          return _genreForId(id, prefs);
+        }
+        if (exact.isNotEmpty) return '';
+      }
+    }
+    // Artist-only fallback is safe only for a unique exact catalog identity.
+    // Unknown/untagged duplicate artists still count as ambiguous.
+    final result = await _json('/ws/2/artist/', {
+      'query': 'artist:' + _quoted(name), 'limit': '100',
+    });
+    final artists = result?['artists'];
+    if (artists is! List || ((result?['count'] as num?) ?? artists.length) > artists.length) return '';
+    final matches = artists.whereType<Map>().where((a) => _matchesArtist(a, name))
+        .map((a) => a['id']?.toString() ?? '').where(_validId).toSet();
+    if (matches.length != 1) return '';
+    final id = matches.first;
+    // Cache this track, not every release of this display name.
+    await _rememberIdentity(trackKey, id, prefs);
+    return _genreForId(id, prefs);
+  }
+
+  static Future<String> _cachedLookup(String name, String title, String album) async {
+    final key = _identityKey(name, album, title);
     final pending = _pending[key];
     if (pending != null) return pending;
     final retry = _retryAfter[key];
@@ -125,17 +212,9 @@ class GenreFanart {
     final future = () async {
       SharedPreferences? prefs;
       try { prefs = await SharedPreferences.getInstance(); } catch (_) {}
-      final stored = prefs?.getString('vybe_genre_artist_v3_' + key) ?? '';
-      if (ids.contains(stored)) {
-        _artistCache[key] = stored;
-        return stored;
-      }
-      final genre = await _lookupArtist(name);
-      if (genre.isNotEmpty) {
-        if (_artistCache.length >= 300) _artistCache.remove(_artistCache.keys.first);
-        _artistCache[key] = genre;
-        try { await prefs?.setString('vybe_genre_artist_v3_' + key, genre); } catch (_) {}
-      } else {
+      // v3 name-only genre entries are intentionally never read again.
+      final genre = await _resolve(name, title, album, prefs);
+      if (genre.isEmpty) {
         if (_retryAfter.length >= 300) _retryAfter.remove(_retryAfter.keys.first);
         _retryAfter[key] = DateTime.now().add(const Duration(minutes: 2));
       }
@@ -145,16 +224,18 @@ class GenreFanart {
     try { return await future; } finally { _pending.remove(key); }
   }
 
-  /// Local/session tags are checked by the model before this method.
-  /// Search the full artist name, then the lead artist for collaborations.
-  /// No exact track title or album match is required, including remixes.
+  /// Local/session tags take precedence. Verify the recording and release
+  /// before using an artist genre, and never borrow an ambiguous identity.
   static Future<String> lookup(String title, String artist, String album) async {
     final name = artist.trim();
     if (name.isEmpty) return '';
-    final full = await _cachedArtist(name);
+    final full = await _cachedLookup(name, title, album);
     if (full.isNotEmpty) return full;
-    final lead = name.split(_join).first.trim();
-    if (_key(lead) != _key(name)) return _cachedArtist(lead);
+    // Explicit featured credits may identify the primary artist. Do not
+    // split ordinary band names containing "and", "&", or "with".
+    final lead = name.split(RegExp(r'\s+(?:feat(?:uring)?\.?|ft\.?)\s+',
+        caseSensitive: false)).first.trim();
+    if (_key(lead) != _key(name)) return _cachedLookup(lead, title, album);
     return '';
   }
 }

@@ -1118,6 +1118,50 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     ).whenComplete(() => _diagnosticCustomize = false);
   }
 
+  void _openAmbientCustomize() {
+    _hideTimer?.cancel();
+    _controlsVisible.value = false;
+    _diagnosticCustomize = true;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      enableDrag: false,
+      showDragHandle: false,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black54,
+      constraints: const BoxConstraints(maxWidth: 860),
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          _headUnitControls ? 24 : 12, 0, _headUnitControls ? 24 : 12,
+          math.max(_headUnitControls ? 24.0 : 12.0, MediaQuery.viewPaddingOf(sheetContext).bottom)),
+        child: SizedBox(
+          height: MediaQuery.sizeOf(sheetContext).height * .74,
+          child: Material(
+            color: const Color(0xFF101219),
+            borderRadius: BorderRadius.circular(18),
+            clipBehavior: Clip.antiAlias,
+            child: Column(children: [
+              Container(height: 3, decoration: const BoxDecoration(
+                gradient: LinearGradient(colors: [
+                  Color(0xFFFF27A8), Color(0xFF995CFF), Color(0xFF05E2F3)]))),
+              Padding(padding: const EdgeInsets.fromLTRB(18, 8, 8, 0),
+                child: Row(children: [
+                  Icon(Icons.lightbulb_outline, color: _palette.a),
+                  const SizedBox(width: 10),
+                  const Expanded(child: Text('Ambient Sync',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
+                  IconButton(tooltip: 'Close', icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.of(sheetContext).pop()),
+                ])),
+              const Expanded(child: AmbientSyncPage(customize: true)),
+            ]),
+          ),
+        ),
+      ),
+    ).whenComplete(() => _diagnosticCustomize = false);
+  }
+
   void _poke() {
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 5), () {
@@ -7438,7 +7482,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Icon(icon, color: Colors.white, size: head ? 31 : (compact ? 20 : 25)),
               const SizedBox(height: 4),
-              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+              Text(label == 'Ambient Sync' && compact && !head ? 'Lights' : label,
+                maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: Colors.white,
                     fontSize: head ? 14.0 : (compact ? 10.0 : 12.0))),
             ]),
@@ -7450,6 +7495,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
     final actions = [action(Icons.grid_view_rounded, 'Themes', _pickTheme),
       action(Icons.tune_rounded, 'Customize', _openQuickCustomize),
+      if (!widget.driveHost) action(Icons.lightbulb_outline, 'Ambient Sync', _openAmbientCustomize),
       action(Icons.settings_outlined, 'Settings', _openSettings),
       action(Icons.navigation_rounded, 'Drive', _startDrive)];
     return Positioned(
@@ -7558,6 +7604,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                             Wrap(alignment: WrapAlignment.center, spacing: 14, runSpacing: 8, children: [
                               btn(Icons.grid_view_rounded, 'Themes', _pickTheme),
                               btn(Icons.tune_rounded, 'Customize', _openQuickCustomize),
+                              if (!widget.driveHost) btn(Icons.lightbulb_outline, 'Ambient Sync', _openAmbientCustomize),
                               btn(Icons.settings_outlined, 'Settings', _openSettings),
                               if (screen.width > screen.height && const [1,3,5,6,7,8,9,10,11].contains(settings.theme))
                                 btn(Icons.swap_horiz_rounded, 'Flip layout', () => settings.update(() => settings.layoutSwap = !settings.layoutSwap)),
@@ -7570,9 +7617,26 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                                   model.playing ? 'Pause' : 'Play', model.playPause, size: playSize + 8),
                               btn(Icons.skip_next_rounded, 'Next', model.next, size: playSize),
                             ]),
+                          ] else if (screen.width < 400 && !widget.driveHost) ...[
+                            // Small phone widths: separate utilities and
+                            // playback instead of shrinking touch targets.
+                            Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                              btn(Icons.grid_view_rounded, 'Themes', _pickTheme),
+                              btn(Icons.tune_rounded, 'Customize', _openQuickCustomize),
+                              btn(Icons.lightbulb_outline, 'Ambient Sync', _openAmbientCustomize),
+                              btn(Icons.settings_outlined, 'Settings', _openSettings),
+                              btn(Icons.navigation_rounded, 'Drive', _startDrive),
+                            ]),
+                            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                              btn(Icons.skip_previous_rounded, 'Previous', model.previous, size: playSize),
+                              btn(model.playing ? Icons.pause_circle_filled : Icons.play_circle_filled,
+                                  model.playing ? 'Pause' : 'Play', model.playPause, size: playSize + 10),
+                              btn(Icons.skip_next_rounded, 'Next', model.next, size: playSize),
+                            ]),
                           ] else Row(children: [
                             btn(Icons.grid_view_rounded, 'Themes', _pickTheme),
                             btn(Icons.tune_rounded, 'Customize', _openQuickCustomize),
+                            if (!widget.driveHost) btn(Icons.lightbulb_outline, 'Ambient Sync', _openAmbientCustomize),
                             btn(Icons.settings_outlined, 'Settings', _openSettings),
                             if (screen.width > screen.height &&
                                 const [1, 3, 5, 6, 7, 8, 9, 10, 11]
