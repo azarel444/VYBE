@@ -2,6 +2,17 @@ import 'dart:convert';
 import 'net.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class GenreLookupResult {
+  final String genre;
+  final String status;
+  const GenreLookupResult(this.genre, this.status);
+}
+
+class _GenreLookupFailure implements Exception {
+  final String status;
+  const _GenreLookupFailure(this.status);
+}
+
 class GenreFanart {
   static const ids = <String>['pop', 'rock', 'indie', 'hip_hop', 'rnb_soul', 'electronic', 'lofi_chillhop', 'ambient_new_age', 'jazz_blues', 'country_americana', 'metal', 'classical_orchestral'];
   static const labels = <String>['Pop', 'Rock', 'Indie', 'Hip Hop', 'R&B / Soul', 'Electronic', 'Lofi / Chillhop', 'Ambient / New Age', 'Jazz / Blues', 'Country / Americana', 'Metal', 'Classical / Orchestral'];
@@ -37,7 +48,8 @@ class GenreFanart {
     return 'assets/genre_fanart/${genre}_0${slot + 1}.webp';
   }
   static String _key(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-  static final Map<String, Future<String>> _pending = {};
+  static final Map<String, Future<GenreLookupResult>> _pending = {};
+  static final Map<String, GenreLookupResult> _lastFailure = {};
   static final Map<String, DateTime> _retryAfter = {};
   // Genre cache belongs to a MusicBrainz identity, not a display name.
   static final Map<String, String> _artistCache = {};
@@ -52,11 +64,18 @@ class GenreFanart {
   static String _quoted(String value) =>
       '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
 
-  static Future<Map?> _json(String path, Map<String, String> args) async {
-    final body = await httpGetString(Uri.https('musicbrainz.org', path, {...args, 'fmt': 'json'}));
-    if (body == null) return null;
-    try { final value = jsonDecode(body); return value is Map ? value : null; }
-    catch (_) { return null; }
+  static Future<Map> _json(String path, Map<String, String> args) async {
+    var failure = 'Network unavailable';
+    final body = await httpGetString(
+      Uri.https('musicbrainz.org', path, {...args, 'fmt': 'json'}),
+      onFailure: (reason) => failure = reason,
+    );
+    if (body == null) throw _GenreLookupFailure('Lookup failed: ' + failure);
+    try {
+      final value = jsonDecode(body);
+      if (value is Map) return value;
+    } catch (_) {}
+    throw const _GenreLookupFailure('Lookup failed: invalid MusicBrainz response');
   }
 
   static String _genreFrom(Map item) {
@@ -123,19 +142,20 @@ class GenreFanart {
     return result;
   }
 
-  static Future<String> _genreForId(String id, SharedPreferences? prefs) async {
-    if (!_validId(id)) return '';
+  static Future<GenreLookupResult> _genreForId(String id, SharedPreferences? prefs) async {
+    if (!_validId(id)) return const GenreLookupResult('', 'Artist identity not verified');
     final cached = _artistCache[id] ??
         prefs?.getString('vybe_genre_mbid_v4_' + id) ?? '';
-    if (ids.contains(cached)) return cached;
+    if (ids.contains(cached)) return GenreLookupResult(cached, 'Cached artist catalog');
     final full = await _json('/ws/2/artist/' + id, {'inc': 'genres+tags'});
-    final genre = full == null ? '' : _genreFrom(full);
+    final genre = _genreFrom(full);
     if (genre.isNotEmpty) {
       if (_artistCache.length >= 300) _artistCache.remove(_artistCache.keys.first);
       _artistCache[id] = genre;
       try { await prefs?.setString('vybe_genre_mbid_v4_' + id, genre); } catch (_) {}
     }
-    return genre;
+    return GenreLookupResult(genre,
+        genre.isEmpty ? 'No usable genre data for verified artist' : 'Artist catalog');
   }
 
   static String _storedIdentity(String key, SharedPreferences? prefs) =>
@@ -147,7 +167,7 @@ class GenreFanart {
     try { await prefs?.setString('vybe_genre_identity_v4_' + key, id); } catch (_) {}
   }
 
-  static Future<String> _resolve(String name, String title, String album,
+  static Future<GenreLookupResult> _resolve(String name, String title, String album,
       SharedPreferences? prefs) async {
     final trackKey = _identityKey(name, album, title);
     final albumKey = _identityKey(name, album, '');
@@ -164,7 +184,8 @@ class GenreFanart {
         'query': 'recording:' + _quoted(cleanTitle) + ' AND artist:' + _quoted(name),
         'limit': '50',
       });
-      final recordings = result?['recordings'];
+      final recordings = result['recordings'];
+      if (recordings is! List) throw const _GenreLookupFailure('Lookup failed: invalid recording response');
       if (recordings is List) {
         for (final item in recordings.whereType<Map>()) {
           if (_key(_cleanRecording(item['title']?.toString() ?? '')) != _key(cleanTitle)) continue;
@@ -179,50 +200,102 @@ class GenreFanart {
         }
         // Incomplete result pages cannot prove uniqueness. An exact album
         // match can still establish the identity when no other match exists.
-        final complete = ((result?['count'] as num?) ?? recordings.length) <= recordings.length;
+        final complete = ((result['count'] as num?) ?? recordings.length) <= recordings.length;
         final candidates = albumMatches.isNotEmpty ? albumMatches : exact;
-        if (candidates.length > 1) return '';
+        if (albumMatches.length > 1) return const GenreLookupResult('', 'Ambiguous artist: multiple recording/release matches');
         if (candidates.length == 1 && (complete || albumMatches.isNotEmpty)) {
           final id = candidates.first;
           await _rememberIdentity(trackKey, id, prefs);
           if (albumMatches.length == 1) await _rememberIdentity(albumKey, id, prefs);
           return _genreForId(id, prefs);
         }
-        if (exact.isNotEmpty) return '';
       }
+    }
+    // A release-group search can verify an album when a recording is absent,
+    // duplicated, or its search page is incomplete.
+    if (knownAlbum) {
+      final result = await _json('/ws/2/release-group/', {
+        'query': 'releasegroup:' + _quoted(album) + ' AND artist:' + _quoted(name),
+        'limit': '50',
+      });
+      final groups = result['release-groups'];
+      if (groups is! List) throw const _GenreLookupFailure('Lookup failed: invalid album response');
+      final matches = <String>{};
+      for (final group in groups.whereType<Map>()) {
+        if (_key(group['title']?.toString() ?? '') != _key(album)) continue;
+        matches.addAll(_recordingArtists(group, name));
+      }
+      if (matches.length > 1) {
+        return const GenreLookupResult('', 'Ambiguous artist: multiple album matches');
+      }
+      final complete = ((result['count'] as num?) ?? groups.length) <= groups.length;
+      if (matches.length == 1 && complete &&
+          (exact.isEmpty || exact.contains(matches.first))) {
+        final id = matches.first;
+        await _rememberIdentity(trackKey, id, prefs);
+        await _rememberIdentity(albumKey, id, prefs);
+        return _genreForId(id, prefs);
+      }
+      if (matches.isNotEmpty && exact.isNotEmpty && !exact.containsAll(matches)) {
+        return const GenreLookupResult('', 'Artist identity conflict between song and album');
+      }
+    }
+    if (exact.isNotEmpty) {
+      return const GenreLookupResult('', 'Ambiguous artist: recording identity not unique');
     }
     // Artist-only fallback is safe only for a unique exact catalog identity.
     // Unknown/untagged duplicate artists still count as ambiguous.
     final result = await _json('/ws/2/artist/', {
       'query': 'artist:' + _quoted(name), 'limit': '100',
     });
-    final artists = result?['artists'];
-    if (artists is! List || ((result?['count'] as num?) ?? artists.length) > artists.length) return '';
+    final artists = result['artists'];
+    if (artists is! List) throw const _GenreLookupFailure('Lookup failed: invalid artist response');
+    if (((result['count'] as num?) ?? artists.length) > artists.length) {
+      return const GenreLookupResult('', 'Artist identity not verified: incomplete search');
+    }
     final matches = artists.whereType<Map>().where((a) => _matchesArtist(a, name))
         .map((a) => a['id']?.toString() ?? '').where(_validId).toSet();
-    if (matches.length != 1) return '';
+    if (matches.isEmpty) return const GenreLookupResult('', 'No matching artist in MusicBrainz');
+    if (matches.length != 1) return const GenreLookupResult('', 'Ambiguous artist: multiple catalog identities');
     final id = matches.first;
     // Cache this track, not every release of this display name.
     await _rememberIdentity(trackKey, id, prefs);
     return _genreForId(id, prefs);
   }
 
-  static Future<String> _cachedLookup(String name, String title, String album) async {
+  static Future<GenreLookupResult> _cachedLookup(String name, String title, String album,
+      {bool force = false}) async {
     final key = _identityKey(name, album, title);
     final pending = _pending[key];
     if (pending != null) return pending;
     final retry = _retryAfter[key];
-    if (retry != null && DateTime.now().isBefore(retry)) return '';
+    if (!force && retry != null && DateTime.now().isBefore(retry)) {
+      return _lastFailure[key] ?? const GenreLookupResult('', 'Waiting to retry genre lookup');
+    }
     final future = () async {
       SharedPreferences? prefs;
       try { prefs = await SharedPreferences.getInstance(); } catch (_) {}
-      // v3 name-only genre entries are intentionally never read again.
-      final genre = await _resolve(name, title, album, prefs);
-      if (genre.isEmpty) {
-        if (_retryAfter.length >= 300) _retryAfter.remove(_retryAfter.keys.first);
-        _retryAfter[key] = DateTime.now().add(const Duration(minutes: 2));
+      GenreLookupResult result;
+      try {
+        result = await _resolve(name, title, album, prefs);
+      } on _GenreLookupFailure catch (error) {
+        result = GenreLookupResult('', error.status);
+      } catch (_) {
+        result = const GenreLookupResult('', 'Lookup failed: unexpected catalog error');
       }
-      return genre;
+      if (result.genre.isEmpty) {
+        if (_retryAfter.length >= 300) {
+          final oldest = _retryAfter.keys.first;
+          _retryAfter.remove(oldest);
+          _lastFailure.remove(oldest);
+        }
+        _retryAfter[key] = DateTime.now().add(const Duration(minutes: 2));
+        _lastFailure[key] = result;
+      } else {
+        _retryAfter.remove(key);
+        _lastFailure.remove(key);
+      }
+      return result;
     }();
     _pending[key] = future;
     try { return await future; } finally { _pending.remove(key); }
@@ -230,16 +303,20 @@ class GenreFanart {
 
   /// Local/session tags take precedence. Verify the recording and release
   /// before using an artist genre, and never borrow an ambiguous identity.
-  static Future<String> lookup(String title, String artist, String album) async {
+  static Future<GenreLookupResult> lookupDetailed(String title, String artist, String album,
+      {bool force = false}) async {
     final name = artist.trim();
-    if (name.isEmpty) return '';
-    final full = await _cachedLookup(name, title, album);
-    if (full.isNotEmpty) return full;
-    // Explicit featured credits may identify the primary artist. Do not
-    // split ordinary band names containing "and", "&", or "with".
+    if (name.isEmpty) return const GenreLookupResult('', 'Waiting for artist metadata');
+    final full = await _cachedLookup(name, title, album, force: force);
+    if (full.genre.isNotEmpty || full.status.startsWith('Lookup failed')) return full;
     final lead = name.split(RegExp(r'\s+(?:feat(?:uring)?\.?|ft\.?)\s+',
         caseSensitive: false)).first.trim();
-    if (_key(lead) != _key(name)) return _cachedLookup(lead, title, album);
-    return '';
+    if (_key(lead) != _key(name)) {
+      return _cachedLookup(lead, title, album, force: force);
+    }
+    return full;
   }
+
+  static Future<String> lookup(String title, String artist, String album) async =>
+      (await lookupDetailed(title, artist, album)).genre;
 }

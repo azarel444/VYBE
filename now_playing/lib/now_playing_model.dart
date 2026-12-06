@@ -63,40 +63,70 @@ class NowPlayingModel extends ChangeNotifier {
   String album = '';
   String genre = '';
   String genreSource = '';
-  String get genreLookupStatus => _genreLookupRunning ? 'Looking up artist…' : genreSource;
+  String get genreLookupStatus {
+    if (genreSource == 'Player tag') return genreSource;
+    if (!active || title.trim().isEmpty || artist.trim().isEmpty) return 'Waiting for track metadata';
+    if (isSpotifyAdvertisement) return 'Not available for advertisements';
+    if (_linkReceiverActive) return genreSource.isEmpty ? 'Waiting for genre from VYBE Connect' : genreSource;
+    if (_genreLookupRunning && _genreLookupTrack == _trackKey) return 'Looking up genre…';
+    return genreSource.isEmpty ? 'Waiting to start genre lookup' : genreSource;
+  }
   String _genreLookupTrack = '';
   DateTime? _genreLookupRetry;
   bool _genreLookupRunning = false;
+  int _genreLookupGeneration = 0;
   final Map<String, String> _genreCache = {};
 
-  Future<void> resolveGenre() async {
-    if (_disposed || _linkReceiverActive || !active || isSpotifyAdvertisement || !artLookupEnabled || (genreSource == 'Artist catalog' || genreSource == 'Player tag') || title.trim().isEmpty || artist.trim().isEmpty || _trackKey.isEmpty) return;
-    if (_genreLookupTrack == _trackKey && (_genreLookupRunning || (_genreLookupRetry?.isAfter(DateTime.now()) ?? false))) return;
+  void _resetGenreLookup() {
+    _genreLookupGeneration++;
+    _genreLookupTrack = '';
+    _genreLookupRunning = false;
+    _genreLookupRetry = null;
+  }
+
+  Future<void> resolveGenre({bool force = false}) async {
+    if (_disposed || _linkReceiverActive || !active || isSpotifyAdvertisement ||
+        genreSource == 'Player tag' || title.trim().isEmpty ||
+        artist.trim().isEmpty || _trackKey.isEmpty) return;
+    if (GenreFanart.normalize(genre).isNotEmpty &&
+        (genreSource == 'Artist catalog' || genreSource == 'Cached artist catalog')) return;
+    if (_genreLookupTrack == _trackKey &&
+        (_genreLookupRunning || (!force && (_genreLookupRetry?.isAfter(DateTime.now()) ?? false)))) return;
     final key = _trackKey;
+    final generation = ++_genreLookupGeneration;
     _genreLookupTrack = key;
     _genreLookupRunning = true;
     _genreLookupRetry = null;
-    var result = '';
-    try { result = _genreCache[key] ?? await GenreFanart.lookup(title, artist, album); }
-    catch (_) {} finally {
-      if (_genreLookupTrack == key) {
-        _genreLookupRunning = false;
-        _genreLookupRetry = DateTime.now().add(const Duration(minutes: 2));
-      }
+    // The caller can be in a model/settings listener or a widget build.
+    // Notify on a microtask, not recursively inside that call stack.
+    scheduleMicrotask(() {
+      if (!_disposed && _genreLookupGeneration == generation &&
+          _trackKey == key && _genreLookupRunning) notifyListeners();
+    });
+    GenreLookupResult result;
+    try {
+      final cached = _genreCache[key];
+      result = cached != null
+          ? GenreLookupResult(cached, 'Cached artist catalog')
+          : await GenreFanart.lookupDetailed(title, artist, album, force: force);
+    } catch (_) {
+      result = const GenreLookupResult('', 'Lookup failed: unexpected error');
     }
-    if (_disposed) return;
-    if (result.isNotEmpty) {
-      _genreCache[key] = result;
+    if (_disposed || _genreLookupGeneration != generation || _trackKey != key) return;
+    _genreLookupRunning = false;
+    _genreLookupRetry = result.genre.isEmpty
+        ? DateTime.now().add(const Duration(minutes: 2)) : null;
+    if (_linkReceiverActive || genreSource == 'Player tag') return;
+    if (result.genre.isNotEmpty) {
+      _genreCache[key] = result.genre;
       if (_genreCache.length > 200) _genreCache.remove(_genreCache.keys.first);
+      genre = result.genre;
     }
-    if (_trackKey != key || _linkReceiverActive || genreSource == 'Player tag') return;
-    if (result.isNotEmpty) {
-      genre = result;
-      genreSource = 'Artist catalog';
-    } else if (genreSource.isEmpty) {
-      genreSource = 'No verified artist genre';
-    }
-    notifyListeners();
+    genreSource = result.status;
+    // Even a cache hit must not notify synchronously from a settings listener.
+    scheduleMicrotask(() {
+      if (!_disposed && _genreLookupGeneration == generation && _trackKey == key) notifyListeners();
+    });
   }
 
   /// Real MediaSession queue entries. Side covers are requested as small
@@ -1547,6 +1577,7 @@ class NowPlayingModel extends ChangeNotifier {
     final changed = key != _trackKey;
     final suppliedGenre = (m['genre'] as String?) ?? '';
     if (changed) {
+      _resetGenreLookup();
       genre = suppliedGenre;
       genreSource = GenreFanart.normalize(suppliedGenre).isNotEmpty ? 'Player tag' : '';
     } else if (GenreFanart.normalize(suppliedGenre).isNotEmpty) {
@@ -1782,7 +1813,7 @@ class NowPlayingModel extends ChangeNotifier {
     title = '';
     artist = '';
     album = '';
-    genre = ''; genreSource = ''; _genreLookupTrack = ''; _genreLookupRunning = false; _genreLookupRetry = null;
+    genre = ''; genreSource = ''; _resetGenreLookup();
     _catalogReleaseTitle = '';
     _releaseLookupTrack = '';
     durationMs = 0;

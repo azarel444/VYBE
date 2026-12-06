@@ -219,9 +219,18 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
           AnimatedBuilder(animation: widget.model!, builder: (context, _) {
             final id = GenreFanart.normalize(widget.model!.genre);
             final index = GenreFanart.ids.indexOf(id);
-            return Text(index < 0 ? 'Detected genre: not available yet' :
-              'Detected genre: ' + GenreFanart.labels[index] + (widget.model!.genreLookupStatus.isEmpty ? '' : ' • ' + widget.model!.genreLookupStatus),
-              style: const TextStyle(fontSize: 12, color: Colors.white60));
+            final status = widget.model!.genreLookupStatus;
+            final canRetry = index < 0 && (status.startsWith('Lookup failed') ||
+                status.startsWith('Ambiguous') || status.startsWith('No ') ||
+                status.startsWith('Artist identity'));
+            return Row(children: [
+              Expanded(child: Text(index < 0 ? 'Genre: ' + status :
+                'Detected genre: ' + GenreFanart.labels[index] + ' • ' + status,
+                style: const TextStyle(fontSize: 12, color: Colors.white60))),
+              if (canRetry) TextButton(
+                onPressed: () { widget.model!.resolveGenre(force: true); },
+                child: const Text('Retry')),
+            ]);
           }),
         SwitchListTile(contentPadding: EdgeInsets.zero,
           title: const Text('Rotate genre artwork'),

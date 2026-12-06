@@ -32,8 +32,8 @@ Future<void> _waitForMusicBrainz() {
   }();
 }
 
-Future<Uint8List?> httpGetBytes(Uri uri) async {
-  if (uri.scheme != 'https') return null;
+Future<Uint8List?> httpGetBytes(Uri uri, {void Function(String)? onFailure}) async {
+  if (uri.scheme != 'https') { onFailure?.call('HTTPS required'); return null; }
   if (uri.host == 'musicbrainz.org') await _waitForMusicBrainz();
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
   try {
@@ -42,28 +42,37 @@ Future<Uint8List?> httpGetBytes(Uri uri) async {
         'VYBE/1.9.9 (https://github.com/azarel444/VYBE; Android music metadata lookup)');
     final res = await req.close().timeout(const Duration(seconds: 10));
     if (res.statusCode != 200) {
-      await res.drain<void>();
+      onFailure?.call('HTTP ${res.statusCode}');
+      await res.drain<void>().timeout(const Duration(seconds: 5));
       return null;
     }
     final builder = BytesBuilder();
     await for (final chunk in res.timeout(const Duration(seconds: 15))) {
       builder.add(chunk);
-      if (builder.length > 6 * 1024 * 1024) return null;
+      if (builder.length > 6 * 1024 * 1024) { onFailure?.call('response too large'); return null; }
     }
     return builder.takeBytes();
+  } on TimeoutException {
+    onFailure?.call('request timed out');
+    return null;
+  } on SocketException {
+    onFailure?.call('network connection unavailable');
+    return null;
   } catch (_) {
+    onFailure?.call('network or TLS error');
     return null;
   } finally {
     client.close(force: true);
   }
 }
 
-Future<String?> httpGetString(Uri uri) async {
-  final bytes = await httpGetBytes(uri);
+Future<String?> httpGetString(Uri uri, {void Function(String)? onFailure}) async {
+  final bytes = await httpGetBytes(uri, onFailure: onFailure);
   if (bytes == null) return null;
   try {
     return utf8.decode(bytes);
   } catch (_) {
+    onFailure?.call('invalid UTF-8 response');
     return null;
   }
 }

@@ -119,7 +119,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final enabled = settings.genreFanartMode != 0 && (_isGenreTheme || settings.backgroundSource == 6 || (settings.backgroundSource == 0 && settings.fanartMode == 1)) && (!_isGenreTheme || !settings.fanartOverride);
     final genre = enabled && model.active ? _selectedGenre : '';
     final link = VybeLink.instance;
-    if (settings.genreFanartMode != 0 && settings.genreFanartSelection == 0 && (enabled || (!widget.driveHost && link.enabled && link.role == 'sender'))) model.resolveGenre();
+    // Genre metadata is independent of album-cover lookup and available
+    // across themes; resolve once per track while Automatic genre is enabled.
+    if (settings.genreFanartMode != 0 && settings.genreFanartSelection == 0 &&
+        (enabled || !widget.driveHost || (link.enabled && link.role == 'sender'))) {
+      unawaited(model.resolveGenre());
+    }
     if (genre.isNotEmpty && settings.genreFanartRotate && GenreFanart.count(genre) > 1) {
       _genreCycleTimer ??= Timer.periodic(const Duration(seconds: 1), (_) { if (mounted) _loadGenreFanart(); });
     } else { _genreCycleTimer?.cancel(); _genreCycleTimer = null; }
