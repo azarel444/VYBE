@@ -4061,7 +4061,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   // ---------------------------------------------------------- edge to edge
 
-  /// The cover fills the whole area given, cropped to fit, no frame.
+  /// Complete uncropped cover, with a matching static fill for unused space.
   Widget _edgeArt(double w, double h) {
     final art = model.art;
     return GestureDetector(
@@ -4080,13 +4080,30 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                   child: Image.asset('assets/vybe_album_placeholder.png',
                      width: w, height: h, fit: BoxFit.contain),
                 )
-              : Image.memory(
-                  art.bytes,
-                  width: w,
-                  height: h,
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
-                  filterQuality: FilterQuality.high,
+              : ClipRect(
+                  child: Stack(fit: StackFit.expand, children: [
+                    // An opaque, static extension of this cover fills any
+                    // letterboxing. Reuse its existing 96px palette image:
+                    // no second decode, blur shader or moving background.
+                    const ColoredBox(color: Colors.black),
+                    RepaintBoundary(
+                      child: RawImage(
+                        image: art.tiny,
+                        fit: BoxFit.cover,
+                        filterQuality: FilterQuality.high,
+                      ),
+                    ),
+                    const ColoredBox(color: Color(0x66000000)),
+                    // Keep the full original image sharp and uncropped.
+                    Image.memory(
+                      art.bytes,
+                      width: w,
+                      height: h,
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
+                      filterQuality: FilterQuality.high,
+                    ),
+                  ]),
                 ),
         ),
       ),
