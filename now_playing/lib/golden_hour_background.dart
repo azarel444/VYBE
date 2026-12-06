@@ -158,9 +158,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
       _load();
     }
     if (oldWidget.renderScale != widget.renderScale ||
-        (oldWidget.palette.a != widget.palette.a ||
-         oldWidget.palette.b != widget.palette.b ||
-         oldWidget.palette.c != widget.palette.c) ||
+        oldWidget.palette != widget.palette ||
         oldWidget.lightOrigin != widget.lightOrigin) {
       _generation++;
       _lastBass = -1;

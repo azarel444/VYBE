@@ -1989,9 +1989,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // Read real kick transients at each GPU repaint, not smoothed or
       // simulated visualizer bass at the last widget rebuild.
       bassSample: _sampleKick,
-      // Render the shader directly in Auto: per-frame picture.toImage
-      // allocations/captures can stall legacy GPU drivers and the UI.
-      renderScale: settings.fxPerformanceMode == 0 ? 1.0 : _sceneRenderScale,
+      renderScale: _sceneRenderScale,
       paused: _diagnosticThemes || _sceneCovered || (!_appResumed && !widget.driveHost),
       lightOrigin: sceneIndex == 0 ? _goldenHourLightOrigin() : null,
       shaderAsset: sceneAssets[sceneIndex],
@@ -2053,7 +2051,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // Restore motion on every still-image MVP source, even at tier zero.
     if (!useAnimated) {
       background = _drift(RepaintBoundary(child: background),
-          lightweight: false);
+          lightweight: _fxTier == 0);
     }
     // MVP owns its own video fades and global darkness overlay.
     // Apply the independent fanart dim control only to the photo.
@@ -2282,7 +2280,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             dx = math.sin(phase * .16) * size.width * .085 * intensity;
             dy = math.cos(phase * .12) * size.height * .075 * intensity;
         }
-        if (lightweight) {
+        if (lightweight || (settings.fxPerformanceMode != 2 && _fxTier == 0)) {
           // At reduced quality retain visible movement even for the
           // perspective preset, using only a cheap affine transform.
           return Transform.translate(offset: Offset(dx, dy),
