@@ -227,9 +227,9 @@ class AmbientSync {
       for (final z in zones.where((z)=>z.enabled && z.address.isNotEmpty)) {
         unawaited(status(z).then<void>((s) {
           if (!enabled || !_active || !z.enabled || !zones.contains(z)) return;
-          if (s['ready']!=true && s['scanning']!=true) {
-            _last.remove(z.id); _schedule();
-          }
+          if (s['scanning']==true) return;
+          if (s['ready']!=true) _last.remove(z.id);
+          _schedule();
         }).catchError((Object _) {}));
       }
     });
@@ -270,7 +270,7 @@ class AmbientSync {
     // saturation. Make the upper half a real vibrancy boost instead.
     // Truly neutral artwork remains neutral, rather than inventing a hue.
     final original = hsv.saturation;
-    final adjusted = original < .03 ? 0.0 : saturation <= .5
+    final adjusted = original < .10 ? 0.0 : saturation <= .5
         ? original * saturation * 2
         : original + (1 - original) * (saturation - .5) * 2;
     return hsv.withSaturation(adjusted.clamp(0.0,1.0).toDouble())
@@ -363,10 +363,10 @@ class AmbientSync {
         'r':o.color.red,'g':o.color.green,'b':o.color.blue,'brightness':o.level,'manual':manual,
         if(o.segments!=null)'segments':o.segments!.map((c)=>c.value & 0xffffff).toList(),
         if(z.protocol=='symphony' && !manual)'fadeMs':fadeMs});
-      if (zones.contains(z) && (s['ready']==true || s['state']=='Connecting' ||
-        s['state']=='Discovering services' || s['state']=='Rediscovering empty GATT database' ||
-        s['state']=='Negotiating packet size')) {
+      if (zones.contains(z) && s['accepted']==true) {
         _last[z.id]=o;
+      } else {
+        _last.remove(z.id);
       }
     } catch (_) {
       _last.remove(z.id); // Never treat a rejected command as delivered.

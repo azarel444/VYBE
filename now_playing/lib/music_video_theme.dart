@@ -48,6 +48,7 @@ class MusicVideoTheme extends StatefulWidget {
   final double backgroundDarkness;
   final double artistLogoScale;
   final ValueChanged<bool> onVideoPlaybackChanged;
+  final bool headUnitVideo;
   final int sourcePositionMs;
   final int sourceDurationMs;
   final bool sourcePlaying;
@@ -84,6 +85,7 @@ class MusicVideoTheme extends StatefulWidget {
     required this.backgroundDarkness,
     required this.artistLogoScale,
     required this.onVideoPlaybackChanged,
+    this.headUnitVideo = false,
     required this.sourcePositionMs,
     required this.sourceDurationMs,
     required this.sourcePlaying,
@@ -111,6 +113,7 @@ class _MusicVideoThemeState extends State<MusicVideoTheme>
   static const _ytMusic = 'com.google.android.apps.youtube.music';
 
   late final WebViewController _web;
+  late final Widget _videoSurface;
   Timer? _callTimer;
   bool _busy = false;
   bool _embedded = false;
@@ -186,6 +189,14 @@ class _MusicVideoThemeState extends State<MusicVideoTheme>
       unawaited((_web.platform as AndroidWebViewController)
           .setMediaPlaybackRequiresUserGesture(false));
     }
+    // Keep the platform view stable through progress/metadata updates.
+    // Native composition is restricted to head-unit MVP; no other theme
+    // or normal phone rendering path is affected.
+    _videoSurface = widget.headUnitVideo && _web.platform is AndroidWebViewController
+        ? WebViewWidget.fromPlatformCreationParams(
+            params: AndroidWebViewWidgetCreationParams(
+              controller: _web.platform, displayWithHybridComposition: true))
+        : WebViewWidget(controller: _web);
     unawaited(_loadOverlayChoices());
     _callTimer = Timer.periodic(const Duration(milliseconds: 1100), (_) {
       unawaited(_checkCall());
@@ -1560,7 +1571,7 @@ document.head.appendChild(tag);
                 child: Listener(
                   behavior: HitTestBehavior.translucent,
                   onPointerDown: (_) => widget.onToggleUtilityMenu(),
-                  child: WebViewWidget(controller: _web),
+                  child: _videoSurface,
                 ),
               ),
             ),
@@ -1650,7 +1661,8 @@ document.head.appendChild(tag);
           if (!portrait)
             Positioned(left: discLeft, top: discTop,
               width: discSide, height: discSide,
-              child: IgnorePointer(child: widget.buildVinyl(discSide))),
+              child: IgnorePointer(child: RepaintBoundary(
+                child: widget.buildVinyl(discSide)))),
           Positioned(
             left: artLeft, top: artTop,
             width: artSide, height: artSide,

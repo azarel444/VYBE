@@ -46,6 +46,7 @@ class AmbientLights(private val activity: Activity) {
     private var pending: IntArray? = null
     private var busy = false
     private var lastSent: IntArray? = null
+    private var inFlight: IntArray? = null
     private var lastColorPacket: ByteArray? = null
     private var lastColorResult = "No color write yet"
     private var lastAttempt = -20000L
@@ -129,17 +130,21 @@ class AmbientLights(private val activity: Activity) {
                     else if (p == "symphony")
                         base + intArrayOf((call.argument<Int>("fadeMs") ?: 500).coerceIn(0,5000) / 10)
                     else base
+                    var accepted = false
                     if (permitted() && a.isNotEmpty() && scan == null) {
                         if (address != a || protocol != p || (gatt == null && !reconnectPending)) connect(a, p, false)
                         if (address == a && protocol == p && (gatt != null || reconnectPending)) {
+                            // Compare with the in-flight command first. If A
+                            // is acknowledged, B is in flight and A is requested
+                            // again, A must remain queued as the newest target.
+                            val effective = inFlight ?: lastSent
                             if (manual) lastSent = null
-                            // The newest target supersedes a previously queued
-                            // color, even when it matches the last transmitted one.
-                            pending = if (lastSent?.contentEquals(rgb) == true) null else rgb
+                            pending = if (!manual && effective?.contentEquals(rgb) == true) null else rgb
+                            accepted = true
                             flush()
                         }
                     }
-                    result.success(status())
+                    result.success(status() + ("accepted" to accepted))
                 }
                 else -> result.notImplemented()
             }
@@ -211,6 +216,7 @@ class AmbientLights(private val activity: Activity) {
         busy = false
         pending = null
         lastSent = null
+        inFlight = null
         address = ""
         mtu = 23
         state = "Disconnected"
@@ -345,11 +351,14 @@ class AmbientLights(private val activity: Activity) {
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
             main.post {
                 if (gatt !== g || c.uuid != writeId || !busy) return@post
+                val completed = inFlight
+                inFlight = null
                 busy = false
                 lastColorResult = "GATT write callback status=$status"
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     fail(g, "Color write failed: $status")
                 } else {
+                    lastSent = completed
                     detail = "Color command sent; confirm the light changed"
                     flush()
                 }
@@ -431,11 +440,11 @@ class AmbientLights(private val activity: Activity) {
             BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         c.value = bytes
         busy = true
-        lastSent = rgb
+        inFlight = rgb
         try {
             if (!g.writeCharacteristic(c)) { fail(g, "Color write could not start"); return }
             main.postDelayed({
-                if (gatt === g && busy && lastSent === rgb) {
+                if (gatt === g && busy && inFlight === rgb) {
                     fail(g, "Color write timed out")
                 }
             }, 4000)

@@ -109,6 +109,8 @@ class NowPlayingModel extends ChangeNotifier {
   String _coverflowQueueSignature = '';
   int _coverflowToken = 0;
   int _coverflowRepeatCheckSerial = 0;
+  bool _coverflowPruning = false;
+  bool _coverflowPrunePending = false;
   final Map<Uint8List, Future<bool>> _coverflowPlaceholderChecks = {};
   // Preserve ALL real queue/history candidates when identical artwork is
   // skipped. Otherwise the removed first previous sleeve can never be
@@ -391,19 +393,29 @@ class NowPlayingModel extends ChangeNotifier {
   }
 
   void _checkCoverflowRepeatedArtwork() {
-    final serial = ++_coverflowRepeatCheckSerial;
-    final candidates = List<CoverflowCover>.of(_coverflowCandidates);
-    final token = _coverflowToken;
-    final activeBytes = art?.bytes;
-    if (candidates.isEmpty) {
-      _publishCoverflowSelection(const <CoverflowCover>[]);
-      return;
-    }
+    ++_coverflowRepeatCheckSerial;
+    _coverflowPrunePending = true;
+    if (_coverflowPruning) return;
+    _coverflowPruning = true;
+    unawaited(_drainCoverflowSelection());
+  }
 
-    // Compare against the visible center even during a track transition.
-    // The preserved candidates are rechecked when incoming art arrives.
-    unawaited(_pruneCoverflowRepeatedArtwork(
-        activeBytes, candidates, serial, token));
+  Future<void> _drainCoverflowSelection() async {
+    try {
+      while (_coverflowPrunePending && !_disposed) {
+        _coverflowPrunePending = false;
+        final serial = _coverflowRepeatCheckSerial;
+        final candidates = List<CoverflowCover>.of(_coverflowCandidates);
+        if (candidates.isEmpty) {
+          _publishCoverflowSelection(const <CoverflowCover>[]);
+          continue;
+        }
+        await _pruneCoverflowRepeatedArtwork(
+            art?.bytes, candidates, serial, _coverflowToken);
+      }
+    } finally {
+      _coverflowPruning = false;
+    }
   }
 
   Future<void> _pruneCoverflowRepeatedArtwork(

@@ -167,7 +167,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   Duration _last = Duration.zero;
   bool _sceneCovered = false;
   bool _appResumed = true;
-  bool get _standby => !widget.driveHost && !model.active;
+  bool get _standby => !widget.driveHost && !model.active &&
+      !(settings.theme == AppSettings.tMusicVideo && _musicVideoIsPlaying);
   bool get _sceneTickAllowed => !_sceneCovered && !_diagnosticThemes &&
       (_appResumed || widget.driveHost);
   void _syncSceneTicker() {
@@ -806,6 +807,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   void _onSettings() {
     if (!mounted) return;
+    if (settings.theme != AppSettings.tMusicVideo) _musicVideoIsPlaying = false;
     PerformanceDiagnostics.event('settings notifications');
     _syncAmbient();
     // FX-only edits do not need to reconfigure Android media capture,
@@ -959,12 +961,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
     // Visualizer bars may simulate if Android denies audio capture.
     // Lighting/Beat Pulse MUST NOT use that fake bass or random beat clock.
-    sim.update(dt, model.playing, real: model.realActive ? model.fft : null);
-    ripples.update(_time, model.realActive ? model.fft : null,
-        model.fftFrame, model.playing);
-    _shockwaves.update(_time, model.realActive ? model.fft : null,
-        model.fftFrame, model.playing && (settings.extraFx['Bass Shockwave'] ?? false));
-    final kickPulse = ripples.pulseAt(_time);
+    final videoPlaying = !widget.driveHost &&
+        settings.theme == AppSettings.tMusicVideo && _musicVideoIsPlaying;
+    if (!videoPlaying) {
+      sim.update(dt, model.playing, real: model.realActive ? model.fft : null);
+      ripples.update(_time, model.realActive ? model.fft : null,
+          model.fftFrame, model.playing);
+      _shockwaves.update(_time, model.realActive ? model.fft : null,
+          model.fftFrame, model.playing && (settings.extraFx['Bass Shockwave'] ?? false));
+    }
+    final kickPulse = videoPlaying ? 0.0 : ripples.pulseAt(_time);
     particles.t += dt * (0.25 + 1.2 * kickPulse);
     grid.scroll += dt * (0.12 + 0.9 * kickPulse);
     _stepGlitch();
@@ -1252,6 +1258,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                         ? settings.bgOverlay.clamp(0.0, .70).toDouble()
                         : settings.bgOverlay,
                     artistLogoScale: settings.artistLogoScale,
+                    headUnitVideo: _headUnitControls || settings.headUnitDevice,
                     onVideoPlaybackChanged: (playing) {
                       _musicVideoIsPlaying = playing;
                     },

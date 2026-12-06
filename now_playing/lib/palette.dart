@@ -56,8 +56,9 @@ class ArtAssets {
       : ambientPalette = ambientPalette ?? palette;
 
   static Future<ArtAssets?> load(Uint8List bytes) async {
+    ui.Codec? codec;
     try {
-      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 96);
+      codec = await ui.instantiateImageCodec(bytes, targetWidth: 96);
       final frame = await codec.getNextFrame();
       final img = frame.image;
       final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
@@ -71,6 +72,8 @@ class ArtAssets {
           nearWhiteTextCoverage: data == null ? 0 : _nearWhiteCoverage(data, img.width, img.height));
     } catch (_) {
       return null;
+    } finally {
+      codec?.dispose();
     }
   }
 

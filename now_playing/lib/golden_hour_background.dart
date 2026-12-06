@@ -132,23 +132,13 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
   @override
   void initState() {
     super.initState();
-    _animationTicker = createTicker(_onFrame);
-    if (!widget.paused) _animationTicker.start();
+    _animationTicker = createTicker(_onFrame)..start();
     _load();
   }
 
   @override
   void didUpdateWidget(covariant GoldenHourBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.paused != widget.paused) {
-      _lastFrame = null;
-      _lastCapture = Duration.zero;
-      if (widget.paused) {
-        _animationTicker.stop();
-      } else if (!_animationTicker.isActive) {
-        _animationTicker.start();
-      }
-    }
     if (oldWidget.shaderAsset != widget.shaderAsset) {
       _generation++;
       _program = null;
@@ -158,7 +148,9 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
       _load();
     }
     if (oldWidget.renderScale != widget.renderScale ||
-        oldWidget.palette != widget.palette ||
+        (oldWidget.palette.a != widget.palette.a ||
+         oldWidget.palette.b != widget.palette.b ||
+         oldWidget.palette.c != widget.palette.c) ||
         oldWidget.lightOrigin != widget.lightOrigin) {
       _generation++;
       _lastBass = -1;

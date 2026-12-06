@@ -35,9 +35,11 @@ class FxAdaptiveGovernor {
     // Real frame timings, not device brand, determine when to scale FX.
     for (final f in frames) {
       _samples++;
-      if (f.rasterDuration.inMicroseconds > 70000) _severe++;
+      if (f.rasterDuration.inMicroseconds > 70000 ||
+          f.totalSpan.inMicroseconds > 70000) _severe++;
       if (f.rasterDuration.inMicroseconds > 16000 ||
-          f.buildDuration.inMicroseconds > 16000) _slow++;
+          f.buildDuration.inMicroseconds > 16000 ||
+          f.totalSpan.inMicroseconds > 70000) _slow++;
     }
     // At 3 FPS, waiting for 300 samples takes over a minute. Respond to
     // sustained severe raster pressure quickly, not to isolated warm-up.
