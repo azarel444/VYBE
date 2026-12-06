@@ -179,18 +179,19 @@ void main() {
   vec3 extrudeColor = vec3(.025,.028,.055);
 
   if (mode < 1.5) {
-    // POLISHED CHROME: genuinely dark mirror bands, narrow white hot strips,
-    // album-colored reflective facets and crisp steel beveled edges.
-    vec3 silver = mix(vec3(.095,.12,.18),vec3(.95,.95,.98),sat(chromeBand));
-    face = silver*(.60 + .72*highlight*d);
-    face = mix(face, movingColor, sat(.30 + .28*sin(y*13.0+phase*.23)) * chroma);
-    face += vec3(.42)*thinSweep;
-    face += mix(vec3(.8,.9,1.0),rimColor,.50)*bevel*highlight*(.35+.8*edge);
-    face -= vec3(.38)*bevel*shadowSide*d;
+    // Softer polished chrome: a readable silver face, restrained
+    // mirror bands and clean edges. Keep the album tint and moving light.
+    vec3 silver = mix(vec3(.48,.51,.57),vec3(.95,.95,.98),sat(chromeBand));
+    face = silver*(.86 + .22*highlight*d);
+    face = mix(face, movingColor, sat(.18 + .12*sin(y*13.0+phase*.23)) * chroma);
+    face += vec3(.17)*thinSweep;
+    face += mix(vec3(.8,.9,1.0),rimColor,.35)*bevel*highlight*(.16+.32*edge);
+    face -= vec3(.13)*bevel*shadowSide*d;
+    face = max(face, vec3(.36));
     glowTint = gradient;
-    ring = (.18+.24*edge)*outline;
-    haze = .10*edge*halo1;
-    extrusion = .48*d;
+    ring = (.12+.15*edge)*outline;
+    haze = .06*edge*halo1;
+    extrusion = .30*d;
     extrudeColor = vec3(.04,.045,.075);
   } else if (mode < 2.5) {
     // NEON TUBE: deliberately DARK glass interior and a visibly
