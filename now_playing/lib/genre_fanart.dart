@@ -43,7 +43,11 @@ class GenreFanart {
   static final Map<String, String> _artistCache = {};
   static final Map<String, String> _identityCache = {};
   static bool _validId(String id) =>
-      RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}
+      RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(id);
+
+  static String _identityKey(String artist, String album, String title) =>
+      jsonEncode([artist.trim().toLowerCase(), album.trim().toLowerCase(),
+          title.trim().toLowerCase()]);
 
   static String _quoted(String value) =>
       '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
