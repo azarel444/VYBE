@@ -106,6 +106,103 @@ class NowPlayingModel extends ChangeNotifier {
   }
   int _genreLookupGeneration = 0;
   final Map<String, String> _genreCache = {};
+  final Map<String, GenreLookupResult> _preparedQueueGenres = {};
+  final Map<String, Future<GenreLookupResult>> _queueGenreInFlight = {};
+  final Map<String, DateTime> _queueGenreRetryAfter = {};
+  final Map<String, int> _queueGenreAttempts = {};
+  final Set<String> _queueGenreUnverified = {};
+  Timer? _genrePrefetchTimer;
+
+  static String _queueGenreKey(String artistName, String titleName) =>
+      jsonEncode([artistName.trim().toLowerCase(), titleName.trim().toLowerCase()]);
+
+  bool get _canPrefetchGenre => !_disposed && _genreLookupEnabled &&
+      !_linkReceiverActive && active && playing && !isSpotifyAdvertisement;
+
+  /// Separate lightweight lane from cover/fanart decoding. Start with the
+  /// nearest real queue item, and leave the currently playing lookup first.
+  void scheduleGenrePrefetch() {
+    if (!_canPrefetchGenre || _genreLookupRunning) {
+      _genrePrefetchTimer?.cancel();
+      _genrePrefetchTimer = null;
+      return;
+    }
+    if (_queueGenreInFlight.isNotEmpty) return;
+    final current = _queueGenreKey(artist, title);
+    DateTime? earliest;
+    for (final entry in smartPrefetchQueue) {
+      final key = _queueGenreKey(entry.artist, entry.title);
+      if (key == current || _preparedQueueGenres.containsKey(key) ||
+          _queueGenreUnverified.contains(key)) continue;
+      final due = _queueGenreRetryAfter[key] ?? DateTime.now();
+      if (earliest == null || due.isBefore(earliest)) earliest = due;
+    }
+    if (earliest == null) {
+      _genrePrefetchTimer?.cancel();
+      _genrePrefetchTimer = null;
+      return;
+    }
+    // Keep one timer, not one task per player position notification.
+    if (_genrePrefetchTimer?.isActive == true) return;
+    final wait = earliest.difference(DateTime.now());
+    _genrePrefetchTimer = Timer(
+        wait > const Duration(milliseconds: 750) ? wait : const Duration(milliseconds: 750),
+        () {
+      _genrePrefetchTimer = null;
+      unawaited(_prefetchNextGenre());
+    });
+  }
+
+  Future<void> _prefetchNextGenre() async {
+    if (!_canPrefetchGenre || _genreLookupRunning || _queueGenreInFlight.isNotEmpty) return;
+    final current = _queueGenreKey(artist, title);
+    final now = DateTime.now();
+    for (final entry in smartPrefetchQueue) {
+      final key = _queueGenreKey(entry.artist, entry.title);
+      if (key == current || _preparedQueueGenres.containsKey(key) ||
+          _queueGenreUnverified.contains(key) ||
+          (_queueGenreRetryAfter[key]?.isAfter(now) ?? false)) continue;
+      final future = GenreFanart.prefetchRecording(entry.title, entry.artist);
+      _queueGenreInFlight[key] = future;
+      try {
+        final result = await future;
+        if (_disposed) return;
+        if (result.genre.isNotEmpty) {
+          _preparedQueueGenres.remove(key);
+          _preparedQueueGenres[key] = result;
+          while (_preparedQueueGenres.length > 100) {
+            _preparedQueueGenres.remove(_preparedQueueGenres.keys.first);
+          }
+          _queueGenreRetryAfter.remove(key);
+          _queueGenreAttempts.remove(key);
+          debugPrint('VYBE Smart Prefetch: ready genre for ${entry.artist} — ${entry.title}: ${result.genre}');
+        } else if (result.retryable) {
+          const delays = [5, 10, 20, 40, 60];
+          if (_queueGenreAttempts.length >= 100 && !_queueGenreAttempts.containsKey(key)) {
+            final oldest = _queueGenreAttempts.keys.first;
+            _queueGenreAttempts.remove(oldest);
+            _queueGenreRetryAfter.remove(oldest);
+          }
+          final attempt = _queueGenreAttempts[key] ?? 0;
+          _queueGenreRetryAfter[key] = DateTime.now().add(Duration(seconds: delays[attempt]));
+          _queueGenreAttempts[key] = math.min(attempt + 1, delays.length - 1);
+        } else {
+          // The full current-track lookup can still use album metadata.
+          if (_queueGenreUnverified.length >= 100) {
+            _queueGenreUnverified.remove(_queueGenreUnverified.first);
+          }
+          _queueGenreUnverified.add(key);
+          _queueGenreRetryAfter.remove(key);
+          _queueGenreAttempts.remove(key);
+        }
+      } finally {
+        _queueGenreInFlight.remove(key);
+        scheduleGenrePrefetch();
+      }
+      return;
+    }
+    scheduleGenrePrefetch();
+  }
 
   void _resetGenreLookup() {
     _genreLookupGeneration++;
@@ -114,6 +211,8 @@ class NowPlayingModel extends ChangeNotifier {
     _genreLookupRetry = null;
     _genreRetryTimer?.cancel();
     _genreRetryTimer = null;
+    _genrePrefetchTimer?.cancel();
+    _genrePrefetchTimer = null;
     _genreRetryAttempt = 0;
     _genreRetryDelay = 0;
     _genreLookupFinished = false;
@@ -124,7 +223,8 @@ class NowPlayingModel extends ChangeNotifier {
         genreSource == 'Player tag' || title.trim().isEmpty ||
         artist.trim().isEmpty || _trackKey.isEmpty) return;
     if (GenreFanart.normalize(genre).isNotEmpty &&
-        (genreSource == 'Artist catalog' || genreSource == 'Cached artist catalog')) return;
+        (genreSource == 'Artist catalog' || genreSource == 'Cached artist catalog' ||
+         genreSource == 'Prefetched artist catalog')) return;
     if (_genreLookupTrack == _trackKey &&
         (_genreLookupRunning || (!force && (_genreLookupFinished ||
             (_genreLookupRetry?.isAfter(DateTime.now()) ?? false))))) return;
@@ -148,9 +248,24 @@ class NowPlayingModel extends ChangeNotifier {
     GenreLookupResult result;
     try {
       final cached = _genreCache[key];
-      result = cached != null
-          ? GenreLookupResult(cached, 'Cached artist catalog')
-          : await GenreFanart.lookupDetailed(title, artist, album, force: bypassFailureCache);
+      final queueKey = _queueGenreKey(artist, title);
+      final trackTitle = title, trackArtist = artist, trackAlbum = album;
+      final prepared = _preparedQueueGenres[queueKey];
+      final pending = _queueGenreInFlight[queueKey];
+      if (cached != null) {
+        result = GenreLookupResult(cached, 'Cached artist catalog');
+      } else if (prepared != null) {
+        result = prepared;
+      } else {
+        final prefetched = pending == null ? null : await pending;
+        if (_disposed || _genreLookupGeneration != generation || _trackKey != key) return;
+        if (prefetched != null && (prefetched.genre.isNotEmpty || prefetched.retryable)) {
+          result = prefetched;
+        } else {
+          result = await GenreFanart.lookupDetailed(trackTitle, trackArtist, trackAlbum,
+              force: bypassFailureCache);
+        }
+      }
     } catch (_) {
       result = const GenreLookupResult('', 'Lookup failed: unexpected error');
     }
@@ -1629,6 +1744,19 @@ class NowPlayingModel extends ChangeNotifier {
       _resetGenreLookup();
       genre = suppliedGenre;
       genreSource = GenreFanart.normalize(suppliedGenre).isNotEmpty ? 'Player tag' : '';
+      // Consume an exact, uniquely verified Up Next result immediately,
+      // before this track is published to the screen or VYBE Connect.
+      if (_genreLookupEnabled && genreSource.isEmpty) {
+        final prepared = _preparedQueueGenres[_queueGenreKey(artist, title)];
+        final cached = _genreCache[key];
+        if (cached != null) {
+          genre = cached;
+          genreSource = 'Cached artist catalog';
+        } else if (prepared != null) {
+          genre = prepared.genre;
+          genreSource = prepared.status;
+        }
+      }
     } else if (GenreFanart.normalize(suppliedGenre).isNotEmpty) {
       if (genreSource != 'Player tag') _resetGenreLookup();
       genre = suppliedGenre;

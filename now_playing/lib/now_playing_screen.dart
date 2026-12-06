@@ -126,6 +126,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         (enabled || !widget.driveHost || (link.enabled && link.role == 'sender'));
     model.setGenreLookupEnabled(autoGenre);
     if (autoGenre) unawaited(model.resolveGenre());
+    model.scheduleGenrePrefetch();
     if (genre.isNotEmpty && settings.genreFanartRotate && GenreFanart.count(genre) > 1) {
       _genreCycleTimer ??= Timer.periodic(const Duration(seconds: 1), (_) { if (mounted) _loadGenreFanart(); });
     } else { _genreCycleTimer?.cancel(); _genreCycleTimer = null; }

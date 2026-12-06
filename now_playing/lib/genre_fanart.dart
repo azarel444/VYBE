@@ -324,6 +324,58 @@ class GenreFanart {
     return full;
   }
 
+  // Up Next does not reliably expose album names. Only accept a complete,
+  // exact recording search with a single verified artist identity. Never
+  // prefetch using an artist-name-only fallback or an old name-only cache.
+  static final Map<String, String> _prefetchRecordingIds = {};
+
+  static Future<GenreLookupResult> prefetchRecording(String title, String artist) async {
+    final name = artist.trim();
+    final cleanTitle = _cleanRecording(title);
+    if (name.isEmpty || cleanTitle.isEmpty) {
+      return const GenreLookupResult('', 'Waiting for queue metadata');
+    }
+    final key = _identityKey(name, '', title);
+    try {
+      SharedPreferences? prefs;
+      try { prefs = await SharedPreferences.getInstance(); } catch (_) {}
+      var id = _prefetchRecordingIds[key] ??
+          prefs?.getString('vybe_genre_verified_recording_v1_' + key) ?? '';
+      if (!_validId(id)) {
+        final result = await _json('/ws/2/recording/', {
+          'query': 'recording:' + _quoted(cleanTitle) + ' AND artist:' + _quoted(name),
+          'limit': '50',
+        });
+        final recordings = result['recordings'];
+        if (recordings is! List) {
+          throw const _GenreLookupFailure('Lookup failed: invalid recording response');
+        }
+        final complete = ((result['count'] as num?) ?? recordings.length) <= recordings.length;
+        final candidates = <String>{};
+        for (final item in recordings.whereType<Map>()) {
+          if (_key(_cleanRecording(item['title']?.toString() ?? '')) != _key(cleanTitle)) continue;
+          candidates.addAll(_recordingArtists(item, name));
+        }
+        if (!complete || candidates.length != 1) {
+          return const GenreLookupResult('', 'Queue recording not uniquely verified');
+        }
+        id = candidates.first;
+        if (_prefetchRecordingIds.length >= 300) {
+          _prefetchRecordingIds.remove(_prefetchRecordingIds.keys.first);
+        }
+        _prefetchRecordingIds[key] = id;
+        try { await prefs?.setString('vybe_genre_verified_recording_v1_' + key, id); } catch (_) {}
+      }
+      final result = await _genreForId(id, prefs);
+      return result.genre.isEmpty
+          ? result : GenreLookupResult(result.genre, 'Prefetched artist catalog');
+    } on _GenreLookupFailure catch (error) {
+      return GenreLookupResult('', error.status);
+    } catch (_) {
+      return const GenreLookupResult('', 'Lookup failed: unexpected catalog error');
+    }
+  }
+
   static Future<String> lookup(String title, String artist, String album) async =>
       (await lookupDetailed(title, artist, album)).genre;
 }
