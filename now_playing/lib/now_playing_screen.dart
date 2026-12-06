@@ -4197,34 +4197,26 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final titleSize = shortSide * (model.active ? .071 : .047);
     final artistSize = titleSize * _artistToTitleBaseRatio;
     final albumSize = shortSide * .045;
-    return LayoutBuilder(builder: (context, box) {
-      final width = math.max(1.0, box.maxWidth);
-      // Constrain wrapping to the actual info panel. Only unusually long
-      // metadata is scaled down to fit the panel height; never marquee.
-      return Center(child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: SizedBox(width: width, child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            _drawArtist(Alignment.center, false,
-                sizeOverride: artistSize, wrapWithoutMarquee: true),
-            SizedBox(height: shortSide * .026),
-            _drawTitle(Alignment.center, false,
-                sizeOverride: titleSize, wrapWithoutMarquee: true),
-            if (_showAlbumLabel) ...[
-              SizedBox(height: shortSide * .023),
-              _drawAlbum(alignment: Alignment.center,
-                  sizeOverride: albumSize, wrapWithoutMarquee: true),
-            ],
-            if (_hasLyrics) ...[
-              SizedBox(height: _lyricGap(shortSide)),
-              _lyricBlock(shortSide, Alignment.center, vhs: false),
-            ],
-          ],
-        )),
-      ));
-    });
+    return Center(child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        // Only the artist block may scale to fit the remaining height.
+        // The original single-line song and album frame stay intact.
+        Flexible(child: _drawArtist(Alignment.center, false,
+            sizeOverride: artistSize, wrapWithoutMarquee: true)),
+        SizedBox(height: shortSide * .026),
+        _drawTitle(Alignment.center, false, sizeOverride: titleSize),
+        if (_showAlbumLabel) ...[
+          SizedBox(height: shortSide * .023),
+          _drawAlbum(alignment: Alignment.center, sizeOverride: albumSize),
+        ],
+        if (_hasLyrics) ...[
+          SizedBox(height: _lyricGap(shortSide)),
+          _lyricBlock(shortSide, Alignment.center, vhs: false),
+        ],
+      ],
+    ));
   }
 
   Widget _edgeLayout(double w, double h) {
@@ -6755,7 +6747,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // across the entire metadata panel.
   // Angular neon treatment belongs to the ALBUM NAME label, not the cover.
   Widget _drawAlbum({required Alignment alignment, Alignment? flushFrame,
-      double? sizeOverride, bool wrapWithoutMarquee = false}) {
+      double? sizeOverride}) {
     final labelSize = sizeOverride ?? _albumFontSize(0);
     final albumStyle = _albumLabelTextStyle(labelSize);
     return LayoutBuilder(builder: (context, bounds) {
@@ -6831,16 +6823,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           width: badgeWidth,
           child: CustomPaint(
             painter: _VybeAlbumLabelFrame(_palette.a,
-                flushRight: flushRight, flushLeft: flushLeft,
-                bevelHeight: wrapWithoutMarquee ? frameHeight : null),
+                flushRight: flushRight, flushLeft: flushLeft),
             child: Padding(
               padding: EdgeInsets.fromLTRB(
                   leftInset, labelSize * .24,
                   rightInset, labelSize * .24),
-              child: wrapWithoutMarquee
-                  ? Text(_albumDisplayName, style: albumStyle,
-                      textAlign: TextAlign.center, softWrap: true)
-                  : ClipRect(
+              child: ClipRect(
                 child: SongTitleMarquee(
                   title: _albumDisplayName,
                   style: albumStyle,
@@ -6864,8 +6852,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   Widget _title(double unusedSize, Alignment a, bool vhs) =>
       _metadataText(_VybeTextRole.title, a, vhs: vhs);
 
-  Widget _drawTitle(Alignment a, bool vhs,
-      {double? sizeOverride, bool wrapWithoutMarquee = false}) {
+  Widget _drawTitle(Alignment a, bool vhs, {double? sizeOverride}) {
     final standard = _titleText(sizeOverride ?? _songFontSize(0)).style!;
     final activeStyle = (vhs || _vhsOn)
         ? standard.copyWith(shadows: [
@@ -6876,10 +6863,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
               offset: Offset(1.5 + settings.vhsEffects, 0)),
           ])
         : standard;
-    if (wrapWithoutMarquee) {
-      return Text(_titleStr, style: activeStyle, softWrap: true,
-          textAlign: TextAlign.center);
-    }
     return _shaded(SongTitleMarquee(
       title: _titleStr, style: activeStyle, alignment: a,
       animation: _tick, elapsedSeconds: () => _time));
@@ -7020,15 +7003,41 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         lines = [name];
       }
       if (wrapWithoutMarquee) {
-        // Retain measured Riot kerning and the selected material. Fit
-        // each long word inside its line, including shader padding.
-        return Column(mainAxisSize: MainAxisSize.min, children: [
-          for (final line in lines)
-            SizedBox(width: available, child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: lineWidget(line),
-            )),
-        ]);
+        // Edge-to-Edge only: keep word boundaries and original sizing
+        // whenever the name fits in at most three lines. If more lines
+        // are needed, find a wider virtual layout using the existing
+        // cached Riot measurements, then scale the whole artist block
+        // uniformly. Song and album sizing never depend on this fit.
+        if (lines.length > 3) {
+          var low = available;
+          var high = math.max(low, _artistRunWidth(name, fontSize) + fontSize);
+          var best = <String>[name];
+          for (var i = 0; i < 12; i++) {
+            final trial = (low + high) / 2;
+            final candidate = _artistLines(name, fontSize, trial);
+            if (candidate.length <= 3) {
+              best = candidate;
+              high = trial;
+            } else {
+              low = trial;
+            }
+          }
+          lines = best;
+        }
+        var layoutWidth = available;
+        for (final line in lines) {
+          layoutWidth = math.max(layoutWidth,
+              _artistRunWidth(line, fontSize) + fontSize * .12);
+        }
+        return Align(alignment: a, child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SizedBox(width: layoutWidth,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              for (final line in lines) Align(
+                alignment: a, child: lineWidget(line)),
+            ]),
+          ),
+        ));
       }
       // Long single words/lines scroll with fading edges, never shrink.
       Widget renderedLine(String line) =>
@@ -8094,17 +8103,15 @@ class _VybeAlbumLabelFrame extends CustomPainter {
   final Color accent;
   final bool flushRight;
   final bool flushLeft;
-  final double? bevelHeight;
   const _VybeAlbumLabelFrame(this.accent,
-      {this.flushRight = false, this.flushLeft = false, this.bevelHeight});
+      {this.flushRight = false, this.flushLeft = false});
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width, h = size.height;
     // Reference: steep parallelogram with two *separate*, parallel
     // diagonal accent strokes. No horizontal joining bars on the wings.
-    final geometry = _VybeAlbumFrameGeometry(
-        Size(w, bevelHeight ?? h),
+    final geometry = _VybeAlbumFrameGeometry(size,
         flushLeft: flushLeft, flushRight: flushRight);
     final cut = geometry.cut;
     final offset = geometry.offset;
@@ -8122,7 +8129,7 @@ class _VybeAlbumLabelFrame extends CustomPainter {
     final fill = Paint()..color = Colors.black.withOpacity(.92);
     canvas.drawPath(frame, fill);
 
-    final strokeWidth = math.max(1.4, (bevelHeight ?? h) * .045);
+    final strokeWidth = math.max(1.4, h * .045);
     final line = Paint()
       ..color = accent
       ..style = PaintingStyle.stroke
@@ -8132,7 +8139,7 @@ class _VybeAlbumLabelFrame extends CustomPainter {
     final glow = Paint()
       ..color = accent.withOpacity(.65)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = math.max(2.2, (bevelHeight ?? h) * .11)
+      ..strokeWidth = math.max(2.2, h * .11)
       ..strokeCap = StrokeCap.square
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
 
@@ -8152,7 +8159,7 @@ class _VybeAlbumLabelFrame extends CustomPainter {
   @override
   bool shouldRepaint(covariant _VybeAlbumLabelFrame old) =>
       old.accent != accent || old.flushRight != flushRight ||
-      old.flushLeft != flushLeft || old.bevelHeight != bevelHeight;
+      old.flushLeft != flushLeft;
 }
 
 /// Restricts neon underpainting to the lower tips of brush lettering.
