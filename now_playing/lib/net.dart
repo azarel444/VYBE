@@ -13,17 +13,35 @@ import 'settings.dart';
 Future<void> _musicBrainzGate = Future<void>.value();
 DateTime _nextMusicBrainzRequest = DateTime.fromMillisecondsSinceEpoch(0);
 
-/// Serialize this module's MusicBrainz requests at just below 1 request/s.
-/// Artist fanart has its own client and may also share the public IP.
-Future<void> _waitForMusicBrainz() {
+/// Share request-start spacing between cover, genre and artist-art clients
+/// in this engine. Honor a temporary service cooldown after 429/503.
+void noteMusicBrainzResponse(int status, String? retryAfter) {
+  if (status != 429 && status != 503) return;
+  final seconds = int.tryParse(retryAfter ?? '');
+  DateTime? until;
+  if (seconds != null && seconds >= 0) {
+    until = DateTime.now().add(Duration(seconds: seconds));
+  } else if (retryAfter != null) {
+    try { until = HttpDate.parse(retryAfter); } catch (_) {}
+  }
+  final minimum = DateTime.now().add(const Duration(seconds: 3));
+  if (until == null || until.isBefore(minimum)) until = minimum;
+  if (until.isAfter(_nextMusicBrainzRequest)) _nextMusicBrainzRequest = until;
+}
+
+Future<void> waitForMusicBrainz() {
   final previous = _musicBrainzGate;
   final ready = Completer<void>();
   _musicBrainzGate = ready.future;
   return () async {
     try {
       await previous;
-      final delay = _nextMusicBrainzRequest.difference(DateTime.now());
-      if (delay > Duration.zero) await Future<void>.delayed(delay);
+      // A response can extend the cooldown while another caller is waiting.
+      while (true) {
+        final delay = _nextMusicBrainzRequest.difference(DateTime.now());
+        if (delay <= Duration.zero) break;
+        await Future<void>.delayed(delay);
+      }
       _nextMusicBrainzRequest =
           DateTime.now().add(const Duration(milliseconds: 1150));
     } finally {
@@ -34,7 +52,7 @@ Future<void> _waitForMusicBrainz() {
 
 Future<Uint8List?> httpGetBytes(Uri uri, {void Function(String)? onFailure}) async {
   if (uri.scheme != 'https') { onFailure?.call('HTTPS required'); return null; }
-  if (uri.host == 'musicbrainz.org') await _waitForMusicBrainz();
+  if (uri.host == 'musicbrainz.org') await waitForMusicBrainz();
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
   try {
     final req = await client.getUrl(uri);
@@ -42,6 +60,9 @@ Future<Uint8List?> httpGetBytes(Uri uri, {void Function(String)? onFailure}) asy
         'VYBE/1.9.9 (https://github.com/azarel444/VYBE; Android music metadata lookup)');
     final res = await req.close().timeout(const Duration(seconds: 10));
     if (res.statusCode != 200) {
+      if (uri.host == 'musicbrainz.org') {
+        noteMusicBrainzResponse(res.statusCode, res.headers.value('retry-after'));
+      }
       onFailure?.call('HTTP ${res.statusCode}');
       await res.drain<void>().timeout(const Duration(seconds: 5));
       return null;

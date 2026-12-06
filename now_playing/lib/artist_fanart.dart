@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 import 'portable_media_cache.dart';
+import 'net.dart' show waitForMusicBrainz, noteMusicBrainzResponse;
 import 'vybe_link_artist_art_cache.dart';
 
 /// Fanart.tv client. Receives the development credential from app settings.
@@ -596,12 +597,16 @@ class ArtistFanartCache {
   }
 
   Future<Map<String, dynamic>> _json(Uri uri) async {
+    if (uri.host == 'musicbrainz.org') await waitForMusicBrainz();
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
     try {
       final req = await client.getUrl(uri).timeout(const Duration(seconds: 6));
       req.headers.set(HttpHeaders.userAgentHeader, 'VYBE/1.9 (music artwork; contact via app publisher)');
       final res = await req.close().timeout(const Duration(seconds: 6));
       _requestDetails[uri.host] = 'HTTP ${res.statusCode}';
+      if (uri.host == 'musicbrainz.org') {
+        noteMusicBrainzResponse(res.statusCode, res.headers.value('retry-after'));
+      }
       if (res.statusCode != 200) return {};
       final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 8));
       if (body.length > 500000) { _requestDetails[uri.host] = 'Response too large'; return {}; }

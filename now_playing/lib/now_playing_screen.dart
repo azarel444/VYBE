@@ -121,10 +121,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final link = VybeLink.instance;
     // Genre metadata is independent of album-cover lookup and available
     // across themes; resolve once per track while Automatic genre is enabled.
-    if (settings.genreFanartMode != 0 && settings.genreFanartSelection == 0 &&
-        (enabled || !widget.driveHost || (link.enabled && link.role == 'sender'))) {
-      unawaited(model.resolveGenre());
-    }
+    final autoGenre = settings.genreFanartMode != 0 &&
+        settings.genreFanartSelection == 0 &&
+        (enabled || !widget.driveHost || (link.enabled && link.role == 'sender'));
+    model.setGenreLookupEnabled(autoGenre);
+    if (autoGenre) unawaited(model.resolveGenre());
     if (genre.isNotEmpty && settings.genreFanartRotate && GenreFanart.count(genre) > 1) {
       _genreCycleTimer ??= Timer.periodic(const Duration(seconds: 1), (_) { if (mounted) _loadGenreFanart(); });
     } else { _genreCycleTimer?.cancel(); _genreCycleTimer = null; }

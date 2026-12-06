@@ -69,11 +69,41 @@ class NowPlayingModel extends ChangeNotifier {
     if (isSpotifyAdvertisement) return 'Not available for advertisements';
     if (_linkReceiverActive) return genreSource.isEmpty ? 'Waiting for genre from VYBE Connect' : genreSource;
     if (_genreLookupRunning && _genreLookupTrack == _trackKey) return 'Looking up genre…';
+    if (_genreRetryTimer?.isActive == true && _genreLookupTrack == _trackKey) {
+      return '$genreSource • Auto retry in ${_genreRetryDelay}s';
+    }
     return genreSource.isEmpty ? 'Waiting to start genre lookup' : genreSource;
   }
   String _genreLookupTrack = '';
   DateTime? _genreLookupRetry;
   bool _genreLookupRunning = false;
+  bool _genreLookupEnabled = false;
+  Timer? _genreRetryTimer;
+  int _genreRetryAttempt = 0;
+  int _genreRetryDelay = 0;
+  bool _genreLookupFinished = false;
+
+  void setGenreLookupEnabled(bool enabled) {
+    if (_genreLookupEnabled == enabled) return;
+    _genreLookupEnabled = enabled;
+    if (!enabled) _resetGenreLookup();
+  }
+
+  void _scheduleGenreRetry(String key, int generation) {
+    const delays = [5, 10, 20, 40, 60];
+    _genreRetryDelay = delays[math.min(_genreRetryAttempt, delays.length - 1)];
+    if (_genreRetryAttempt < delays.length - 1) _genreRetryAttempt++;
+    final delay = Duration(seconds: _genreRetryDelay);
+    _genreLookupRetry = DateTime.now().add(delay);
+    _genreRetryTimer?.cancel();
+    _genreRetryTimer = Timer(delay, () {
+      _genreRetryTimer = null;
+      if (_disposed || !_genreLookupEnabled || _linkReceiverActive ||
+          !active || _trackKey != key ||
+          _genreLookupGeneration != generation || genreSource == 'Player tag') return;
+      unawaited(resolveGenre(force: true));
+    });
+  }
   int _genreLookupGeneration = 0;
   final Map<String, String> _genreCache = {};
 
@@ -82,16 +112,28 @@ class NowPlayingModel extends ChangeNotifier {
     _genreLookupTrack = '';
     _genreLookupRunning = false;
     _genreLookupRetry = null;
+    _genreRetryTimer?.cancel();
+    _genreRetryTimer = null;
+    _genreRetryAttempt = 0;
+    _genreRetryDelay = 0;
+    _genreLookupFinished = false;
   }
 
   Future<void> resolveGenre({bool force = false}) async {
-    if (_disposed || _linkReceiverActive || !active || isSpotifyAdvertisement ||
+    if (_disposed || !_genreLookupEnabled || _linkReceiverActive || !active || isSpotifyAdvertisement ||
         genreSource == 'Player tag' || title.trim().isEmpty ||
         artist.trim().isEmpty || _trackKey.isEmpty) return;
     if (GenreFanart.normalize(genre).isNotEmpty &&
         (genreSource == 'Artist catalog' || genreSource == 'Cached artist catalog')) return;
     if (_genreLookupTrack == _trackKey &&
-        (_genreLookupRunning || (!force && (_genreLookupRetry?.isAfter(DateTime.now()) ?? false)))) return;
+        (_genreLookupRunning || (!force && (_genreLookupFinished ||
+            (_genreLookupRetry?.isAfter(DateTime.now()) ?? false))))) return;
+    // If a media notification arrives at the deadline just before the timer,
+    // let it perform the same retry instead of returning a cached failure.
+    final bypassFailureCache = force || (_genreLookupTrack == _trackKey &&
+        _genreLookupRetry != null);
+    _genreRetryTimer?.cancel();
+    _genreRetryTimer = null;
     final key = _trackKey;
     final generation = ++_genreLookupGeneration;
     _genreLookupTrack = key;
@@ -108,21 +150,26 @@ class NowPlayingModel extends ChangeNotifier {
       final cached = _genreCache[key];
       result = cached != null
           ? GenreLookupResult(cached, 'Cached artist catalog')
-          : await GenreFanart.lookupDetailed(title, artist, album, force: force);
+          : await GenreFanart.lookupDetailed(title, artist, album, force: bypassFailureCache);
     } catch (_) {
       result = const GenreLookupResult('', 'Lookup failed: unexpected error');
     }
     if (_disposed || _genreLookupGeneration != generation || _trackKey != key) return;
     _genreLookupRunning = false;
-    _genreLookupRetry = result.genre.isEmpty
-        ? DateTime.now().add(const Duration(minutes: 2)) : null;
-    if (_linkReceiverActive || genreSource == 'Player tag') return;
+    if (!_genreLookupEnabled || _linkReceiverActive || genreSource == 'Player tag') return;
+    _genreLookupFinished = !result.retryable;
+    _genreLookupRetry = null;
     if (result.genre.isNotEmpty) {
       _genreCache[key] = result.genre;
       if (_genreCache.length > 200) _genreCache.remove(_genreCache.keys.first);
       genre = result.genre;
     }
     genreSource = result.status;
+    if (result.retryable && result.genre.isEmpty && active) {
+      _scheduleGenreRetry(key, generation);
+    } else {
+      _genreRetryAttempt = 0;
+    }
     // Even a cache hit must not notify synchronously from a settings listener.
     scheduleMicrotask(() {
       if (!_disposed && _genreLookupGeneration == generation && _trackKey == key) notifyListeners();
@@ -1277,6 +1324,7 @@ class NowPlayingModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _resetGenreLookup();
     _sub?.cancel();
     _fftSub?.cancel();
     _netTimer?.cancel();
@@ -1310,6 +1358,7 @@ class NowPlayingModel extends ChangeNotifier {
     _linkDisconnectTimer?.cancel();
     _linkDisconnectTimer = null;
     if (on) {
+      if (!_linkReceiverActive) _resetGenreLookup();
       _linkReceiverActive = true;
       _linkInactiveTimer?.cancel();
       _linkInactiveTimer = null;
@@ -1581,6 +1630,7 @@ class NowPlayingModel extends ChangeNotifier {
       genre = suppliedGenre;
       genreSource = GenreFanart.normalize(suppliedGenre).isNotEmpty ? 'Player tag' : '';
     } else if (GenreFanart.normalize(suppliedGenre).isNotEmpty) {
+      if (genreSource != 'Player tag') _resetGenreLookup();
       genre = suppliedGenre;
       genreSource = 'Player tag';
     }

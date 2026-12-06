@@ -6,6 +6,13 @@ class GenreLookupResult {
   final String genre;
   final String status;
   const GenreLookupResult(this.genre, this.status);
+  bool get retryable => genre.isEmpty && (
+      status.startsWith('Lookup failed: HTTP 5') ||
+      status.startsWith('Lookup failed: HTTP 429') ||
+      status.startsWith('Lookup failed: HTTP 408') ||
+      status.startsWith('Lookup failed: network') ||
+      status.startsWith('Lookup failed: Network') ||
+      status.startsWith('Lookup failed: request timed out'));
 }
 
 class _GenreLookupFailure implements Exception {
