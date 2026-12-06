@@ -4071,13 +4071,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
               ? Container(
                   color: const Color(0xFF111827),
                   child: Image.asset('assets/vybe_album_placeholder.png',
-                     width: w, height: h, fit: BoxFit.cover),
+                     width: w, height: h, fit: BoxFit.contain),
                 )
               : Image.memory(
                   art.bytes,
                   width: w,
                   height: h,
-                  fit: BoxFit.cover,
+                  fit: BoxFit.contain,
                   gaplessPlayback: true,
                   filterQuality: FilterQuality.high,
                 ),
@@ -4166,16 +4166,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     ));
   }
 
-  /// Cover on the left half of the screen, edge to edge. A vertical
-  /// visualizer runs along the cover's edge, and the song info and lyrics
-  /// are right-aligned in the space to the right of it.
+  /// Use a full-height square cover on typical landscape screens.
+  /// On unusually narrow layouts reserve enough width for the metadata
+  /// and contain the whole image rather than cutting off its edges.
   Widget _edgeLayout(double w, double h) {
     final swapped = settings.layoutSwap;
+    final artWidth = math.min(h, w * .64);
     final artPanel = SizedBox(
-      width: w * 0.5,
+      width: artWidth,
       height: h,
       child: Stack(fit: StackFit.expand, clipBehavior: Clip.none, children: [
-        _edgeArt(w * 0.5, h),
+        _edgeArt(artWidth, h),
         Positioned(
           left: swapped ? 0 : null,
           right: swapped ? null : 0,
@@ -4229,15 +4230,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     );
   }
 
-  /// Narrow screens: the cover takes the top half edge to edge, with the
-  /// visualizer, song info and lyrics centered below it.
+  /// On portrait screens use a full-width square cover whenever it
+  /// fits, retaining room below for the visualizer and metadata.
   Widget _edgeNarrow(double w, double h) {
+    final artHeight = math.min(w, h * .55);
     return Column(
       children: [
         SizedBox(
-          width: w, height: h * 0.5,
+          width: w, height: artHeight,
           child: Stack(fit: StackFit.expand, clipBehavior: Clip.none, children: [
-            _edgeArt(w, h * 0.5),
+            _edgeArt(w, artHeight),
             Positioned(left: 0, right: 0, bottom: 0, height: 2.0,
               child: _edgeAlbumAccent(vertical: false)),
           ]),
