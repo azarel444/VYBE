@@ -9,16 +9,18 @@ class AmbientZone {
   final int id;
   String address, name, protocol;
   int slot;
+  int sections;
   String style;
   bool reversed, enabled;
   AmbientZone(this.id, {this.address = '', this.name = '', this.protocol = 'symphony',
-    this.slot = 0, this.style = 'solid', this.reversed = false, this.enabled = true});
+    this.slot = 0, this.sections = 0, this.style = 'solid', this.reversed = false, this.enabled = true});
   Map<String,dynamic> toJson() => {'id':id,'address':address,'name':name,
-    'protocol':protocol,'slot':slot,'style':style,'reversed':reversed,'enabled':enabled};
+    'protocol':protocol,'slot':slot,'sections':sections,'style':style,'reversed':reversed,'enabled':enabled};
   static AmbientZone fromJson(Map m) => AmbientZone((m['id'] as int).clamp(0,3).toInt(),
     address:m['address'] as String? ?? '',name:m['name'] as String? ?? '',
     protocol:m['protocol'] == 'segment' ? 'segment' : 'symphony',
     slot:((m['slot'] as int?) ?? 0).clamp(0,2).toInt(),
+    sections: const [0,5,9,20].contains(m['sections']) ? m['sections'] as int : 0,
     style: m['style']=='two'?'two':m['style']=='three'?'three':'solid',
     reversed:m['reversed']==true,enabled:m['enabled'] != false);
 }
@@ -28,12 +30,22 @@ class _Output {
   final int level;
   final List<Color>? segments;
   const _Output(this.color,this.level,[this.segments]);
-  Color at(int i) => segments?[i] ?? color;
+  Color sample(double t) {
+    final list=segments;
+    if(list==null || list.length<2)return color;
+    final p=t.clamp(0.0,1.0).toDouble()*(list.length-1);
+    final i=p.floor();
+    return i>=list.length-1?list.last:Color.lerp(list[i],list[i+1],p-i)!;
+  }
   bool same(_Output? other) {
     if (other==null || color.value!=other.color.value || level!=other.level ||
         (segments==null)!=(other.segments==null)) return false;
     if (segments!=null) {
-      for(var i=0;i<20;i++) { if(at(i).value!=other.at(i).value) return false; }
+      final list=other.segments!;
+      if(segments!.length!=list.length)return false;
+      for(var i=0;i<list.length;i++) {
+        if(segments![i].value!=list[i].value)return false;
+      }
     }
     return true;
   }
@@ -283,10 +295,15 @@ class AmbientSync {
       _adjust(palette[(z.slot+1)%3]),
       if(z.style=='three')_adjust(palette[(z.slot+2)%3]),
     ];
-    final colors=List<Color>.generate(20,(i){
-      final p=i/19*(stops.length-1);
-      final j=p.floor().clamp(0,stops.length-2).toInt();
-      return _blend(stops[j],stops[j+1],p-j);
+    // Native color entries are variable length; automatic sends exactly
+    // the requested palette stops, rather than assuming 20 visible sections.
+    final count=z.sections==0?stops.length:z.sections;
+    final middle=count~/2;
+    final colors=List<Color>.generate(count,(i){
+      if(stops.length==2)return _blend(stops[0],stops[1],i/(count-1));
+      // Preserve the exact middle palette color even for even counts.
+      return i<=middle?_blend(stops[0],stops[1],i/middle):
+          _blend(stops[1],stops[2],(i-middle)/(count-1-middle));
     },growable:false);
     return z.reversed?colors.reversed.toList(growable:false):colors;
   }
@@ -310,8 +327,9 @@ class AmbientSync {
     if(z.protocol!='segment')return;
     enabled=false; _stopMotion(); _updateRetry(); _last.clear();
     await save();
-    const a=Color(0xffff0000),b=Color(0xff0000ff);
-    final sections=List<Color>.generate(20,(i)=>_blend(a,b,i/19),growable:false);
+    // Three exact native entries, independent of the current song,
+    // saturation, gradient setting or transition.
+    const sections=[Color(0xffff0000),Color(0xff00ff00),Color(0xff0000ff)];
     await _write(z,_Output(sections.first,brightness,sections),manual:true);
   }
 
@@ -371,8 +389,14 @@ class AmbientSync {
       final t=z.protocol=='symphony' || fadeMs==0 || _last[z.id]==null ? 1.0 :
         (now.difference(_started[z.id] ?? now).inMilliseconds/fadeMs).clamp(0.0,1.0).toDouble();
       final eased=t*t*(3-2*t);
-      final sections=t>=1 || (from.segments==null && to.segments==null) ? null :
-        List<Color>.generate(20,(i)=>_blend(from.at(i),to.at(i),eased),growable:false);
+      final count=to.segments?.length ?? from.segments?.length ?? 0;
+      final sections=t>=1 || count<2 ? null :
+        List<Color>.generate(count,(i){
+          final position=i/(count-1);
+          final previous=from.segments?.length==count?from.segments![i]:from.sample(position);
+          final next=to.segments?.length==count?to.segments![i]:to.sample(position);
+          return _blend(previous,next,eased);
+        },growable:false);
       final o=t>=1?to:_Output(sections?.first??_blend(from.color,to.color,eased),
         (from.level+(to.level-from.level)*eased).round(),sections);
       if(!o.same(_last[z.id])) unawaited(_write(z,o));
@@ -508,6 +532,12 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
                 DropdownMenuItem(value:'two',child:Text('Two-color gradient')),
                 DropdownMenuItem(value:'three',child:Text('Three-color gradient')),
               ],(v)=>changed(()=>z.style=v)),
+              if(z.style!='solid')picker<int>('Gradient color entries',z.sections,const [
+                DropdownMenuItem(value:0,child:Text('Automatic (2 or 3 exact colors)')),
+                DropdownMenuItem(value:5,child:Text('5 blended entries')),
+                DropdownMenuItem(value:9,child:Text('9 blended entries')),
+                DropdownMenuItem(value:20,child:Text('20 blended entries')),
+              ],(v)=>changed(()=>z.sections=v)),
               if(z.style!='solid')SwitchListTile(title:const Text('Reverse gradient direction'),
                 value:z.reversed,onChanged:busy?null:(v)=>changed(()=>z.reversed=v)),
               if(sync.source=='fixed' && z.style!='solid')
@@ -524,7 +554,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
                   child:Text(entry.key)),
               if(z.protocol=='segment')
                 OutlinedButton(onPressed:busy||state['ready']!=true?null:()=>run(()=>sync.testGradient(z)),
-                  child:const Text('Test gradient')),
+                  child:const Text('Test 3 RGB colors')),
             ]),
           ],
           const Divider(),
