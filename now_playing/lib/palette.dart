@@ -19,12 +19,11 @@ class ArtPalette {
     Color(0xFFFF6FA8), // rose
   );
 
-  /// Soft white-blue tints, used when the art has no real color (black and
-  /// white covers) so the visualizer still matches instead of inventing hues.
+  /// Achromatic tones for black-and-white artwork.
   static const neutral = ArtPalette(
-    Color(0xFFEAF0FA),
-    Color(0xFFB4BED2),
-    Color(0xFF8590A8),
+    Color(0xFFF0F0F0),
+    Color(0xFFBEBEBE),
+    Color(0xFF909090),
   );
 
   List<Color> get colors => [a, b, c];
@@ -63,7 +62,7 @@ class ArtAssets {
       final img = frame.image;
       final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
       final palettes = data == null
-          ? <ArtPalette>[ArtPalette.fallback, ArtPalette.neutral]
+          ? <ArtPalette>[ArtPalette.neutral, ArtPalette.neutral]
           : _extract(data, img.width, img.height);
       // A valid decoded image is artwork. Do not guess whether it is a
       // placeholder from pixel colors: that rejects real minimalist covers.
@@ -109,8 +108,10 @@ class ArtAssets {
       final hsv = HSVColor.fromColor(Color.fromARGB(
           255, d.getUint8(i * 4), d.getUint8(i * 4 + 1), d.getUint8(i * 4 + 2)));
       valueSum += hsv.value;
-      if (hsv.saturation < 0.18 || hsv.value < 0.18) continue;
+      // Require visible RGB chroma as well as saturation and value.
+      // Dark tinted shadows and weak color casts are not vivid accents.
       final score = hsv.saturation * hsv.value;
+      if (hsv.saturation < .27 || hsv.value < .32 || score < .20) continue;
       final bi = (hsv.hue ~/ 30) % bins;
       wt[bi] += score;
       counts[bi]++;
@@ -129,11 +130,10 @@ class ArtAssets {
       // Black and white or very dark art: stay neutral.
       final v = n == 0 ? 0.8 : valueSum / n;
       Color gray(double mul) => HSVColor.fromAHSV(
-              1, 215, 0.08, (mul * (0.7 + 0.3 * v)).clamp(0.0, 1.0).toDouble())
+              1, 0, 0, (mul * (0.7 + 0.3 * v)).clamp(0.0, 1.0).toDouble())
           .toColor();
       final screen = ArtPalette(gray(1.0), gray(0.8), gray(0.62));
-      // Do not turn the screen's synthetic blue-gray tint into a fully
-      // saturated blue light on monochrome artwork.
+      // Both palettes remain achromatic.
       const neutral = ArtPalette(Colors.white, Colors.white, Colors.white);
       return <ArtPalette>[screen, neutral];
     }
@@ -160,8 +160,8 @@ class ArtAssets {
     // the dominant hue. Keep neighboring hues from filling every slot.
     final accents = <HSVColor>[first];
     for (final i in order.skip(1)) {
-      if (wt[i] < wt[order[0]] * .006) break;
-      if (counts[i] < math.max(12, n * .002) || wt[i] < n * .0015) continue;
+      if (wt[i] < wt[order[0]] * .025) break;
+      if (counts[i] < math.max(12, n * .005) || wt[i] < n * .0015) continue;
       final candidate = rep(i);
       if (accents.any((c) => _hueDist(c.hue, candidate.hue) < 35)) continue;
       accents.add(candidate);
@@ -174,7 +174,7 @@ class ArtAssets {
     // shades. Require more pixel support for the relaxed separation pass.
     if (accents.length < 3) {
       for (final i in order.skip(1)) {
-        if (wt[i] < wt[order[0]] * .02) break;
+        if (wt[i] < wt[order[0]] * .025) break;
         if (counts[i] < math.max(12, n * .005) || wt[i] < n * .0015) continue;
         final candidate = rep(i);
         if (accents.any((c) => _hueDist(c.hue, candidate.hue) < 16)) continue;
