@@ -62,10 +62,10 @@ class AmbientLights(private val activity: Activity) {
         Build.VERSION.SDK_INT < 23 || activity.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun status(): Map<String, Any> = mapOf(
+    private fun status(includeColorDiagnostics: Boolean = false): Map<String, Any> = mapOf(
         "state" to state, "detail" to detail, "ready" to ready,
         "scanning" to (scan != null), "address" to address, "mtu" to mtu,
-        "devices" to devices.values.toList(), "discoveryReport" to (
+        "devices" to devices.values.toList(), "discoveryReport" to (if (!includeColorDiagnostics) discoveryReport else
             discoveryReport + "\nLatest color write: " + lastColorResult +
                 (lastColorPacket?.let { packet ->
                     "\nLatest color packet: " + packet.joinToString(" ") { "%02X".format(it.toInt() and 255) } +
@@ -90,7 +90,7 @@ class AmbientLights(private val activity: Activity) {
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         try {
             when (call.method) {
-                "status" -> result.success(status())
+                "status" -> result.success(status(includeColorDiagnostics = true))
                 "scan" -> {
                     if (!permitted()) {
                         if (Build.VERSION.SDK_INT >= 23)
