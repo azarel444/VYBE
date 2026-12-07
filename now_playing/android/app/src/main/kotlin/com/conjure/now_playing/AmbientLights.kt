@@ -29,6 +29,26 @@ class AmbientLights(private val activity: Activity) {
         (activity.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
     private val writeId = UUID.fromString("0000ff01-0000-1000-8000-00805f9b34fb")
     private val serviceId = UUID.fromString("0000ffff-0000-1000-8000-00805f9b34fb")
+    private val notifyId = UUID.fromString("0000ff02-0000-1000-8000-00805f9b34fb")
+    private val cccdId = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+    private var productId = -1
+    private var bleVersion = -1
+    private var identitySource = "Unknown"
+    private var stateReply = ""
+    private var notifier: BluetoothGattCharacteristic? = null
+    private var handshake = false
+    private var queryWriting = false
+    private var actualSections = -1
+    private var ledsPerSection = -1
+    private fun hex(bytes: ByteArray) = bytes.joinToString(" ") { "%02X".format(it.toInt() and 255) }
+    private fun u(bytes: ByteArray, i: Int) = bytes[i].toInt() and 255
+    private fun family(id: Int) = when (id) {
+        121, 170, 173, 83, 86, 101, 103, 104, 105, 106, 107, 110, 119, 133, 171, 175, 181, 183, 184, 188, 193, 182, 242, 243, 520, 530, 533, 539, 556, 558, 559, 560, 563, 578, 602, 604, 609 -> "E1 segment"
+        100, 197, 253, 134, 87, 88, 195, 132, 203, 224, 231, 232, 245, 252, 257, 519, 527, 528, 541, 552, 553, 554, 557, 576, 577, 579, 580, 586, 514 -> "E0 01 string lights"
+        62 -> "E0 01 v3"
+        194 -> "E0 02 curtain"
+        else -> "Unverified"
+    }
     private val devices = linkedMapOf<String, Map<String, Any>>()
     private var scan: ScanCallback? = null
     private var scanner: BluetoothLeScanner? = null
@@ -66,16 +86,21 @@ class AmbientLights(private val activity: Activity) {
     private fun status(includeColorDiagnostics: Boolean = false): Map<String, Any> = mapOf(
         "state" to state, "detail" to detail, "ready" to ready,
         "scanning" to (scan != null), "address" to address, "mtu" to mtu,
-        "devices" to devices.values.toList(), "discoveryReport" to (if (!includeColorDiagnostics) discoveryReport else
-            discoveryReport + "\nLatest color write: " + lastColorResult +
+        "devices" to devices.values.toList(), "productId" to productId, "bleVersion" to bleVersion,
+        "controllerFamily" to family(productId), "actualSections" to actualSections, "ledsPerSection" to ledsPerSection,
+        "discoveryReport" to (if (!includeColorDiagnostics) discoveryReport else
+            discoveryReport + "\nController product ID: $productId ($identitySource); family: ${family(productId)}; BLE version: $bleVersion" +
+                "\nController state: $stateReply\nReported sections: $actualSections; LEDs per section: $ledsPerSection" +
+                "\nLatest color write: " + lastColorResult +
                 (lastColorPacket?.let { packet ->
                     "\nLatest color packet: " + packet.joinToString(" ") { "%02X".format(it.toInt() and 255) } +
-                        if (packet.size >= 15 && (packet[8].toInt() and 255) == 0xe1 &&
-                            (packet[9].toInt() and 255) == 3) {
-                            val count = packet[14].toInt() and 255
+                        if (packet.size >= 15 && u(packet, if (u(packet,0) and 3 == 1) 9 else 8) == 0xe1 &&
+                            u(packet, if (u(packet,0) and 3 == 1) 10 else 9) == 3) {
+                            val offset = if (u(packet,0) and 3 == 1) 9 else 8
+                            val count = u(packet,offset+6)
                             "\nHSV entries (" + count + "): " +
                                 (0 until count).mapNotNull { index ->
-                                    val i = 15 + index * 4
+                                    val i = offset + 7 + index * 4
                                     if (i + 3 >= packet.size) null else {
                                         val hs = ((packet[i+1].toInt() and 255) shl 8) or
                                             (packet[i+2].toInt() and 255)
@@ -181,16 +206,27 @@ class AmbientLights(private val activity: Activity) {
                     val ids = record?.manufacturerSpecificData
                     var vendor = false
                     if (ids != null) for (i in 0 until ids.size())
-                        if (ids.keyAt(i) in 0x5a00..0x5aff) vendor = true
-                    val serviceData = record?.serviceData?.keys?.any {
-                        it.uuid.toString().startsWith("00005a", ignoreCase = true)
-                    } == true
+                        if (ids.keyAt(i) in 0x5a00..0x5cff || ids.keyAt(i) == 0x1102) vendor = true
+                    val serviceEntry = record?.serviceData?.entries?.firstOrNull {
+                        val uuid = it.key.uuid.toString().lowercase()
+                        uuid.take(6) in setOf("00005a","00005b","00005c","00005d","00005e") && it.value.size in setOf(14,27)
+                    }
+                    val serviceData = serviceEntry != null
+                    val manufacturer = if (ids == null) null else (0 until ids.size()).mapNotNull { i ->
+                        if (ids.keyAt(i) in 0x5a00..0x5cff) ids.valueAt(i) else null
+                    }.firstOrNull { it.size == 27 && u(it,1) in 1..15 }
+                    val identity = serviceEntry?.value ?: if (previous?.get("identitySource") == "service data") null else manufacturer
+                    val pid = identity?.let { (u(it,8) shl 8) or u(it,9) } ?: (previous?.get("productId") as? Int ?: -1)
+                    val ver = identity?.let { u(it,1) } ?: (previous?.get("bleVersion") as? Int ?: -1)
+                    val source = if (serviceEntry != null) "service data" else if (identity != null) "manufacturer data" else previous?.get("identitySource")?.toString() ?: "Unknown"
                     val known = vendor || serviceData || record?.serviceUuids?.any { it.uuid == serviceId } == true ||
                         name.startsWith("IOTBT", true) || name.startsWith("LEDnet", true) ||
                         name.startsWith("Controller", true) || name.startsWith("Zengge", true)
                     if (known || name.isNotBlank() || previous != null) devices[addr] = mapOf(
                         "address" to addr, "name" to name.ifBlank { "BLE light candidate" },
                         "rssi" to result.rssi, "candidate" to known,
+                        "productId" to pid, "bleVersion" to ver, "identitySource" to source,
+                        "advertisement" to (identity?.let { hex(it) } ?: previous?.get("advertisement")?.toString().orEmpty()),
                         "protocol" to if (name.startsWith("IOTBT", true) || serviceData ||
                             previous?.get("protocol") == "segment") "segment" else "symphony"
                     )
@@ -214,6 +250,12 @@ class AmbientLights(private val activity: Activity) {
         val old = gatt
         gatt = null
         writer = null
+        notifier = null
+        handshake = false
+        queryWriting = false
+        actualSections = -1
+        ledsPerSection = -1
+        stateReply = ""
         ready = false
         emptyDiscoveryRetried = false
         busy = false
@@ -252,9 +294,14 @@ class AmbientLights(private val activity: Activity) {
         if (ad == null || !ad.isEnabled) { state = "Bluetooth unavailable or off"; return }
         address = a
         protocol = p
+        val identity = devices[a]
+        productId = identity?.get("productId") as? Int ?: -1
+        bleVersion = identity?.get("bleVersion") as? Int ?: -1
+        identitySource = identity?.get("identitySource")?.toString() ?: "Unknown"
         state = "Connecting"
         detail = ""
         discoveryReport = "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\nAndroid SDK: " + Build.VERSION.SDK_INT + "\nController: " + a + "\nProtocol: " + p + "\nConnecting with TRANSPORT_LE"
+        discoveryReport += "\nAdvertised identity: $productId, BLE $bleVersion, $identitySource; ${identity?.get("advertisement") ?: "not captured"}"
         val generation = connectGeneration
         reconnectPending = true
         // Older vendor Bluetooth stacks need time to release a closed GATT
@@ -337,8 +384,9 @@ class AmbientLights(private val activity: Activity) {
                     fail(g, if (found) "FF01 found but not writable" else "FF01 missing from ${services.size} discovered services")
                     return@post
                 }
+                notifier = services.asSequence().flatMap { it.characteristics.asSequence() }.firstOrNull { it.uuid == notifyId }
                 state = "Negotiating packet size"
-                if (!g.requestMtu(185)) finishReady(g)
+                if (!g.requestMtu(if (bleVersion >= 8) 512 else 186)) startHandshake(g)
             }
         }
 
@@ -347,13 +395,33 @@ class AmbientLights(private val activity: Activity) {
                 if (gatt !== g) return@post
                 discoveryReport += "\nMTU callback: status=$status mtu=$newMtu"
                 if (status == BluetoothGatt.GATT_SUCCESS) mtu = newMtu
-                finishReady(g)
+                startHandshake(g)
             }
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            main.post {
+                if (gatt !== g || !handshake || descriptor.uuid != cccdId) return@post
+                discoveryReport += "\nNotification subscription: GATT $status"
+                if (status == BluetoothGatt.GATT_SUCCESS) queryState(g) else finishReady(g)
+            }
+        }
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            val value = characteristic.value?.copyOf() ?: return
+            main.post { if (gatt === g && characteristic.uuid == notifyId) receiveState(g,value) }
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
             main.post {
-                if (gatt !== g || c.uuid != writeId || !busy) return@post
+                if (gatt !== g || c.uuid != writeId) return@post
+                if (queryWriting) {
+                    queryWriting = false
+                    discoveryReport += "\nRead-only state query write: GATT $status"
+                    if (status != BluetoothGatt.GATT_SUCCESS || stateReply.isNotEmpty()) finishReady(g)
+                    return@post
+                }
+                if (!busy) return@post
                 val completed = inFlight
                 inFlight = null
                 busy = false
@@ -369,9 +437,61 @@ class AmbientLights(private val activity: Activity) {
         }
     }
 
+    private fun startHandshake(g: BluetoothGatt) {
+        if (gatt !== g || ready || handshake) return
+        handshake = true
+        state = "Reading controller identity"
+        val n = notifier
+        val descriptor = n?.getDescriptor(cccdId)
+        if (n == null || descriptor == null || !g.setCharacteristicNotification(n,true)) {
+            discoveryReport += "\nFF02 notification unavailable; preserving configured protocol"
+            finishReady(g); return
+        }
+        descriptor.value = if (n.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
+            BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+        if (!g.writeDescriptor(descriptor)) { finishReady(g); return }
+        main.postDelayed({ if (gatt === g && handshake && !queryWriting) finishReady(g) }, 2500)
+    }
+
+    private fun queryState(g: BluetoothGatt) {
+        if (gatt !== g || !handshake) return
+        val c = writer ?: run { finishReady(g); return }
+        // Read-only EA 81 query. Never change LED count, chip type or RGB order.
+        val bytes = frame(byteArrayOf(0xea.toByte(),0x81.toByte(),0x8a.toByte(),0x8b.toByte()),0x0a)
+        discoveryReport += "\nState query packet: " + hex(bytes)
+        c.writeType = if (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        c.value = bytes
+        queryWriting = true
+        if (!g.writeCharacteristic(c)) { queryWriting = false; finishReady(g); return }
+        main.postDelayed({
+            if (gatt === g && handshake) {
+                if (queryWriting) { fail(g,"State query write timed out"); return@postDelayed }
+                finishReady(g)
+            }
+        }, 2200)
+    }
+
+    private fun receiveState(g: BluetoothGatt, bytes: ByteArray) {
+        if (bytes.size < 8 || (u(bytes,0) and 0x40) != 0) return
+        val start = if ((u(bytes,0) and 3) == 1) 9 else 8
+        if (bytes.size < start+6 || u(bytes,start) != 0xea || u(bytes,start+1) != 0x81) return
+        val payload = bytes.copyOfRange(start,bytes.size)
+        productId = (u(payload,3) shl 8) or u(payload,4)
+        identitySource = "EA 81 response"
+        stateReply = hex(payload)
+        if (family(productId) == "E1 segment" && payload.size >= 19) {
+            ledsPerSection = (u(payload,17) shl 8) or u(payload,18)
+            actualSections = if (payload.size > 23) u(payload,23) else 1
+        }
+        if (handshake && !queryWriting) finishReady(g)
+    }
+
     private fun finishReady(g: BluetoothGatt) {
-        if (gatt !== g) return
-        val requiredMtu = if (protocol == "segment") 98 else 24
+        if (gatt !== g || ready) return
+        handshake = false
+        queryWriting = false
+        val requiredMtu = (if (protocol == "segment") 98 else 24) + if (bleVersion >= 8) 1 else 0
         if (mtu < requiredMtu) {
             fail(g, "MTU $mtu too small for $protocol (needs $requiredMtu)")
             return
@@ -421,9 +541,15 @@ class AmbientLights(private val activity: Activity) {
             b[12] = b.take(12).sumOf { it.toInt() and 255 }.toByte()
             b
         }
+        return frame(payload,0x0b)
+    }
+
+    private fun frame(payload: ByteArray, command: Int): ByteArray {
         seq = (seq + 1) and 255
-        return byteArrayOf(0,seq.toByte(),0x80.toByte(),0,0,payload.size.toByte(),
-            (payload.size + 1).toByte(),0x0b) + payload
+        val size = payload.size
+        return if (bleVersion >= 8) byteArrayOf(1,seq.toByte(),0x80.toByte(),0,
+            (size shr 8).toByte(),size.toByte(),((size+1) shr 8).toByte(),(size+1).toByte(),command.toByte()) + payload
+        else byteArrayOf(0,seq.toByte(),0x80.toByte(),0,(size shr 8).toByte(),size.toByte(),(size+1).toByte(),command.toByte()) + payload
     }
 
     private fun flush() {

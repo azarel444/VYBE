@@ -364,8 +364,8 @@ class AmbientSync {
     await save();
     // Explicit full-strip RGB test: seven red, six green, seven blue.
     // No interpolation or palette extraction in this diagnostic.
-    final sections=List<Color>.generate(20,(i)=>i<7?Colors.red:
-      i<13?const Color(0xff00ff00):Colors.blue,growable:false);
+    final sections=List<Color>.generate(20,(i)=>i<7?const Color(0xffff0000):
+      i<13?const Color(0xff00ff00):const Color(0xff0000ff),growable:false);
     await _write(z,_Output(sections.first,brightness,sections),manual:true);
   }
 
@@ -563,6 +563,10 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
           Text(z.address.isEmpty?'No controller selected':'${z.name} • ${z.address}'),
           Text(state['state']?.toString()??'Disconnected',style:const TextStyle(fontSize:17)),
           Text(state['detail']?.toString()??''),
+          if ((state['productId'] as int? ?? -1) >= 0)
+            Text('Product ${state['productId']} • ${state['controllerFamily']} • BLE ${state['bleVersion']}'),
+          if ((state['actualSections'] as int? ?? -1) > 0)
+            Text('Controller reports ${state['actualSections']} sections, ${state['ledsPerSection']} LEDs per section'),
           Wrap(spacing:8,runSpacing:8,children:[
             FilledButton.icon(onPressed:busy?null:()=>run(()async{await sync.call('scan',{'zone':z.id});}),
               icon:const Icon(Icons.bluetooth_searching),label:const Text('Scan for lights')),
