@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'native_preferences.dart';
 
 import 'palette.dart';
+import 'genre_fanart.dart';
 
 /// All user-adjustable options, saved on the device.
 class AppSettings extends ChangeNotifier {
@@ -412,7 +413,7 @@ class AppSettings extends ChangeNotifier {
     fanartCycleSeconds = integer('fanartCycleSeconds', 10, 5, 300);
     genreFanartMode = integer('genreFanartMode', 1, 0, 2);
     fanartGenreMix = flag('fanartGenreMix', false);
-    genreFanartSelection = integer('genreFanartSelection', 0, 0, 12);
+    genreFanartSelection = integer('genreFanartSelection', 0, 0, GenreFanart.ids.length);
     genreFanartRotate = flag('genreFanartRotate', true);
     genreMatchAlbumColors = flag('genreMatchAlbumColors', false);
     genreMatchIntensity = number('genreMatchIntensity', .65, 0.0, 1.0);
@@ -659,7 +660,7 @@ class AppSettings extends ChangeNotifier {
     fanartCycleSeconds = _int(p, 'fanartCycleSeconds', 10, 5, 300);
     genreFanartMode = _int(p, 'genreFanartMode', 1, 0, 2);
     fanartGenreMix = p.getBool('fanartGenreMix') ?? false;
-    genreFanartSelection = _int(p, 'genreFanartSelection', 0, 0, 12);
+    genreFanartSelection = _int(p, 'genreFanartSelection', 0, 0, GenreFanart.ids.length);
     genreFanartRotate = p.getBool('genreFanartRotate') ?? true;
     genreMatchAlbumColors = p.getBool('genreMatchAlbumColors') ?? false;
     genreMatchIntensity = (p.getDouble('genreMatchIntensity') ?? .65).clamp(0.0, 1.0).toDouble();

@@ -21,27 +21,43 @@ class _GenreLookupFailure implements Exception {
 }
 
 class GenreFanart {
-  static const ids = <String>['pop', 'rock', 'indie', 'hip_hop', 'rnb_soul', 'electronic', 'lofi_chillhop', 'ambient_new_age', 'jazz_blues', 'country_americana', 'metal', 'classical_orchestral'];
-  static const labels = <String>['Pop', 'Rock', 'Indie', 'Hip Hop', 'R&B / Soul', 'Electronic', 'Lofi / Chillhop', 'Ambient / New Age', 'Jazz / Blues', 'Country / Americana', 'Metal', 'Classical / Orchestral'];
-  static int count(String genre) => const ['indie', 'hip_hop', 'electronic'].contains(genre) ? 2 : 1;
+  // Preserve the first 12 manual-selection slots for saved profiles.
+  // Former combined slots now select their primary genre; split genres append.
+  static const ids = <String>['pop', 'rock', 'indie', 'hip_hop', 'rnb', 'electronic', 'lofi', 'ambient', 'jazz', 'country', 'metal', 'classical_orchestral', 'alternative', 'soul', 'chillhop', 'new_age', 'blues', 'americana'];
+  static const labels = <String>['Pop', 'Rock', 'Indie', 'Hip Hop', 'R&B', 'Electronic', 'Lofi', 'Ambient', 'Jazz', 'Country', 'Metal', 'Classical / Orchestral', 'Alternative', 'Soul', 'Chillhop', 'New Age', 'Blues', 'Americana'];
+  static int count(String genre) => 1;
   static String normalize(String raw) {
-    if (ids.contains(raw)) return raw;
-    final s = ' ' + raw.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim() + ' ';
+    final key = raw.trim().toLowerCase();
+    if (ids.contains(key)) return key;
+    // Compatibility with older VYBE Connect peers and saved combined IDs.
+    const legacy = <String, String>{
+      'rnb_soul': 'rnb', 'lofi_chillhop': 'lofi',
+      'ambient_new_age': 'ambient', 'jazz_blues': 'jazz',
+      'country_americana': 'country',
+    };
+    if (legacy.containsKey(key)) return legacy[key]!;
+    final s = ' ' + key.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim() + ' ';
     bool has(String pattern) => RegExp(' ($pattern) ').hasMatch(s);
-    if (has(r'lo fi|lofi|chillhop|chill hop')) return 'lofi_chillhop';
+    if (has(r'chillhop|chill hop')) return 'chillhop';
+    if (has(r'lo fi|lofi')) return 'lofi';
     if (has(r'metal|metalcore|deathcore|grindcore|djent|thrash|doom metal')) return 'metal';
     if (has(r'hip hop|hiphop|rap|trap|boom bap|grime|gangsta rap')) return 'hip_hop';
-    if (has(r'house|techno|trance|dubstep|drum and bass|drum n bass|dnb|synthwave|breakbeat|uk garage')) return 'electronic';
-    if (has(r'r b|rnb|rhythm and blues|soul|funk|motown')) return 'rnb_soul';
-    if (has(r'ambient|new age|meditation|relaxation')) return 'ambient_new_age';
+    if (has(r'house|techno|trance|dubstep|drum and bass|drum n bass|dnb|synthwave|breakbeat|uk garage|nu disco|nudisco')) return 'electronic';
+    if (has(r'r b|r and b|rnb|rhythm and blues')) return 'rnb';
+    if (has(r'soul|funk|motown')) return 'soul';
+    if (has(r'new age|meditation')) return 'new_age';
+    if (has(r'ambient|relaxation')) return 'ambient';
     if (has(r'blues') && has(r'rock')) return 'rock';
-    if (has(r'jazz|blues|bebop|swing')) return 'jazz_blues';
+    if (has(r'jazz|bebop|swing')) return 'jazz';
+    if (has(r'blues')) return 'blues';
     if (has(r'classical|orchestral|orchestra|symphony|opera|baroque|chamber')) return 'classical_orchestral';
-    if (has(r'country|americana|bluegrass|honky tonk')) return 'country_americana';
-    if (has(r'alternative rock|folk rock|psychedelic rock|acid rock|hard rock|classic rock|progressive rock|southern rock')) return 'rock';
-    if (has(r'indie|alternative|folk|dream pop|shoegaze|post punk')) return 'indie';
-    if (has(r'electronic|electronica|edm|dance|house|techno|trance|dubstep|drum and bass|drum n bass|dnb|synthwave|disco|breakbeat|progressive house|uk garage')) return 'electronic';
-    if (has(r'rock|punk|grunge|rockabilly')) return 'rock';
+    if (has(r'americana')) return 'americana';
+    if (has(r'country|bluegrass|honky tonk')) return 'country';
+    if (has(r'indie|dream pop|folk')) return 'indie';
+    if (has(r'alternative|alt rock|grunge|shoegaze|post punk')) return 'alternative';
+    if (has(r'folk rock|psychedelic rock|acid rock|hard rock|classic rock|progressive rock|southern rock')) return 'rock';
+    if (has(r'electronic|electronica|edm|dance|disco|progressive house')) return 'electronic';
+    if (has(r'rock|punk|rockabilly')) return 'rock';
     if (has(r'pop|k pop|j pop')) return 'pop';
     return '';
   }
@@ -152,14 +168,14 @@ class GenreFanart {
   static Future<GenreLookupResult> _genreForId(String id, SharedPreferences? prefs) async {
     if (!_validId(id)) return const GenreLookupResult('', 'Artist identity not verified');
     final cached = _artistCache[id] ??
-        prefs?.getString('vybe_genre_mbid_v4_' + id) ?? '';
+        prefs?.getString('vybe_genre_mbid_v5_' + id) ?? '';
     if (ids.contains(cached)) return GenreLookupResult(cached, 'Cached artist catalog');
     final full = await _json('/ws/2/artist/' + id, {'inc': 'genres+tags'});
     final genre = _genreFrom(full);
     if (genre.isNotEmpty) {
       if (_artistCache.length >= 300) _artistCache.remove(_artistCache.keys.first);
       _artistCache[id] = genre;
-      try { await prefs?.setString('vybe_genre_mbid_v4_' + id, genre); } catch (_) {}
+      try { await prefs?.setString('vybe_genre_mbid_v5_' + id, genre); } catch (_) {}
     }
     return GenreLookupResult(genre,
         genre.isEmpty ? 'No usable genre data for verified artist' : 'Artist catalog');

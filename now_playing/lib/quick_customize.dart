@@ -246,6 +246,7 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                 child: const Text('Retry')),
             ]);
           }),
+        if (GenreFanart.ids.any((id) => GenreFanart.count(id) > 1))
         SwitchListTile(contentPadding: EdgeInsets.zero,
           title: const Text('Rotate genre artwork'),
           value: s.genreFanartRotate,
