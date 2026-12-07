@@ -60,8 +60,8 @@ open class MainActivity : FlutterActivity() {
             "overlayPermission=${Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)}\n" +
             "batteryOptimizationExempt=${batteryExempt()}\n" +
             "powerSaveMode=${(getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode}\n" +
-            "openOnMusic=${prefs.getBoolean(\"openOnMusic\", true)}\n" +
-            "avoidNav=${prefs.getBoolean(\"avoidNav\", true)}\n" +
+            "openOnMusic=${prefs.getBoolean("openOnMusic", true)}\n" +
+            "avoidNav=${prefs.getBoolean("avoidNav", true)}\n" +
             (prefs.getString("launch_diagnostics", "No launch events yet.") ?: "No launch events yet.")
     }
     @Deprecated("Legacy activity result used for Android 9 compatibility")
