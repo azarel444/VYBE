@@ -95,9 +95,7 @@ class MediaListenerService : NotificationListenerService() {
     private val missedTrackCheck = object : Runnable {
         override fun run() {
             if (instance !== this@MediaListenerService) return
-            // Maintain snapshots even while VYBE is visible, so opening the player
-            // cannot leave the background watcher with an obsolete track baseline.
-            run {
+            if (!MainActivity.visible) {
                 try {
                     val component = ComponentName(
                         this@MediaListenerService, MediaListenerService::class.java)
@@ -167,6 +165,9 @@ class MediaListenerService : NotificationListenerService() {
         } catch (_: Exception) {
         }
         super.onListenerDisconnected()
+        if (android.os.Build.VERSION.SDK_INT >= 24) {
+            runCatching { requestRebind(ComponentName(this, MediaListenerService::class.java)) }
+        }
     }
 
     // ------------------------------------------------------------ sessions
@@ -328,6 +329,15 @@ class MediaListenerService : NotificationListenerService() {
             return
         }
         if (key.isEmpty()) return // metadata is being cleared
+        if (prev.key.isEmpty()) {
+            prev.key = key; prev.durationMs = dur
+            val current = c.playbackState
+            if (current?.state == PlaybackState.STATE_PLAYING && current.position in 0L..5000L) {
+                userChangeAt[pkg] = now
+                launchVybe(c)
+            }
+            return
+        }
         if (key == prev.key) {
             if (dur > 0) prev.durationMs = dur // the length often arrives late
             return
@@ -455,13 +465,13 @@ class MediaListenerService : NotificationListenerService() {
         val pkg = c.packageName
         val kind = PlayerFilter.classify(this, pkg, c.metadata)
         if (!PlayerFilter.allowed(prefs, pkg, kind)) { trace(pkg, "blocked: player filter kind=$kind"); return }
-        requestForeground(pkg)
+        requestForeground(pkg, c)
     }
 
     // Remote playback does not require a working head-unit Bluetooth session.
     fun launchFromConnect() { requestForeground("VYBE Connect") }
 
-    private fun requestForeground(pkg: String) {
+    private fun requestForeground(pkg: String, source: MediaController? = null) {
         val prefs = getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE)
         val now = SystemClock.elapsedRealtime()
         if (!prefs.getBoolean("openOnMusic", true)) { trace(pkg, "blocked: auto launch off"); return }
@@ -469,19 +479,40 @@ class MediaListenerService : NotificationListenerService() {
         if (prefs.getBoolean("avoidNav", true) && navigationActive(prefs)) { trace(pkg, "blocked: navigation"); return }
         if (inCall()) { trace(pkg, "blocked: call"); return }
         if (now - lastLaunch < 3000L) { trace(pkg, "blocked: launch cooldown"); return }
+        val track = source?.let { keyOf(it.metadata) }
+        lastLaunch = now
         try {
             val i = Intent(this, MainActivity::class.java)
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             trace(pkg, "attempting launch; overlayPermission=${android.os.Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(this)}")
             startActivity(i)
             trace(pkg, "startActivity returned (foreground not guaranteed)")
-            main.postDelayed({ trace(pkg, if (MainActivity.visible) "foreground confirmed" else "foreground not confirmed after launch request") }, 1200L)
-            lastLaunch = now
             userChangeAt.remove(pkg)
         } catch (error: Exception) {
             trace(pkg, "launch exception: ${error.message}")
             Log.w("VYBE", "Automatic launch rejected for $pkg", error)
         }
+        main.postDelayed({
+            if (instance !== this@MediaListenerService || lastLaunch != now) return@postDelayed
+            if (MainActivity.visible) { trace(pkg, "foreground confirmed"); return@postDelayed }
+            if (!prefs.getBoolean("openOnMusic", true) || inCall() ||
+                (prefs.getBoolean("avoidNav", true) && navigationActive(prefs))) return@postDelayed
+            // Local retries are limited to the same still-playing media session.
+            // Remote launches remain one-shot because the service has no remote state.
+            val current = source?.let { s -> watches.firstOrNull { it.c.sessionToken == s.sessionToken }?.c }
+            if (current == null || track.isNullOrEmpty() || keyOf(current.metadata) != track ||
+                current.playbackState?.state != PlaybackState.STATE_PLAYING ||
+                !PlayerFilter.allowed(prefs, pkg, PlayerFilter.classify(this,pkg,current.metadata))) {
+                trace(pkg, "foreground not confirmed; retry not eligible"); return@postDelayed
+            }
+            try {
+                val launcher = packageManager.getLaunchIntentForPackage(packageName) ?: Intent(this,MainActivity::class.java)
+                launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                trace(pkg, "foreground not confirmed; retrying once via launcher intent")
+                startActivity(launcher)
+            } catch (e: Exception) { trace(pkg,"foreground retry exception: ${e.message}") }
+            main.postDelayed({ trace(pkg, if (MainActivity.visible) "foreground confirmed after retry" else "foreground still not confirmed") }, 1200L)
+        }, 1200L)
     }
 
     // ----------------------------------------------------------- navigation

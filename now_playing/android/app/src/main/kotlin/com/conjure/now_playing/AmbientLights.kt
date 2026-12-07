@@ -38,6 +38,8 @@ class AmbientLights(private val activity: Activity) {
     private var notifier: BluetoothGattCharacteristic? = null
     private var handshake = false
     private var queryWriting = false
+    private var skipStateQueryFor = ""
+    private var fallbackReport = ""
     private var actualSections = -1
     private var ledsPerSection = -1
     private fun hex(bytes: ByteArray) = bytes.joinToString(" ") { "%02X".format(it.toInt() and 255) }
@@ -273,8 +275,14 @@ class AmbientLights(private val activity: Activity) {
         if (gatt !== connection) return
         lastColorResult = message
         val oldAddress = address
+        val oldReply = stateReply
+        val oldSections = actualSections
+        val oldLeds = ledsPerSection
         disconnect()
         address = oldAddress
+        stateReply = oldReply
+        actualSections = oldSections
+        ledsPerSection = oldLeds
         state = message
         detail = "Connection released. Connect saved to retry."
         discoveryReport += "\nResult: " + message
@@ -302,6 +310,7 @@ class AmbientLights(private val activity: Activity) {
         detail = ""
         discoveryReport = "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\nAndroid SDK: " + Build.VERSION.SDK_INT + "\nController: " + a + "\nProtocol: " + p + "\nConnecting with TRANSPORT_LE"
         discoveryReport += "\nAdvertised identity: $productId, BLE $bleVersion, $identitySource; ${identity?.get("advertisement") ?: "not captured"}"
+        if (fallbackReport.isNotEmpty() && skipStateQueryFor == a) discoveryReport += "\nPrevious optional handshake: " + fallbackReport
         val generation = connectGeneration
         reconnectPending = true
         // Older vendor Bluetooth stacks need time to release a closed GATT
@@ -439,6 +448,12 @@ class AmbientLights(private val activity: Activity) {
 
     private fun startHandshake(g: BluetoothGatt) {
         if (gatt !== g || ready || handshake) return
+        // Restore the previously working legacy connection path. Optional
+        // identification is never a prerequisite for lighting control.
+        if (Build.VERSION.SDK_INT <= 29 || skipStateQueryFor == address) {
+            discoveryReport += "\nOptional state handshake skipped; using saved protocol"
+            finishReady(g); return
+        }
         handshake = true
         state = "Reading controller identity"
         val n = notifier
@@ -450,7 +465,7 @@ class AmbientLights(private val activity: Activity) {
         descriptor.value = if (n.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
             BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
         if (!g.writeDescriptor(descriptor)) { finishReady(g); return }
-        main.postDelayed({ if (gatt === g && handshake && !queryWriting) finishReady(g) }, 2500)
+        main.postDelayed({ if (gatt === g && handshake && !queryWriting) fallbackHandshake(g, "Notification/state handshake timed out") }, 3500)
     }
 
     private fun queryState(g: BluetoothGatt) {
@@ -466,10 +481,23 @@ class AmbientLights(private val activity: Activity) {
         if (!g.writeCharacteristic(c)) { queryWriting = false; finishReady(g); return }
         main.postDelayed({
             if (gatt === g && handshake) {
-                if (queryWriting) { fail(g,"State query write timed out"); return@postDelayed }
+                if (queryWriting) { fallbackHandshake(g,"State query write timed out"); return@postDelayed }
                 finishReady(g)
             }
         }, 2200)
+    }
+
+    private fun fallbackHandshake(g: BluetoothGatt, reason: String) {
+        if (gatt !== g || ready) return
+        val a = address
+        val p = protocol
+        val latest = pending
+        skipStateQueryFor = a
+        fallbackReport = reason + "\n" + discoveryReport
+        // Do not reuse a GATT client with an outstanding write. Reconnect
+        // once without the optional handshake, retaining the latest color.
+        connect(a,p,true)
+        pending = latest
     }
 
     private fun receiveState(g: BluetoothGatt, bytes: ByteArray) {

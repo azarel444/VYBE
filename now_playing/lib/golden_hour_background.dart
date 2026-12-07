@@ -132,13 +132,20 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
   @override
   void initState() {
     super.initState();
-    _animationTicker = createTicker(_onFrame)..start();
+    _animationTicker = createTicker(_onFrame);
+    if (!widget.paused) _animationTicker.start();
     _load();
   }
 
   @override
   void didUpdateWidget(covariant GoldenHourBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.paused != widget.paused) {
+      _lastFrame = null;
+      _lastCapture = Duration.zero;
+      if (widget.paused) _animationTicker.stop();
+      else if (!_animationTicker.isActive) _animationTicker.start();
+    }
     if (oldWidget.shaderAsset != widget.shaderAsset) {
       _generation++;
       _program = null;

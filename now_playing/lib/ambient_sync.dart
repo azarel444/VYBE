@@ -73,6 +73,7 @@ class AmbientSync {
   final Map<int,_Output> _last = {}, _target = {}, _origin = {};
   final Map<int,DateTime> _started = {};
   final Set<int> _sending = {};
+  final Map<int, DateTime> _writeRetryAt = {};
   bool get _staticSource => source == 'fixed' || source == 'brand';
   bool get _active => _playing || _staticSource;
 
@@ -371,6 +372,7 @@ class AmbientSync {
 
   Future<void> _write(AmbientZone z,_Output o,{bool manual=false}) async {
     if (_sending.contains(z.id) || z.address.isEmpty) return;
+    if (!manual && (_writeRetryAt[z.id]?.isAfter(DateTime.now()) ?? false)) return;
     _sending.add(z.id);
     final address=z.address, protocol=z.protocol;
     try {
@@ -381,10 +383,13 @@ class AmbientSync {
       if (zones.contains(z) && z.address==address && z.protocol==protocol &&
           z.enabled && s['accepted']==true) {
         _last[z.id]=o;
+        _writeRetryAt.remove(z.id);
       } else {
         _last.remove(z.id);
+        _writeRetryAt[z.id] = DateTime.now().add(const Duration(seconds: 10));
       }
     } catch (_) {
+      _writeRetryAt[z.id] = DateTime.now().add(const Duration(seconds: 10));
       _last.remove(z.id); // Never treat a rejected command as delivered.
     }
     finally { _sending.remove(z.id); }
@@ -420,7 +425,8 @@ class AmbientSync {
     final now=DateTime.now();
     for(final z in zones.where((z)=>z.enabled && z.address.isNotEmpty)) {
       final to=_target[z.id];
-      if(to==null || _sending.contains(z.id)) continue;
+      if(to==null || _sending.contains(z.id) ||
+          (_writeRetryAt[z.id]?.isAfter(now) ?? false)) continue;
       final from=_origin[z.id] ?? to;
       // 3B controllers accept a native fade duration in one packet.
       // E1 03 has no duration field, so crossfade its 20 sections locally.

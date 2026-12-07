@@ -56,7 +56,9 @@ class PerformanceDiagnostics {
     final now = _clock.elapsedMilliseconds;
     final elapsed = now - _previousMs;
     final count = _build.length;
-    final state = snapshot?.call() ?? <String, Object?>{};
+    Map<String, Object?> state;
+    try { state = snapshot?.call() ?? <String, Object?>{}; }
+    catch (e) { state = <String, Object?>{'snapshotError': '$e'}; }
     final fps = elapsed > 0 ? count * 1000 / elapsed : 0.0;
     _windows.add('t=${now}ms window=${elapsed}ms frames=$count deliveredFPS=${fps.toStringAsFixed(1)} '
         'build_ms[${_stats(_build)}] raster_ms[${_stats(_raster)}] total_ms[${_stats(_total)}] '
@@ -104,9 +106,16 @@ class PerformanceDiagnostics {
         'Frame times in milliseconds. Delivered FPS counts reported frames, not display refresh. '
         'Idle screens can legitimately have zero frames. Engine batches frame timings; window context is sampled at end.\n\n'
         '${_windows.join('\n')}';
+    unawaited(_channel.invokeMethod<bool>('retain', {'report': _report}).then<void>((_) {}).catchError((Object e) {
+      debugPrint('VYBE diagnostic retention failed: $e');
+    }));
   }
 
   static Future<void> showPanel(BuildContext context) async {
+    if (!_active && _report.isEmpty) {
+      try { _report = await _channel.invokeMethod<String>('lastReport') ?? ''; } catch (_) {}
+    }
+    if (!context.mounted) return;
     await showDialog<void>(context: context, builder: (dialogContext) {
       return StatefulBuilder(builder: (context, refresh) {
         Future<void> export(String method) async {
@@ -115,7 +124,9 @@ class PerformanceDiagnostics {
             if (!context.mounted) return;
             if (saved == true) {
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(method == 'save' ? 'Report saved' : 'Share menu opened')));
+                content: Text(method == 'save' ? 'Report saved and verified' : 'Share menu opened')));
+            } else if (method == 'save') {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Export cancelled; report retained')));
             }
           } catch (e) {
             if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -133,7 +144,7 @@ class PerformanceDiagnostics {
                 : 'Start a capture, close Settings, then play music, open the popup, navigate Customize and test animated backgrounds. Return here to stop and save.'),
               if (!_active && _report.isNotEmpty) ...[
                 const SizedBox(height: 16),
-                const Text('Report ready. Save to your memory card using the Android file picker.'),
+                Text('Report ready (${_report.length} characters). Save to USB using the Android file picker. An internal copy is retained.'),
                 const SizedBox(height: 8),
                 SelectableText(_device, style: const TextStyle(fontSize: 12)),
               ],
@@ -148,10 +159,20 @@ class PerformanceDiagnostics {
             if (!_active && _report.isNotEmpty) ...[
               FilledButton(onPressed: () => export('save'), child: const Text('Save to file')),
               TextButton(onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: _report));
+                String full = _report;
+                try { full = await _channel.invokeMethod<String>('fullReport', {'report':_report}) ?? _report; } catch (_) {}
+                await Clipboard.setData(ClipboardData(text: full));
                 if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(content: Text('Report copied')));
               }, child: const Text('Copy')),
+              TextButton(onPressed: () async {
+                String full = _report;
+                try { full = await _channel.invokeMethod<String>('fullReport', {'report':_report}) ?? _report; } catch (_) {}
+                if (dialogContext.mounted) await showDialog<void>(context: dialogContext, builder: (c) => AlertDialog(
+                  title: const Text('Recorded diagnostic'),
+                  content: SizedBox(width: 720, child: SingleChildScrollView(child: SelectableText(full))),
+                  actions: [TextButton(onPressed: () => Navigator.of(c).pop(), child: const Text('Close'))]));
+              }, child: const Text('View report')),
               TextButton(onPressed: () => export('share'), child: const Text('Share')),
             ],
             TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Close')),

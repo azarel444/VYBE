@@ -45,25 +45,57 @@ open class MainActivity : FlutterActivity() {
     private val cacheRequestCode = 8944
     private val performanceExportCode = 8945
     private var performanceExport: Pair<String, MethodChannel.Result>? = null
+    private fun diagnosticFile(kind: String) = java.io.File(filesDir, "diagnostic-$kind.txt")
+    private fun writeDiagnostic(kind: String, text: String) {
+        require(text.isNotBlank()) { "Diagnostic report is empty" }
+        val atomic = android.util.AtomicFile(diagnosticFile(kind))
+        val stream = atomic.startWrite()
+        try { stream.write(text.toByteArray(Charsets.UTF_8)); atomic.finishWrite(stream) }
+        catch (e: Exception) { atomic.failWrite(stream); throw e }
+    }
+    private fun nativeLaunchReport(): String {
+        val prefs = getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE)
+        return "\n\nAuto-launch diagnostics (latest native events)\n" +
+            "notificationListenerConnected=${MediaListenerService.instance != null}\n" +
+            "overlayPermission=${Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)}\n" +
+            "batteryOptimizationExempt=${batteryExempt()}\n" +
+            "powerSaveMode=${(getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode}\n" +
+            "openOnMusic=${prefs.getBoolean(\"openOnMusic\", true)}\n" +
+            "avoidNav=${prefs.getBoolean(\"avoidNav\", true)}\n" +
+            (prefs.getString("launch_diagnostics", "No launch events yet.") ?: "No launch events yet.")
+    }
     @Deprecated("Legacy activity result used for Android 9 compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == performanceExportCode) {
-            val pending = performanceExport ?: return
+            val pending = performanceExport
             performanceExport = null
             val uri = data?.data
             if (resultCode != android.app.Activity.RESULT_OK || uri == null) {
-                pending.second.success(false)
+                pending?.second?.success(false)
                 return
             }
             Thread {
                 try {
+                    val report = pending?.first ?: diagnosticFile("pending-export").readText(Charsets.UTF_8)
+                    val bytes = report.toByteArray(Charsets.UTF_8)
+                    require(bytes.isNotEmpty()) { "No saved diagnostic data" }
                     contentResolver.openOutputStream(uri, "wt")?.use {
-                        it.write(pending.first.toByteArray(Charsets.UTF_8))
-                    } ?: throw java.io.IOException("Cannot open destination")
-                    runOnUiThread { pending.second.success(true) }
+                        it.write(bytes); it.flush()
+                    } ?: throw java.io.IOException("Cannot open USB destination")
+                    val actual = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    if (actual == null || !actual.contentEquals(bytes))
+                        throw java.io.IOException("USB verification failed; internal report retained")
+                    diagnosticFile("pending-export").delete()
+                    runOnUiThread {
+                        pending?.second?.success(true)
+                        if (pending == null) android.widget.Toast.makeText(this, "Verified diagnostic saved: ${bytes.size} bytes", android.widget.Toast.LENGTH_LONG).show()
+                    }
                 } catch (e: Exception) {
-                    runOnUiThread { pending.second.error("export", e.message, null) }
+                    runOnUiThread {
+                        pending?.second?.error("export", e.message, null)
+                        if (pending == null) android.widget.Toast.makeText(this, "Export failed; internal report retained: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
+                    }
                 }
             }.start()
             return
@@ -462,29 +494,34 @@ open class MainActivity : FlutterActivity() {
                     }
                     result.success(info)
                 }
+                "retain" -> {
+                    try {
+                        val report = call.argument<String>("report") ?: ""
+                        writeDiagnostic("performance", report)
+                        result.success(true)
+                    } catch (e: Exception) { result.error("retain", e.message, null) }
+                }
+                "lastReport" -> {
+                    result.success(runCatching { diagnosticFile("performance").readText(Charsets.UTF_8) }.getOrDefault(""))
+                }
+                "fullReport" -> {
+                    result.success((call.argument<String>("report") ?: "") + nativeLaunchReport())
+                }
                 "save" -> {
                     val report = call.argument<String>("report")
                     val kind = call.argument<String>("kind")
-                    val reportOnly = kind == "stability" || kind == "ambient"
-                    if (report == null || performanceExport != null) {
+                    val fileKind = if (kind == "stability" || kind == "ambient") kind else "performance"
+                    if (report.isNullOrBlank() || performanceExport != null) {
                         result.error("export", "No report or export already open", null)
                     } else {
-                        val launchPrefs = getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE)
-                        val launchLog = launchPrefs.getString("launch_diagnostics", "No launch events yet.")
-                        // The user can reproduce an auto-launch failure before
-                        // opening VYBE and export the native trace on the SD card.
-                        performanceExport = if (reportOnly) Pair(report, result) else Pair(report + "\n\nAuto-launch diagnostics (latest native events)\n" +
-                            "notificationListenerConnected=${MediaListenerService.instance != null}\n" +
-                            "overlayPermission=${Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)}\n" +
-                            "batteryOptimizationExempt=${batteryExempt()}\n" +
-                            "powerSaveMode=${(getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode}\n" +
-                            "openOnMusic=${launchPrefs.getBoolean("openOnMusic", true)}\n" +
-                            "avoidNav=${launchPrefs.getBoolean("avoidNav", true)}\n" + launchLog, result)
                         try {
+                            val full = if (fileKind == "performance") report + nativeLaunchReport() else report
+                            writeDiagnostic(fileKind, report)
+                            writeDiagnostic("pending-export", full)
+                            performanceExport = Pair(full, result)
                             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                 addCategory(Intent.CATEGORY_OPENABLE)
                                 type = "text/plain"
-                                val fileKind = if (reportOnly) kind else "performance"
                                 putExtra(Intent.EXTRA_TITLE, "VYBE-$fileKind-${System.currentTimeMillis()}.txt")
                             }
                             startActivityForResult(intent, performanceExportCode)
@@ -495,7 +532,7 @@ open class MainActivity : FlutterActivity() {
                     }
                 }
                 "share" -> {
-                    val report = call.argument<String>("report") ?: ""
+                    val report = (call.argument<String>("report") ?: "") + if (call.argument<String>("kind") in listOf("stability", "ambient")) "" else nativeLaunchReport()
                     try {
                         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"

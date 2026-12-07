@@ -416,6 +416,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           'quality': settings.fxPerformanceMode,
           'tier': _fxTier,
           'sceneRenderScale': _sceneRenderScale,
+          'backgroundRenderer': _sceneRenderScale >= .99 ? 'direct shader' : 'scaled texture',
+          'photoDecodeWidth': _photoDecodeWidth,
+          'genreColorMatch': settings.genreMatchAlbumColors,
+          'ambientEnabled': AmbientSync.instance.enabled,
           'mediaActive': model.active,
           'popupVisible': _showControls,
           'visualizer': settings.visualizer,
@@ -2108,11 +2112,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // rather than a device-brand blacklist; only the background is resampled.
   double get _sceneRenderScale {
     if (settings.fxPerformanceMode == 2) return 1.0;
+    // Legacy head-unit drivers can stall on every Picture.toImage even at
+    // low resolution. Render the shader directly instead of round-tripping
+    // through an offscreen image and uploading it on every frame.
+    if (_headUnitControls || settings.headUnitDevice) return 1.0;
     if (settings.performance || settings.fxPerformanceMode == 1) return .38;
     if (!_autoQualityRequested) return 1.0;
-    // Keep the conservative background resolution on head units through
-    // every track transition; the FX governor can still adapt other effects.
-    if (_headUnitControls || settings.headUnitDevice) return .38;
     return _fxTier == 0 ? .38 : _fxTier == 1 ? .60 : 1.0;
   }
 
@@ -7064,6 +7069,19 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       animation: _tick, elapsedSeconds: () => _time));
   }
 
+  double get _clearLogoAspect {
+    final bytes = _clearLogoBytes;
+    // Clearlogos are normally PNG; inspect IHDR without decoding a second image.
+    if (bytes != null && bytes.length >= 24 && bytes[0] == 137 &&
+        bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71) {
+      final data = ByteData.sublistView(bytes);
+      final width = data.getUint32(16);
+      final height = data.getUint32(20);
+      if (width > 0 && height > 0) return width / height;
+    }
+    return 2.0;
+  }
+
   // Shared responsive clearlogo renderer. Scale in both directions within
   // the allocated artist slot; never let larger logos cover album art.
   Widget _scaledClearLogo({Alignment alignment = Alignment.center}) {
@@ -7072,13 +7090,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       final slotWidth = box.maxWidth.isFinite ? box.maxWidth : screen.width * .90;
       final slotHeight = box.maxHeight.isFinite ? box.maxHeight : screen.height * .22;
       // The entire 50%-200% slider range is active inside safe bounds.
+      final compactLogo = _clearLogoAspect < 1.55;
       final fraction =
           (0.44 + 0.28 * settings.artistLogoScale).clamp(.58, 1.0).toDouble();
+      final heightFraction = compactLogo
+          ? (0.48 + 0.34 * settings.artistLogoScale).clamp(.58, 1.0).toDouble()
+          : fraction;
       return Align(
         alignment: alignment,
         child: SizedBox(
           width: math.max(1.0, slotWidth * fraction),
-          height: math.max(1.0, slotHeight * fraction),
+          height: math.max(1.0, slotHeight * heightFraction),
           child: Image.memory(_clearLogoBytes!, fit: BoxFit.contain,
               alignment: alignment, gaplessPlayback: true,
               filterQuality: FilterQuality.medium),
@@ -7128,10 +7150,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         final maxWidth = box.maxWidth.isFinite
             ? math.min(box.maxWidth, screen.width * .94)
             : screen.width * .90;
-        final naturalHeight = wrapWithoutMarquee
+        final compactLogo = _clearLogoAspect < 1.55;
+        final baseHeight = wrapWithoutMarquee
             ? fontSize * 1.65
             : math.min(screen.height * .25,
                 math.max(screen.height * .14, fontSize * 3.0));
+        final naturalHeight = compactLogo
+            ? math.min(screen.height * .32, baseHeight * (1.0 + .34 * settings.artistLogoScale.clamp(.5, 2.0)))
+            : baseHeight;
         final maxHeight = box.maxHeight.isFinite
             ? math.min(box.maxHeight, naturalHeight)
             : naturalHeight;
