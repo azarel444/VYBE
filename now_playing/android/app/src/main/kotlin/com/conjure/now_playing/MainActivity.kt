@@ -851,6 +851,19 @@ open class MainActivity : FlutterActivity() {
                 "next" -> { controller?.transportControls?.skipToNext(); result.success(null) }
                 "previous" -> { controller?.transportControls?.skipToPrevious(); result.success(null) }
                 "refresh" -> { refresh(); result.success(null) }
+                "refreshTransportController" -> {
+                    // Reacquire a session after Bluetooth or player replacement.
+                    try {
+                        val cn = ComponentName(this, MediaListenerService::class.java)
+                        val current = (getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager).getActiveSessions(cn)
+                        if (current.none { it.sessionToken == controller?.sessionToken }) pick(current)
+                    } catch (_: Exception) {}
+                    result.success(null)
+                }
+                "requestLinkAutoLaunch" -> {
+                    MediaListenerService.instance?.launchFromConnect()
+                    result.success(null)
+                }
                 "recheckArtwork" -> { push(true); result.success(null) }
                 "integrationDiagnostics" -> result.success(integrationDiagnostics(call.argument<String>("service") ?: ""))
                 "pauseYoutubeMusicForVideoTest" -> result.success(pauseYoutubeMusicForVideoTest())
@@ -898,7 +911,12 @@ open class MainActivity : FlutterActivity() {
                 "getContentChoices" -> {
                     val prefs = getSharedPreferences("vybe_content_choices", Context.MODE_PRIVATE)
                     val keys = listOf("artLookup", "lyrics", "bootStart", "musicStart")
-                    result.success(keys.filter { prefs.contains(it) }.associateWith { prefs.getBoolean(it, false) })
+                    val launch = getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE)
+                    val values = keys.filter { prefs.contains(it) }.associateWith { prefs.getBoolean(it, false) }.toMutableMap()
+                    // The service and UI read the same authoritative launch preferences.
+                    if (launch.contains("openOnMusic")) values["musicStart"] = launch.getBoolean("openOnMusic", true)
+                    if (launch.contains("openOnBoot")) values["bootStart"] = launch.getBoolean("openOnBoot", false)
+                    result.success(values)
                 }
                 "setContentChoice" -> {
                     val key = call.argument<String>("key")
@@ -923,9 +941,10 @@ open class MainActivity : FlutterActivity() {
                 }
                 "setLaunchSettings" -> {
                     val choices = getSharedPreferences("vybe_content_choices", Context.MODE_PRIVATE)
-                    getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE).edit()
-                        .putBoolean("openOnBoot", if (choices.contains("bootStart")) choices.getBoolean("bootStart", false) else (call.argument<Boolean>("boot") ?: false))
-                        .putBoolean("openOnMusic", if (choices.contains("musicStart")) choices.getBoolean("musicStart", true) else (call.argument<Boolean>("music") ?: true))
+                    val launch = getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE)
+                    launch.edit()
+                        .putBoolean("openOnBoot", if (launch.contains("openOnBoot")) launch.getBoolean("openOnBoot", false) else if (choices.contains("bootStart")) choices.getBoolean("bootStart", false) else (call.argument<Boolean>("boot") ?: false))
+                        .putBoolean("openOnMusic", if (launch.contains("openOnMusic")) launch.getBoolean("openOnMusic", true) else if (choices.contains("musicStart")) choices.getBoolean("musicStart", true) else (call.argument<Boolean>("music") ?: true))
                         .putInt("graceSec", call.argument<Int>("graceSec") ?: 0)
                         .putBoolean("allowVideo", call.argument<Boolean>("allowVideo") ?: false)
                         .putBoolean("allowNav", call.argument<Boolean>("allowNav") ?: false)

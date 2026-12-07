@@ -95,7 +95,9 @@ class MediaListenerService : NotificationListenerService() {
     private val missedTrackCheck = object : Runnable {
         override fun run() {
             if (instance !== this@MediaListenerService) return
-            if (!MainActivity.visible) {
+            // Maintain snapshots even while VYBE is visible, so opening the player
+            // cannot leave the background watcher with an obsolete track baseline.
+            run {
                 try {
                     val component = ComponentName(
                         this@MediaListenerService, MediaListenerService::class.java)
@@ -118,6 +120,7 @@ class MediaListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
+        trace("service", "Notification listener connected; watching media sessions")
         drive = DriveOverlay(this).also {
             it.controllerProvider = { pickController() }
             it.onClose = { stopDrive() }
@@ -450,10 +453,18 @@ class MediaListenerService : NotificationListenerService() {
     private fun launchVybe(c: MediaController) {
         val prefs = getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE)
         val pkg = c.packageName
-        val now = SystemClock.elapsedRealtime()
-        if (!prefs.getBoolean("openOnMusic", true)) { trace(pkg, "blocked: auto launch off"); return }
         val kind = PlayerFilter.classify(this, pkg, c.metadata)
         if (!PlayerFilter.allowed(prefs, pkg, kind)) { trace(pkg, "blocked: player filter kind=$kind"); return }
+        requestForeground(pkg)
+    }
+
+    // Remote playback does not require a working head-unit Bluetooth session.
+    fun launchFromConnect() { requestForeground("VYBE Connect") }
+
+    private fun requestForeground(pkg: String) {
+        val prefs = getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE)
+        val now = SystemClock.elapsedRealtime()
+        if (!prefs.getBoolean("openOnMusic", true)) { trace(pkg, "blocked: auto launch off"); return }
         if (MainActivity.visible) { trace(pkg, "skipped: VYBE visible"); return }
         if (prefs.getBoolean("avoidNav", true) && navigationActive(prefs)) { trace(pkg, "blocked: navigation"); return }
         if (inCall()) { trace(pkg, "blocked: call"); return }
@@ -464,6 +475,7 @@ class MediaListenerService : NotificationListenerService() {
             trace(pkg, "attempting launch; overlayPermission=${android.os.Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(this)}")
             startActivity(i)
             trace(pkg, "startActivity returned (foreground not guaranteed)")
+            main.postDelayed({ trace(pkg, if (MainActivity.visible) "foreground confirmed" else "foreground not confirmed after launch request") }, 1200L)
             lastLaunch = now
             userChangeAt.remove(pkg)
         } catch (error: Exception) {

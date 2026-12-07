@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'settings.dart';
@@ -30,6 +32,7 @@ class QuickCustomizeSheet extends StatefulWidget {
 
 class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
   AppSettings get s => widget.settings;
+  Timer? _genreStatusClock;
   // Some album palettes are almost black; keep slider tracks and selected
   // chips visible without abandoning the artwork-derived accent.
   Color get _controlAccent =>
@@ -59,10 +62,15 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
   void initState() {
     super.initState();
     s.addListener(_refresh);
+    _genreStatusClock = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _usingFanart && s.genreFanartSelection == 0 &&
+          (widget.model?.genreLookupStatus.contains('Auto retry') ?? false)) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _genreStatusClock?.cancel();
     s.removeListener(_refresh);
     super.dispose();
   }
@@ -242,6 +250,15 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
           title: const Text('Rotate genre artwork'),
           value: s.genreFanartRotate,
           onChanged: (v) => s.update(() => s.genreFanartRotate = v)),
+        SwitchListTile(contentPadding: EdgeInsets.zero,
+          title: const Text('Match album colors'),
+          subtitle: const Text('Tint genre artwork only'),
+          value: s.genreMatchAlbumColors,
+          onChanged: (v) => s.update(() => s.genreMatchAlbumColors = v)),
+        if (s.genreMatchAlbumColors)
+          _compactSlider('Color match', s.genreMatchIntensity, 0, 1,
+            '${(s.genreMatchIntensity * 100).round()}%',
+            (v) => s.genreMatchIntensity = v),
       ],
     ]);
   }

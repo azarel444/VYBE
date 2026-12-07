@@ -120,6 +120,8 @@ class AppSettings extends ChangeNotifier {
   bool fanartGenreMix = false;
   int genreFanartSelection = 0;
   bool genreFanartRotate = true;
+  bool genreMatchAlbumColors = false;
+  double genreMatchIntensity = .65;
   bool useArtistClearLogo = true; // Per-theme artist-name replacement.
   double artistLogoScale = 1.0; // Relative logo size, 0.5 .. 2.0.
   // GPU-treated Riot artist wordmark, distinct from downloaded clearlogos.
@@ -312,6 +314,8 @@ class AppSettings extends ChangeNotifier {
     'fanartGenreMix': fanartGenreMix,
     'genreFanartSelection': genreFanartSelection,
     'genreFanartRotate': genreFanartRotate,
+    'genreMatchAlbumColors': genreMatchAlbumColors,
+    'genreMatchIntensity': genreMatchIntensity,
     'useArtistClearLogo': useArtistClearLogo,
     'artistLogoScale': artistLogoScale,
     'artistLogoFx': artistLogoFx,
@@ -410,6 +414,8 @@ class AppSettings extends ChangeNotifier {
     fanartGenreMix = flag('fanartGenreMix', false);
     genreFanartSelection = integer('genreFanartSelection', 0, 0, 12);
     genreFanartRotate = flag('genreFanartRotate', true);
+    genreMatchAlbumColors = flag('genreMatchAlbumColors', false);
+    genreMatchIntensity = number('genreMatchIntensity', .65, 0.0, 1.0);
     useArtistClearLogo = flag('useArtistClearLogo', true);
     artistLogoScale = number('artistLogoScale', 1.0, 0.5, 2.0);
     artistLogoFx = integer('artistLogoFx', 0, 0, artistLogoFxNames.length - 1);
@@ -655,6 +661,8 @@ class AppSettings extends ChangeNotifier {
     fanartGenreMix = p.getBool('fanartGenreMix') ?? false;
     genreFanartSelection = _int(p, 'genreFanartSelection', 0, 0, 12);
     genreFanartRotate = p.getBool('genreFanartRotate') ?? true;
+    genreMatchAlbumColors = p.getBool('genreMatchAlbumColors') ?? false;
+    genreMatchIntensity = (p.getDouble('genreMatchIntensity') ?? .65).clamp(0.0, 1.0).toDouble();
     useArtistClearLogo = p.getBool('useArtistClearLogo') ?? true;
     artistLogoScale = (p.getDouble('artistLogoScale') ?? 1.0).clamp(0.5, 2.0).toDouble();
     artistLogoFx = (p.getInt('artistLogoFx') ?? 0)
@@ -884,6 +892,8 @@ class AppSettings extends ChangeNotifier {
     await p.setBool('fanartGenreMix', fanartGenreMix);
     await p.setInt('genreFanartSelection', genreFanartSelection);
     await p.setBool('genreFanartRotate', genreFanartRotate);
+    await p.setBool('genreMatchAlbumColors', genreMatchAlbumColors);
+    await p.setDouble('genreMatchIntensity', genreMatchIntensity);
     await p.setBool('useArtistClearLogo', useArtistClearLogo);
     await p.setDouble('artistLogoScale', artistLogoScale);
     await p.setInt('artistLogoFx', artistLogoFx);

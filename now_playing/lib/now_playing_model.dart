@@ -70,7 +70,8 @@ class NowPlayingModel extends ChangeNotifier {
     if (_linkReceiverActive) return genreSource.isEmpty ? 'Waiting for genre from VYBE Connect' : genreSource;
     if (_genreLookupRunning && _genreLookupTrack == _trackKey) return 'Looking up genre…';
     if (_genreRetryTimer?.isActive == true && _genreLookupTrack == _trackKey) {
-      return '$genreSource • Auto retry in ${_genreRetryDelay}s';
+      final seconds = math.max(0, ((_genreLookupRetry?.difference(DateTime.now()).inMilliseconds ?? 0) / 1000).ceil());
+      return '$genreSource • Auto retry #$_genreRetryAttempt in ${seconds}s';
     }
     return genreSource.isEmpty ? 'Waiting to start genre lookup' : genreSource;
   }
@@ -96,11 +97,13 @@ class NowPlayingModel extends ChangeNotifier {
     final delay = Duration(seconds: _genreRetryDelay);
     _genreLookupRetry = DateTime.now().add(delay);
     _genreRetryTimer?.cancel();
+    debugPrint('VYBE genre: retry scheduled for $key in ${_genreRetryDelay}s (attempt $_genreRetryAttempt)');
     _genreRetryTimer = Timer(delay, () {
       _genreRetryTimer = null;
       if (_disposed || !_genreLookupEnabled || _linkReceiverActive ||
           !active || _trackKey != key ||
           _genreLookupGeneration != generation || genreSource == 'Player tag') return;
+      debugPrint('VYBE genre: automatic retry for $key');
       unawaited(resolveGenre(force: true));
     });
   }
@@ -122,7 +125,7 @@ class NowPlayingModel extends ChangeNotifier {
   /// Separate lightweight lane from cover/fanart decoding. Start with the
   /// nearest real queue item, and leave the currently playing lookup first.
   void scheduleGenrePrefetch() {
-    if (!_canPrefetchGenre || _genreLookupRunning) {
+    if (!_canPrefetchGenre || _genreLookupRunning || _genreLookupRetry != null) {
       _genrePrefetchTimer?.cancel();
       _genrePrefetchTimer = null;
       return;
@@ -154,7 +157,7 @@ class NowPlayingModel extends ChangeNotifier {
   }
 
   Future<void> _prefetchNextGenre() async {
-    if (!_canPrefetchGenre || _genreLookupRunning || _queueGenreInFlight.isNotEmpty) return;
+    if (!_canPrefetchGenre || _genreLookupRunning || _genreLookupRetry != null || _queueGenreInFlight.isNotEmpty) return;
     final current = _queueGenreKey(artist, title);
     final now = DateTime.now();
     for (final entry in smartPrefetchQueue) {
@@ -259,7 +262,7 @@ class NowPlayingModel extends ChangeNotifier {
       } else {
         final prefetched = pending == null ? null : await pending;
         if (_disposed || _genreLookupGeneration != generation || _trackKey != key) return;
-        if (prefetched != null && (prefetched.genre.isNotEmpty || prefetched.retryable)) {
+        if (prefetched != null && (prefetched.genre.isNotEmpty || (!bypassFailureCache && prefetched.retryable))) {
           result = prefetched;
         } else {
           result = await GenreFanart.lookupDetailed(trackTitle, trackArtist, trackAlbum,
@@ -280,6 +283,7 @@ class NowPlayingModel extends ChangeNotifier {
       genre = result.genre;
     }
     genreSource = result.status;
+    debugPrint('VYBE genre: $key — ${result.status}');
     if (result.retryable && result.genre.isEmpty && active) {
       _scheduleGenreRetry(key, generation);
     } else {
@@ -2439,9 +2443,22 @@ class NowPlayingModel extends ChangeNotifier {
     _checkCoverflowRepeatedArtwork();
   }
 
-  Future<void> playPause() => _call('playPause');
-  Future<void> next() => _call('next');
-  Future<void> previous() => _call('previous');
+  bool Function(String method, dynamic args)? linkTransport;
+  Future<void> _transport(String method, [dynamic args]) async {
+    if (_linkReceiverActive && linkTransport?.call(method, args) == true) return;
+    await _call(method, args);
+  }
+  Future<void> applyRemoteTransport(String method, dynamic args) async {
+    if (_linkReceiverActive) return;
+    if (const ['playPause','next','previous','seekTo'].contains(method)) {
+      await _control.invokeMethod('refreshTransportController');
+      await _call(method, args);
+    }
+  }
+  Future<void> requestLinkAutoLaunch() => _call('requestLinkAutoLaunch');
+  Future<void> playPause() => _transport('playPause');
+  Future<void> next() => _transport('next');
+  Future<void> previous() => _transport('previous');
   Future<void> refresh() async {
     await _call('refresh');
     if (visualizerEnabled) await _call('startVisualizer');
@@ -2452,7 +2469,7 @@ class NowPlayingModel extends ChangeNotifier {
     _call(on ? 'startVisualizer' : 'stopVisualizer');
   }
 
-  Future<void> seekTo(int ms) => _call('seekTo', ms);
+  Future<void> seekTo(int ms) => _transport('seekTo', ms);
   /// Returns 'ok', or a short message explaining why it could not open.
   Future<String?> openPlayer() async {
     try {

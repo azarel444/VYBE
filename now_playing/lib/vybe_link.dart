@@ -93,6 +93,27 @@ class VybeLink extends ChangeNotifier {
   bool _initialized = false;
   Timer? _sendTimer;
   NowPlayingModel? _model;
+  bool sendPlaybackControl(String method, dynamic args) {
+    final socket = _socket;
+    if (!enabled || role != 'receiver' || socket == null ||
+        _model?.isLinkReceiver != true ||
+        !const ['playPause','next','previous','seekTo'].contains(method)) return false;
+    try {
+      socket.writeln(jsonEncode({'v': 2, 'kind': 'playback_control', 'method': method, 'args': args}));
+      return true;
+    } catch (_) { _receiverDisconnected(socket); return false; }
+  }
+  void _receivePlaybackControl(Map data) {
+    if (!enabled || role != 'sender' || !_senderReceiverIdentityVerified) return;
+    final method = data['method'];
+    if (method is! String || !const ['playPause','next','previous','seekTo'].contains(method)) return;
+    final args = data['args'];
+    if (method == 'seekTo' && (args is! int || args < 0 || args > 86400000)) return;
+    final model = _model;
+    if (model != null) unawaited(model.applyRemoteTransport(method, args).catchError((Object e) {
+      debugPrint('VYBE Connect transport failed: $e');
+    }));
+  }
   String _lastPayload = '';
   String _lastTrack = '';
   // Sync full timed lyrics once per track (or when lookup finishes), never
@@ -1165,6 +1186,8 @@ class VybeLink extends ChangeNotifier {
         }
         if (data['kind'] == 'ping') {
           peer.writeln(jsonEncode({'v': 2, 'kind': 'pong'}));
+        } else if (data['kind'] == 'playback_control') {
+          _receivePlaybackControl(data);
         } else if (data['kind'] == 'video_status') {
           _readVideoReport(data);
         } else if (data['kind'] == 'clearlogo_ack' &&
@@ -1514,6 +1537,7 @@ class VybeLink extends ChangeNotifier {
   }
 
   Future<void> initialize(NowPlayingModel model) async {
+    model.linkTransport = sendPlaybackControl;
     if (_initialized) {
       if (!identical(_model, model)) {
         _model?.removeListener(_onModel);
@@ -1527,7 +1551,7 @@ class VybeLink extends ChangeNotifier {
     _initialized = true;
     _model = model;
     final p = await SharedPreferences.getInstance();
-    enabled = p.getBool('link_enabled') ?? false;
+    enabled = p.getBool('link_enabled') ?? ((p.getString('vybe_device_type') ?? '') == 'head_unit');
     // Restore user-enabled background protection before starting discovery.
     // This service does not connect or capture audio; it only keeps the
     // existing Flutter networking process and Wi-Fi radio prioritized.
@@ -1540,7 +1564,7 @@ class VybeLink extends ChangeNotifier {
     role = deviceType == 'head_unit' ? 'receiver' : 'sender';
     model.setLinkLyricsSourceEnabled(enabled && role == 'sender');
     _autoPreferenceExplicit = p.getBool('link_auto') != null;
-    autoConnect = p.getBool('link_auto') ?? false;
+    autoConnect = p.getBool('link_auto') ?? (role == 'receiver');
     bluetoothSourcePackage = p.getString('link_bluetooth_source') ?? '';
     bluetoothAutoResume = p.getBool('link_bluetooth_auto_resume') ?? false;
     // Earlier builds experimented with USB tethering, now disabled.
@@ -1882,7 +1906,9 @@ class VybeLink extends ChangeNotifier {
     notifyListeners();
     final p = await SharedPreferences.getInstance();
     await p.setString('vybe_device_type', type);
-    await configure(deviceRole: type == 'head_unit' ? 'receiver' : 'sender');
+    await configure(deviceRole: type == 'head_unit' ? 'receiver' : 'sender',
+      isEnabled: type == 'head_unit' && p.getBool('link_enabled') == null ? true : null,
+      automatic: type == 'head_unit' && p.getBool('link_auto') == null ? true : null);
   }
 
   // Apply UI changes synchronously. Network and disk operations must never
@@ -2352,6 +2378,10 @@ class VybeLink extends ChangeNotifier {
         if (data is! Map || data['v'] != 2) return;
         _lastPeerResponse = DateTime.now().millisecondsSinceEpoch;
         if (data['kind'] == 'ping') { peer.writeln(jsonEncode({'v': 2, 'kind': 'pong'})); return; }
+        if (data['kind'] == 'playback_control') {
+          _receivePlaybackControl(data);
+          return;
+        }
         if (data['kind'] == 'video_status') {
           if (_senderReceiverIdentityVerified) _readVideoReport(data);
           return;
@@ -2943,6 +2973,15 @@ class VybeLink extends ChangeNotifier {
         // activation of the user-selected media session on the head unit.
         // Never dispatch global media keys automatically.
         final remotePlaying = data['playing'] == true && data['active'] == true;
+        final remoteModel = _model;
+        final incomingPosition = (data['position'] as num?)?.toInt() ?? 0;
+        final hadTrack = remoteModel != null && remoteModel.active && remoteModel.title.isNotEmpty;
+        final nearEnd = remoteModel != null && remoteModel.durationMs > 0 &&
+            remoteModel.positionMs >= remoteModel.durationMs - 4500;
+        final deliberateChange = changed && hadTrack && !nearEnd && incomingPosition < 10000;
+        if (remotePlaying && (deliberateChange || (!_remoteWasPlaying && (hadTrack || incomingPosition < 5000)))) {
+          if (remoteModel != null) unawaited(remoteModel.requestLinkAutoLaunch());
+        }
         if (remotePlaying && !_remoteWasPlaying && bluetoothAutoResume &&
             bluetoothSourcePackage.isNotEmpty) {
           unawaited(requestBluetoothSourcePlay(automatic: true));

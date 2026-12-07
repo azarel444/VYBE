@@ -134,6 +134,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (_mixedGenre != _selectedGenre) {
       _mixedGenre = _selectedGenre;
       _mixedGenreIndex = 0;
+      _mixedShowGenre = false;
     }
     _fanartCycleTimer?.cancel();
     final seconds = settings.fanartCycleSeconds.clamp(5, 300).toInt();
@@ -141,10 +142,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _mixedArtTimer?.cancel();
     _mixedArtSeconds = seconds;
     _mixedArtTimer = Timer.periodic(Duration(seconds: seconds), (_) {
-      if (!mounted || !_mixedFanart || !model.active || !model.playing) return;
+      if (!mounted || !_mixedFanart || !model.active || model.isSpotifyAdvertisement) return;
       final artistReady = _fanartArtist == model.artist.trim() && _fanartBytes != null;
       final genreReady = _genreBytes != null && _loadedGenre == _selectedGenre;
-      final wasGenre = identical(_displayFanart, _genreBytes) && genreReady;
+      final wasGenre = _mixedShowGenre && genreReady;
       if (!artistReady && !genreReady) return;
       final nextGenre = genreReady && (!artistReady || !wasGenre);
       setState(() {
@@ -191,9 +192,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final link = VybeLink.instance;
     // Genre metadata is independent of album-cover lookup and available
     // across themes; resolve once per track while Automatic genre is enabled.
-    final autoGenre = (settings.genreFanartMode != 0 || _mixedFanart) &&
-        settings.genreFanartSelection == 0 &&
-        (enabled || !widget.driveHost || (link.enabled && link.role == 'sender'));
+    final sendingGenre = !widget.driveHost && link.enabled && link.role == 'sender';
+    final autoGenre = sendingGenre || ((settings.genreFanartMode != 0 || _mixedFanart) &&
+        settings.genreFanartSelection == 0 && (enabled || !widget.driveHost));
     model.setGenreLookupEnabled(autoGenre);
     if (autoGenre) unawaited(model.resolveGenre());
     model.scheduleGenrePrefetch();
@@ -211,7 +212,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     rootBundle.load(path).then<void>((data) {
       if (!mounted || request != _genreRequest) return;
       setState(() { _loadedGenre = genre; _genreBytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes); });
-    }).catchError((Object error) { if (mounted && request == _genreRequest) debugPrint('VYBE genre fanart unavailable: $path'); });
+    }).catchError((Object error) {
+      if (mounted && request == _genreRequest) {
+        _genreAsset = ''; // Do not permanently cache a failed asset load.
+        debugPrint('VYBE genre fanart unavailable: $path ($error)');
+      }
+    });
   }
   Uint8List? _clearLogoBytes;
   bool _clearLogoIsLocal = false;
@@ -1089,6 +1095,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       if (_showControls) _controlsTick.value++;
     }
     _tick.value++;
+  }
+
+  Future<void> _togglePhoneConnect() async {
+    final link = VybeLink.instance;
+    if (link.deviceType != 'phone') return;
+    if (link.enabled) {
+      await link.stop();
+    } else {
+      await link.configure(isEnabled: true, deviceRole: 'sender', automatic: true);
+      await link.directStart(receiver: false);
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _openPlayer() async {
@@ -2171,13 +2189,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 ? _albumBackgroundImage(art!)
                 : Image.asset('assets/vybe_album_placeholder.png',
                     fit: BoxFit.cover);
-    // An identity ColorFilter needlessly allocates a full-screen layer.
-    if ((settings.cinematicContrast - 1.0).abs() > .001) {
-      background = ColorFiltered(
-        colorFilter: _contrastFilter(settings.cinematicContrast),
-        child: background,
-      );
-    }
+    if (showFanart) background = _genreColorMatch(background);
+    // An identity filter needlessly allocates a full-screen layer.
+    background = _photoContrast(background, settings.cinematicContrast);
     final blur = showFanart
         ? settings.cinematicBlur : settings.cinematicAlbumBlur;
     if (!useAnimated && blur > 0) {
@@ -2302,10 +2316,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // Keep artist photography sharp when the popup says "Off".
       final fanartBlur = (settings.bgBlur - 6.0)
           .clamp(0.0, 12.0).toDouble();
-      final fanartImage = Image.memory(displayFanart,
+      final fanartImage = _photoContrast(_genreColorMatch(Image.memory(displayFanart,
           cacheWidth: _photoDecodeWidth,
           fit: BoxFit.cover, gaplessPlayback: true,
-          filterQuality: FilterQuality.high);
+          filterQuality: FilterQuality.high)), settings.bgContrast);
       Widget fanart = Stack(fit: StackFit.expand, children: [
         fanartBlur == 0 ? fanartImage : ImageFiltered(
           imageFilter: ui.ImageFilter.blur(
@@ -2502,10 +2516,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final cinematicActualBlur = showFanart
         ? settings.cinematicBlur
         : settings.cinematicAlbumBlur;
-    final correctedImage = ColorFiltered(
-      colorFilter: _contrastFilter(settings.cinematicContrast),
-      child: background,
-    );
+    final correctedImage = _photoContrast(
+      showFanart ? _genreColorMatch(background) : background,
+      settings.cinematicContrast);
     final image = hasImage && cinematicActualBlur > 0
         ? ImageFiltered(
             imageFilter: ui.ImageFilter.blur(
@@ -2563,8 +2576,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 sigmaY: showFanart ? 24.0
                     : (settings.cinematicAlbumBlur * 4.0).clamp(0.0, 24.0).toDouble()),
               child: SizedBox.expand(child: showFanart
-                  ? Image.memory(fanart, fit: BoxFit.cover, cacheWidth: _photoDecodeWidth,
-                      alignment: Alignment.topCenter, gaplessPlayback: true)
+                  ? _photoContrast(_genreColorMatch(Image.memory(fanart, fit: BoxFit.cover, cacheWidth: _photoDecodeWidth,
+                      alignment: Alignment.topCenter, gaplessPlayback: true)), settings.cinematicContrast)
                   : useAlbum
                       ? _albumBackgroundImage(art!)
                       : Image.asset('assets/vybe_album_placeholder.png',
@@ -6280,6 +6293,28 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         ),
       );
 
+  // Cache the static color-blend layer with the still photo before motion.
+  // Album-derived colors only: no genre or VYBE brand palette substitution.
+  Widget _genreColorMatch(Widget photo) {
+    final palette = model.art?.ambientPalette;
+    if (!_displayingGenre || !settings.genreMatchAlbumColors ||
+        settings.genreMatchIntensity <= 0 || palette == null) return photo;
+    final opacity = settings.genreMatchIntensity.clamp(0.0, 1.0).toDouble();
+    final gradient = LinearGradient(begin: Alignment.topLeft,
+      end: Alignment.bottomRight, stops: const [0.0, .5, 1.0],
+      colors: [palette.a.withOpacity(opacity), palette.b.withOpacity(opacity),
+        palette.c.withOpacity(opacity)]);
+    // The color blend preserves underlying luminance, shadows and texture.
+    // No ticker, animation, new asset or per-pixel Dart processing.
+    return RepaintBoundary(child: ShaderMask(
+      shaderCallback: gradient.createShader,
+      blendMode: BlendMode.color, child: photo));
+  }
+
+  Widget _photoContrast(Widget photo, double contrast) =>
+      (contrast - 1.0).abs() < .001 ? photo : ColorFiltered(
+        colorFilter: _contrastFilter(contrast), child: photo);
+
   /// More contrast for the blurred background. 1.0 leaves it as it is.
   ColorFilter _contrastFilter(double c) {
     final t = 128.0 * (1 - c);
@@ -7610,6 +7645,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final actions = [action(Icons.grid_view_rounded, 'Themes', _pickTheme),
       action(Icons.tune_rounded, 'Customize', _openQuickCustomize),
       if (!widget.driveHost) action(Icons.lightbulb_outline, 'Ambient Sync', _openAmbientCustomize),
+      if (!widget.driveHost && VybeLink.instance.deviceType == 'phone')
+        action(VybeLink.instance.enabled ? Icons.link : Icons.link_off, 'Connect', _togglePhoneConnect),
       action(Icons.settings_outlined, 'Settings', _openSettings),
       action(Icons.navigation_rounded, 'Drive', _startDrive)];
     return Positioned(
@@ -7738,6 +7775,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                               btn(Icons.grid_view_rounded, 'Themes', _pickTheme),
                               btn(Icons.tune_rounded, 'Customize', _openQuickCustomize),
                               btn(Icons.lightbulb_outline, 'Ambient Sync', _openAmbientCustomize),
+                              btn(VybeLink.instance.enabled ? Icons.link : Icons.link_off,
+                                VybeLink.instance.enabled ? 'VYBE Connect on' : 'VYBE Connect off', _togglePhoneConnect),
                               btn(Icons.settings_outlined, 'Settings', _openSettings),
                               btn(Icons.navigation_rounded, 'Drive', _startDrive),
                             ]),
@@ -7751,6 +7790,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                             btn(Icons.grid_view_rounded, 'Themes', _pickTheme),
                             btn(Icons.tune_rounded, 'Customize', _openQuickCustomize),
                             if (!widget.driveHost) btn(Icons.lightbulb_outline, 'Ambient Sync', _openAmbientCustomize),
+                            if (!widget.driveHost && VybeLink.instance.deviceType == 'phone')
+                              btn(VybeLink.instance.enabled ? Icons.link : Icons.link_off,
+                                VybeLink.instance.enabled ? 'VYBE Connect on' : 'VYBE Connect off', _togglePhoneConnect),
                             btn(Icons.settings_outlined, 'Settings', _openSettings),
                             if (screen.width > screen.height &&
                                 const [1, 3, 5, 6, 7, 8, 9, 10, 11]
