@@ -1,1 +1,1 @@
-Copy the 15 .webp files and manifest.json from the VYBE genre fanart pack into this directory. Existing fallback is used if an asset is missing.
+Genre fanart: 19 individual categories, one WebP per category. The manifest and GenreFanart.ids/labels must match these assets. Preserve existing manual selection indices when adding categories; append new ones. Classical and Orchestral are separate; legacy classical_orchestral IDs map to Classical.

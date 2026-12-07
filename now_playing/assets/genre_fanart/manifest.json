@@ -32,8 +32,8 @@
   "metal": [
     "assets/genre_fanart/metal_01.webp"
   ],
-  "classical_orchestral": [
-    "assets/genre_fanart/classical_orchestral_01.webp"
+  "classical": [
+    "assets/genre_fanart/classical_01.webp"
   ],
   "alternative": [
     "assets/genre_fanart/alternative_01.webp"
@@ -52,5 +52,8 @@
   ],
   "americana": [
     "assets/genre_fanart/americana_01.webp"
+  ],
+  "orchestral": [
+    "assets/genre_fanart/orchestral_01.webp"
   ]
 }

@@ -23,8 +23,8 @@ class _GenreLookupFailure implements Exception {
 class GenreFanart {
   // Preserve the first 12 manual-selection slots for saved profiles.
   // Former combined slots now select their primary genre; split genres append.
-  static const ids = <String>['pop', 'rock', 'indie', 'hip_hop', 'rnb', 'electronic', 'lofi', 'ambient', 'jazz', 'country', 'metal', 'classical_orchestral', 'alternative', 'soul', 'chillhop', 'new_age', 'blues', 'americana'];
-  static const labels = <String>['Pop', 'Rock', 'Indie', 'Hip Hop', 'R&B', 'Electronic', 'Lofi', 'Ambient', 'Jazz', 'Country', 'Metal', 'Classical / Orchestral', 'Alternative', 'Soul', 'Chillhop', 'New Age', 'Blues', 'Americana'];
+  static const ids = <String>['pop', 'rock', 'indie', 'hip_hop', 'rnb', 'electronic', 'lofi', 'ambient', 'jazz', 'country', 'metal', 'classical', 'alternative', 'soul', 'chillhop', 'new_age', 'blues', 'americana', 'orchestral'];
+  static const labels = <String>['Pop', 'Rock', 'Indie', 'Hip Hop', 'R&B', 'Electronic', 'Lofi', 'Ambient', 'Jazz', 'Country', 'Metal', 'Classical', 'Alternative', 'Soul', 'Chillhop', 'New Age', 'Blues', 'Americana', 'Orchestral'];
   static int count(String genre) => 1;
   static String normalize(String raw) {
     final key = raw.trim().toLowerCase();
@@ -33,7 +33,7 @@ class GenreFanart {
     const legacy = <String, String>{
       'rnb_soul': 'rnb', 'lofi_chillhop': 'lofi',
       'ambient_new_age': 'ambient', 'jazz_blues': 'jazz',
-      'country_americana': 'country',
+      'country_americana': 'country', 'classical_orchestral': 'classical',
     };
     if (legacy.containsKey(key)) return legacy[key]!;
     final s = ' ' + key.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim() + ' ';
@@ -50,7 +50,8 @@ class GenreFanart {
     if (has(r'blues') && has(r'rock')) return 'rock';
     if (has(r'jazz|bebop|swing')) return 'jazz';
     if (has(r'blues')) return 'blues';
-    if (has(r'classical|orchestral|orchestra|symphony|opera|baroque|chamber')) return 'classical_orchestral';
+    if (has(r'classical|opera|baroque|chamber')) return 'classical';
+    if (has(r'orchestral|orchestra|symphony|symphonic|film score|film music|movie score|cinematic score|game score|video game music|soundtrack')) return 'orchestral';
     if (has(r'americana')) return 'americana';
     if (has(r'country|bluegrass|honky tonk')) return 'country';
     if (has(r'indie|dream pop|folk')) return 'indie';
