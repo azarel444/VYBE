@@ -38,6 +38,7 @@ class AmbientLights(private val activity: Activity) {
     private var notifier: BluetoothGattCharacteristic? = null
     private var handshake = false
     private var queryWriting = false
+    private var paletteNotifications = false
     private var skipStateQueryFor = ""
     private var fallbackReport = ""
     private var actualSections = -1
@@ -151,7 +152,9 @@ class AmbientLights(private val activity: Activity) {
                     val segments = call.argument<List<Int>>("segments")
                     // Restore the established 20-entry E1 03 format for
                     // every gradient. Never transmit a partial color table.
-                    val rgb = if (p == "segment" && segments?.size == 20)
+                    val rgb = if (p == "palette" && segments != null && segments.size in 1..6)
+                        base + segments.map { it and 0xffffff }.toIntArray()
+                    else if (p == "segment" && segments?.size == 20)
                         base + segments.map { it and 0xffffff }.toIntArray()
                     else if (p == "symphony")
                         base + intArrayOf((call.argument<Int>("fadeMs") ?: 500).coerceIn(0,5000) / 10)
@@ -229,7 +232,8 @@ class AmbientLights(private val activity: Activity) {
                         "rssi" to result.rssi, "candidate" to known,
                         "productId" to pid, "bleVersion" to ver, "identitySource" to source,
                         "advertisement" to (identity?.let { hex(it) } ?: previous?.get("advertisement")?.toString().orEmpty()),
-                        "protocol" to if (name.startsWith("IOTBT", true) || serviceData ||
+                        "protocol" to if (pid == 173 || name.equals("IOTBT362", true)) "palette"
+                        else if (name.startsWith("IOTBT", true) || serviceData ||
                             previous?.get("protocol") == "segment") "segment" else "symphony"
                     )
                 }
@@ -255,6 +259,7 @@ class AmbientLights(private val activity: Activity) {
         notifier = null
         handshake = false
         queryWriting = false
+        paletteNotifications = false
         actualSections = -1
         ledsPerSection = -1
         stateReply = ""
@@ -289,7 +294,7 @@ class AmbientLights(private val activity: Activity) {
     }
 
     private fun connect(a: String, p: String, explicit: Boolean) {
-        if (closed || !BluetoothAdapter.checkBluetoothAddress(a) || p !in listOf("symphony", "segment")) return
+        if (closed || !BluetoothAdapter.checkBluetoothAddress(a) || p !in listOf("symphony", "segment", "palette")) return
         if (!permitted()) return
         if (gatt != null && address == a && protocol == p &&
             (ready || !explicit)) return
@@ -302,6 +307,7 @@ class AmbientLights(private val activity: Activity) {
         if (ad == null || !ad.isEnabled) { state = "Bluetooth unavailable or off"; return }
         address = a
         protocol = p
+        seq = 0
         val identity = devices[a]
         productId = identity?.get("productId") as? Int ?: -1
         bleVersion = identity?.get("bleVersion") as? Int ?: -1
@@ -385,17 +391,20 @@ class AmbientLights(private val activity: Activity) {
                     }, 1000L)
                     return@post
                 }
-                writer = services.asSequence().flatMap { it.characteristics.asSequence() }
+                val ordered = if (protocol == "palette") services.sortedBy { if (it.uuid == serviceId) 0 else 1 } else services
+                writer = ordered.asSequence().flatMap { it.characteristics.asSequence() }
                     .firstOrNull { it.uuid == writeId && it.properties and
-                        (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0 }
+                        (if (protocol == "palette") BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE else
+                            (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) != 0 }
                 if (writer == null) {
                     val found = services.any { service -> service.characteristics.any { it.uuid == writeId } }
                     fail(g, if (found) "FF01 found but not writable" else "FF01 missing from ${services.size} discovered services")
                     return@post
                 }
-                notifier = services.asSequence().flatMap { it.characteristics.asSequence() }.firstOrNull { it.uuid == notifyId }
+                notifier = writer?.service?.getCharacteristic(notifyId)
+                    ?: ordered.asSequence().flatMap { it.characteristics.asSequence() }.firstOrNull { it.uuid == notifyId }
                 state = "Negotiating packet size"
-                if (!g.requestMtu(if (bleVersion >= 8) 512 else 186)) startHandshake(g)
+                if (!g.requestMtu(if (protocol == "palette" || bleVersion >= 8) 512 else 186)) startHandshake(g)
             }
         }
 
@@ -412,7 +421,10 @@ class AmbientLights(private val activity: Activity) {
             main.post {
                 if (gatt !== g || !handshake || descriptor.uuid != cccdId) return@post
                 discoveryReport += "\nNotification subscription: GATT $status"
-                if (status == BluetoothGatt.GATT_SUCCESS) queryState(g) else finishReady(g)
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    paletteNotifications = protocol == "palette"
+                    queryState(g)
+                } else if (protocol == "palette") fallbackHandshake(g, "Notification subscription failed") else finishReady(g)
             }
         }
 
@@ -424,6 +436,15 @@ class AmbientLights(private val activity: Activity) {
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
             main.post {
                 if (gatt !== g || c.uuid != writeId) return@post
+                if (protocol == "palette" && paletteNotifications) {
+                    // The captured controller acknowledges via FF02, not an ATT write response.
+                    // A successful local write callback does not establish delivery.
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        if (handshake) fallbackHandshake(g, "State query submission failed: $status")
+                        else if (busy) fail(g, "Palette write failed: $status")
+                    }
+                    return@post
+                }
                 if (queryWriting) {
                     queryWriting = false
                     discoveryReport += "\nRead-only state query write: GATT $status"
@@ -450,7 +471,7 @@ class AmbientLights(private val activity: Activity) {
         if (gatt !== g || ready || handshake) return
         // Restore the previously working legacy connection path. Optional
         // identification is never a prerequisite for lighting control.
-        if (Build.VERSION.SDK_INT <= 29 || skipStateQueryFor == address) {
+        if ((protocol != "palette" && Build.VERSION.SDK_INT <= 29) || skipStateQueryFor == address) {
             discoveryReport += "\nOptional state handshake skipped; using saved protocol"
             finishReady(g); return
         }
@@ -472,10 +493,12 @@ class AmbientLights(private val activity: Activity) {
         if (gatt !== g || !handshake) return
         val c = writer ?: run { finishReady(g); return }
         // Read-only EA 81 query. Never change LED count, chip type or RGB order.
-        val bytes = frame(byteArrayOf(0xea.toByte(),0x81.toByte(),0x8a.toByte(),0x8b.toByte()),0x0a)
+        val bytes = frame(if (protocol == "palette") byteArrayOf(0xea.toByte(),0x81.toByte())
+            else byteArrayOf(0xea.toByte(),0x81.toByte(),0x8a.toByte(),0x8b.toByte()),0x0a)
         discoveryReport += "\nState query packet: " + hex(bytes)
-        c.writeType = if (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
-            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        c.writeType = if (protocol == "palette") BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            else if (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         c.value = bytes
         queryWriting = true
         if (!g.writeCharacteristic(c)) { queryWriting = false; finishReady(g); return }
@@ -508,9 +531,25 @@ class AmbientLights(private val activity: Activity) {
         productId = (u(payload,3) shl 8) or u(payload,4)
         identitySource = "EA 81 response"
         stateReply = hex(payload)
-        if (family(productId) == "E1 segment" && payload.size >= 19) {
+        if (protocol != "palette" && family(productId) == "E1 segment" && payload.size >= 19) {
             ledsPerSection = (u(payload,17) shl 8) or u(payload,18)
             actualSections = if (payload.size > 23) u(payload,23) else 1
+        }
+        if (protocol == "palette" && paletteNotifications) {
+            // Each captured EA81 notification echoed its command sequence.
+            if (u(bytes,1) != seq) return
+            if (handshake) {
+                queryWriting = false
+                finishReady(g)
+            } else if (busy) {
+                lastSent = inFlight
+                inFlight = null
+                busy = false
+                lastColorResult = "Controller acknowledged palette (FF02, sequence $seq)"
+                detail = "Palette acknowledged; confirm physical lights"
+                flush()
+            }
+            return
         }
         if (handshake && !queryWriting) finishReady(g)
     }
@@ -519,7 +558,8 @@ class AmbientLights(private val activity: Activity) {
         if (gatt !== g || ready) return
         handshake = false
         queryWriting = false
-        val requiredMtu = (if (protocol == "segment") 98 else 24) + if (bleVersion >= 8) 1 else 0
+        val requiredMtu = if (protocol == "palette") 38 else
+            (if (protocol == "segment") 98 else 24) + if (bleVersion >= 8) 1 else 0
         if (mtu < requiredMtu) {
             fail(g, "MTU $mtu too small for $protocol (needs $requiredMtu)")
             return
@@ -540,7 +580,24 @@ class AmbientLights(private val activity: Activity) {
         // so intermediate gradient/fade colors match the preview instead
         // of being forced to full value after HSV conversion.
         val v = (rgb[3] * hsv[2]).roundToInt().coerceIn(1,100)
-        val payload = if (protocol == "segment") {
+        val payload = if (protocol == "palette") {
+            // Captured Zengge E1 01 native palette mode (product 00AD).
+            // Fixed effect bytes match the observed three-color command;
+            // send only selected palette stops, never physical LED sections.
+            val count = (rgb.size - 4).coerceIn(1,6)
+            val entries = ByteArray(count * 4)
+            for (i in 0 until count) {
+                val c = rgb.getOrElse(4+i) { (rgb[0] shl 16) or (rgb[1] shl 8) or rgb[2] }
+                Color.RGBToHSV((c shr 16) and 255, (c shr 8) and 255, c and 255, hsv)
+                val packed = (hsv[0].roundToInt().coerceIn(0,360) shl 7) or
+                    (hsv[1] * 100).roundToInt().coerceIn(0,100)
+                entries[i*4] = 0xa1.toByte()
+                entries[i*4+1] = (packed shr 8).toByte()
+                entries[i*4+2] = packed.toByte()
+                entries[i*4+3] = (rgb[3] * hsv[2]).roundToInt().coerceIn(0,100).toByte()
+            }
+            byteArrayOf(0xe1.toByte(),1,0,100,0x66,0,1,100,0x50,0,0xa1.toByte(),0,0,0,count.toByte()) + entries
+        } else if (protocol == "segment") {
             // E1 03: 20 sections, one HSV entry per section. With no
             // gradient, preserve the original proven repeated-color packet.
             val gradient = rgb.size == 24
@@ -575,7 +632,7 @@ class AmbientLights(private val activity: Activity) {
     private fun frame(payload: ByteArray, command: Int): ByteArray {
         seq = (seq + 1) and 255
         val size = payload.size
-        return if (bleVersion >= 8) byteArrayOf(1,seq.toByte(),0x80.toByte(),0,
+        return if (protocol != "palette" && bleVersion >= 8) byteArrayOf(1,seq.toByte(),0x80.toByte(),0,
             (size shr 8).toByte(),size.toByte(),((size+1) shr 8).toByte(),(size+1).toByte(),command.toByte()) + payload
         else byteArrayOf(0,seq.toByte(),0x80.toByte(),0,(size shr 8).toByte(),size.toByte(),(size+1).toByte(),command.toByte()) + payload
     }
@@ -591,8 +648,9 @@ class AmbientLights(private val activity: Activity) {
         lastColorPacket = bytes
         lastColorResult = "Submitted to GATT; awaiting callback"
         if (bytes.size > mtu - 3) { fail(g, "Color packet exceeds MTU"); return }
-        c.writeType = if (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
-            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        c.writeType = if (protocol == "palette") BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            else if (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         c.value = bytes
         busy = true
         inFlight = rgb

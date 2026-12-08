@@ -18,7 +18,7 @@ class AmbientZone {
     'protocol':protocol,'slot':slot,'sections':sections,'style':style,'reversed':reversed,'enabled':enabled};
   static AmbientZone fromJson(Map m) => AmbientZone((m['id'] as int).clamp(0,3).toInt(),
     address:m['address'] as String? ?? '',name:m['name'] as String? ?? '',
-    protocol:m['protocol'] == 'segment' ? 'segment' : 'symphony',
+    protocol:m['protocol'] == 'palette' ? 'palette' : m['protocol'] == 'segment' ? 'segment' : 'symphony',
     slot:((m['slot'] as int?) ?? 0).clamp(0,2).toInt(),
     sections: const [0,5,9,20].contains(m['sections']) ? m['sections'] as int : 0,
     style: m['style']=='two'?'two':m['style']=='three'?'three':'solid',
@@ -108,8 +108,8 @@ class AmbientSync {
       }
     } catch (_) {}
     for (final z in zones) {
-      // IOTBT362 is the verified segment controller in this installation.
-      if (z.name.trim().toUpperCase() == 'IOTBT362') z.protocol='segment';
+      // Migrate the controller verified by the Zengge BLE capture.
+      if (z.name.trim().toUpperCase() == 'IOTBT362' && z.protocol != 'palette') z.protocol='palette';
       z.sections=20;
     }
     _loaded = true;
@@ -161,7 +161,7 @@ class AmbientSync {
     try {
       await call('removeZone',{'zone':z.id});
       z.address=address; z.name=name;
-      z.protocol=name.trim().toUpperCase()=='IOTBT362'?'segment':protocol;
+      z.protocol=const ['palette','segment','symphony'].contains(protocol) ? protocol : 'symphony';
       z.sections=20;
       _last.remove(z.id);
       await save();
@@ -323,7 +323,7 @@ class AmbientSync {
   }
 
   List<Color>? gradient(AmbientZone z) {
-    if(z.protocol!='segment' || z.style=='solid' || source=='fixed')return null;
+    if(z.protocol=='symphony' || z.style=='solid' || source=='fixed')return null;
     final palette=_sourceColors;
     if(palette==null)return null;
     final stops=[
@@ -331,6 +331,7 @@ class AmbientSync {
       _adjust(palette[(z.slot+1)%3]),
       if(z.style=='three')_adjust(palette[(z.slot+2)%3]),
     ];
+    if (z.protocol=='palette') return z.reversed ? stops.reversed.toList(growable:false) : stops;
     // Restore the full-width fixed 20-entry packet. The native controller
     // must never retain stale sections from a short packet.
     const count=20;
@@ -360,12 +361,12 @@ class AmbientSync {
     await _write(z,_Output(c,brightness),manual:true);
   }
   Future<void> testGradient(AmbientZone z) async {
-    if(z.protocol!='segment')return;
+    if(z.protocol=='symphony')return;
     enabled=false; _stopMotion(); _updateRetry(); _last.clear();
     await save();
     // Explicit full-strip RGB test: seven red, six green, seven blue.
     // No interpolation or palette extraction in this diagnostic.
-    final sections=List<Color>.generate(20,(i)=>i<7?const Color(0xffff0000):
+    final sections=z.protocol=='palette' ? const [Color(0xffff0000),Color(0xff00ff00),Color(0xff0000ff)] : List<Color>.generate(20,(i)=>i<7?const Color(0xffff0000):
       i<13?const Color(0xff00ff00):const Color(0xff0000ff),growable:false);
     await _write(z,_Output(sections.first,brightness,sections),manual:true);
   }
@@ -592,6 +593,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
             picker<String>('Controller protocol',z.protocol,const [
               DropdownMenuItem(value:'symphony',child:Text('Zengge Symphony (3B A1)')),
               DropdownMenuItem(value:'segment',child:Text('IOTBT Segment (E1 03)')),
+              DropdownMenuItem(value:'palette',child:Text('Zengge Native Palette (E1 01)')),
             ],(v)=>run(()=>sync.select(z,z.address,z.name,v))),
           ],
           ],
@@ -605,19 +607,19 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
               DropdownMenuItem(value:1,child:Text('Secondary')),
               DropdownMenuItem(value:2,child:Text('Accent')),
             ],(v)=>changed(()=>z.slot=v)),
-            if(z.protocol=='segment')...[
+            if(z.protocol!='symphony')...[
               picker<String>('Lighting style',z.style,const [
                 DropdownMenuItem(value:'solid',child:Text('Solid color')),
                 DropdownMenuItem(value:'two',child:Text('Two-color gradient')),
                 DropdownMenuItem(value:'three',child:Text('Three-color gradient')),
               ],(v)=>changed(()=>z.style=v)),
               if(z.style!='solid')
-                const Text('Full-strip gradient (20 color entries).'),
+                Text(z.protocol=='palette' ? 'Native controller palette (2 or 3 colors).' : 'Full-strip gradient (20 color entries).'),
               if(z.style!='solid')SwitchListTile(title:const Text('Reverse gradient direction'),
                 value:z.reversed,onChanged:busy?null:(v)=>changed(()=>z.reversed=v)),
               if(sync.source=='fixed' && z.style!='solid')
                 const Text('Fixed color uses solid lighting. Select Waveform, Album or VYBE Palette for gradients.'),
-            ]else const Text('Gradients require an addressable IOTBT Segment controller.'),
+            ]else const Text('Gradients require a compatible Zengge palette or segment controller.'),
           ],
           if(!widget.customize && z.address.isNotEmpty)...[
             const Text('Manual RGB tests pause automatic output.'),
@@ -629,7 +631,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
                   foregroundColor:entry.key=='White'?Colors.black:Colors.white),
                   onPressed:busy||state['ready']!=true?null:()=>run(()=>sync.test(z,entry.value)),
                   child:Text(entry.key)),
-              if(z.protocol=='segment')
+              if(z.protocol!='symphony')
                 OutlinedButton(onPressed:busy||state['ready']!=true?null:()=>run(()=>sync.testGradient(z)),
                   child:const Text('Test full-strip RGB')),
             ]),
