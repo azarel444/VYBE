@@ -1246,34 +1246,49 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _hideTimer?.cancel();
     _controlsVisible.value = false;
     _diagnosticCustomize = true;
+    // Keep the transparent route full-width. Apply safe insets to the
+    // card's layout instead of the route's compositing surface so the
+    // shadow can extend across the inset without a vertical clipping edge.
+    final safe = MediaQuery.viewPaddingOf(context);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      useSafeArea: true,
+      useSafeArea: false,
       enableDrag: false,
       showDragHandle: false,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black54,
-      constraints: const BoxConstraints(maxWidth: 860),
+      clipBehavior: Clip.none,
+      constraints: const BoxConstraints(maxWidth: double.infinity),
       builder: (sheetContext) => Padding(
-        // Quick Customize floats above the bottom edge, unlike the playback
-        // controls. Corners match the subtle album-cover rounding.
-        padding: EdgeInsets.fromLTRB(
-          _headUnitControls ? 24 : 12, 0, _headUnitControls ? 24 : 12,
-          math.max(_headUnitControls ? 24.0 : 12.0, MediaQuery.viewPaddingOf(sheetContext).bottom)),
-        child: QuickCustomizeSheet(
-          settings: settings,
-          model: model,
-          headUnit: _headUnitControls,
-          accent: _palette.a,
-          onOpenFx: () {
-            Navigator.of(sheetContext).pop();
-            unawaited(_pushOpaqueMenu((_) => FxLibraryScreen(settings: settings), label: 'FX library'));
-          },
-          onOpenRiotEditor: () {
-            Navigator.of(sheetContext).pop();
-            _openRiotSpacingEditor();
-          },
+        padding: EdgeInsets.fromLTRB(safe.left, safe.top, safe.right, 0),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 860),
+            child: Padding(
+              // Quick Customize floats above the bottom edge, unlike the playback
+              // controls. Corners match the subtle album-cover rounding.
+              padding: EdgeInsets.fromLTRB(
+                _headUnitControls ? 24 : 12, 0, _headUnitControls ? 24 : 12,
+                math.max(_headUnitControls ? 24.0 : 12.0, MediaQuery.viewPaddingOf(sheetContext).bottom)),
+              child: QuickCustomizeSheet(
+                settings: settings,
+                model: model,
+                headUnit: _headUnitControls,
+                accent: _palette.a,
+                onOpenFx: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_pushOpaqueMenu((_) => FxLibraryScreen(settings: settings), label: 'FX library'));
+                },
+                onOpenRiotEditor: () {
+                  Navigator.of(sheetContext).pop();
+                  _openRiotSpacingEditor();
+                },
+              ),
+            ),
+          ),
         ),
       ),
     ).whenComplete(() => _diagnosticCustomize = false);
