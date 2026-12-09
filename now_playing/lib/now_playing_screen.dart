@@ -417,9 +417,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           'motion': settings.templateBackgroundMotion,
           'quality': settings.fxPerformanceMode,
           'tier': _fxTier,
-          'sceneRenderScale': _lightweightPremiumScene ? 'not applicable (canvas)' : _sceneRenderScale,
-          'backgroundRenderer': _lightweightPremiumScene ? 'lightweight scene canvas' :
-              (_sceneRenderScale >= .99 ? 'direct shader' : 'scaled texture'),
+          'sceneRenderScale': _sceneRenderScale,
+          'backgroundRenderer': _sceneRenderScale >= .99 ? 'original direct shader' : 'original scaled shader texture',
           'photoDecodeWidth': _photoDecodeWidth,
           'genreColorMatch': settings.genreMatchAlbumColors,
           'ambientEnabled': AmbientSync.instance.enabled,
@@ -2113,14 +2112,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   // Preserve full quality in Maximum mode. Auto uses measured frame pressure
   // rather than a device-brand blacklist; only the background is resampled.
-  // Head-unit Auto/Performance use inexpensive scene-specific canvas drawing,
-  // never full-screen premium fragment shaders or continuous texture capture.
-  // Maximum Visuals is the explicit opt-in to the original shader.
-  bool get _lightweightPremiumScene => settings.fxPerformanceMode != 2 &&
-      (_headUnitControls || settings.headUnitDevice);
-
   double get _sceneRenderScale {
     if (settings.fxPerformanceMode == 2) return 1.0;
+    if (_headUnitControls || settings.headUnitDevice) {
+      if (settings.performance || settings.fxPerformanceMode == 1) return .30;
+      if (!_autoQualityRequested) return .50;
+      return _fxTier == 0 ? .30 : _fxTier == 1 ? .38 : .50;
+    }
     if (settings.performance || settings.fxPerformanceMode == 1) return .38;
     if (!_autoQualityRequested) return 1.0;
     return _fxTier == 0 ? .38 : _fxTier == 1 ? .60 : 1.0;
@@ -2157,8 +2155,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // simulated visualizer bass at the last widget rebuild.
       bassSample: _sampleKick,
       renderScale: _sceneRenderScale,
-      lightweight: _lightweightPremiumScene,
-      detail: _fxTier == 0 ? 0 : 1,
+      frameIntervalMs: (_headUnitControls || settings.headUnitDevice) && _sceneRenderScale < .99 ? 42 : 34,
       paused: _diagnosticThemes || _sceneCovered || (!_appResumed && !widget.driveHost),
       lightOrigin: sceneIndex == 0 ? _goldenHourLightOrigin() : null,
       shaderAsset: sceneAssets[sceneIndex],
@@ -2249,7 +2246,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
          settings.theme == AppSettings.tMusicVideo)) {
       return _cinematicBackdrop();
     }
-    if (settings.backgroundSource == 1) {
+    if (settings.backgroundSource == 1 ||
+        ((settings.backgroundSource == 6 || (settings.backgroundSource == 0 && settings.fanartMode == 1)) &&
+         _displayFanart == null && settings.fanartFallbackSource == 1)) {
       return _premiumAnimatedBackground(settings.templateBackgroundMotion);
     }
     return _albumBackdrop();
