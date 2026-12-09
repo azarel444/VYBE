@@ -248,6 +248,12 @@ jobs:
           path: now_playing/assets/background_loops/golden_hour_landscape.mp4
           key: golden-hour-v1-${{ hashFiles('now_playing/shaders/golden_hour.frag', 'now_playing/tools/render_golden_hour_loop.py') }}
 
+      # Pin the offline renderer to a Python ABI with published Linux wheels.
+      - name: Set up Python for Golden Hour renderer
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Render and validate Golden Hour loop
         run: |
           set -euo pipefail
@@ -258,7 +264,7 @@ jobs:
           if [ ! -s assets/background_loops/golden_hour_landscape.mp4 ]; then
             sudo apt-get update
             sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
-            python3 -m pip install --quiet moderngl==5.12.0 glcontext==3.0.0
+            python3 -m pip install --quiet --only-binary=:all: moderngl==5.12.0 glcontext==3.0.0
             LIBGL_ALWAYS_SOFTWARE=1 python3 tools/render_golden_hour_loop.py
           fi
           python3 tools/render_golden_hour_loop.py --verify-only
