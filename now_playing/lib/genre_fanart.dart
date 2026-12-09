@@ -302,7 +302,8 @@ class GenreFanart {
     final result=await _lookup(name,title,album,force:force);
     if(result.genre.isNotEmpty||result.retryable)return result;
     final lead=name.split(RegExp(r'\s+(?:feat(?:uring)?\.?|ft\.?)\s+',caseSensitive:false)).first.trim();
-    return _key(lead)==_key(name)?result:_lookup(lead,title,album,force:force);
+    if (_key(lead) == _key(name)) return result;
+    return await _lookup(lead, title, album, force: force);
   }
   static Future<GenreLookupResult> prefetchRecording(String title,String artist)async{
     if(title.trim().isEmpty||artist.trim().isEmpty)return const GenreLookupResult('','Waiting for queue metadata');
