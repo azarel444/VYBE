@@ -426,6 +426,7 @@ open class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (this !is DriveActivity) AutoLaunchRecovery.start(this)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -898,7 +899,7 @@ open class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "requestLinkAutoLaunch" -> {
-                    MediaListenerService.instance?.launchFromConnect()
+                    AutoLaunchRecovery.launchRemote(this)
                     result.success(null)
                 }
                 "recheckArtwork" -> { push(true); result.success(null) }
@@ -972,6 +973,10 @@ open class MainActivity : FlutterActivity() {
                             "musicStart" -> getSharedPreferences(PlayerFilter.PREFS, Context.MODE_PRIVATE)
                                 .edit().putBoolean("openOnMusic", value).commit()
                             else -> true
+                        }
+                        if (key == "musicStart") {
+                            AutoLaunchRecovery.start(this)
+                            if (value) AutoLaunchRecovery.requestReconnect(this)
                         }
                         result.success(ok && launchOk)
                     }
@@ -1639,8 +1644,7 @@ open class MainActivity : FlutterActivity() {
     // ------------------------------------------------------------ sessions
 
     private fun hasAccess(): Boolean {
-        val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
-        return flat?.contains(packageName) == true
+        return AutoLaunchRecovery.hasAccess(this)
     }
 
     private fun refresh() {
@@ -2275,18 +2279,30 @@ open class MainActivity : FlutterActivity() {
 
     // Auto-launch must check whether VYBE owns foreground focus, not
     // whether its activity is merely started behind another music player.
+    private var countedAsResumed = false
+
     override fun onResume() {
         super.onResume()
         freezeWatchdog?.resume()
-        resumedActivities++
-        visible = true
+        if (!countedAsResumed) {
+            countedAsResumed = true
+            resumedActivities++
+        }
+        visible = resumedActivities > 0
+        if (this !is DriveActivity) {
+            AutoLaunchRecovery.start(this)
+            AutoLaunchRecovery.requestReconnect(this)
+        }
         MediaListenerService.instance?.hideBubble()
         MediaListenerService.instance?.vybeVisible(true)
     }
 
     override fun onPause() {
         freezeWatchdog?.pause()
-        resumedActivities = maxOf(0, resumedActivities - 1)
+        if (countedAsResumed) {
+            countedAsResumed = false
+            resumedActivities = maxOf(0, resumedActivities - 1)
+        }
         visible = resumedActivities > 0
         MediaListenerService.instance?.vybeVisible(visible)
         super.onPause()
@@ -2308,6 +2324,11 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        if (countedAsResumed) {
+            countedAsResumed = false
+            resumedActivities = maxOf(0, resumedActivities - 1)
+            visible = resumedActivities > 0
+        }
         ambientLights?.close()
         ambientLights = null
         freezeWatchdog?.close()

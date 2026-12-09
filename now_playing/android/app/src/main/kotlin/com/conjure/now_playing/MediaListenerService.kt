@@ -118,6 +118,7 @@ class MediaListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
+        AutoLaunchRecovery.start(this)
         trace("service", "Notification listener connected; watching media sessions")
         drive = DriveOverlay(this).also {
             it.controllerProvider = { pickController() }
@@ -143,7 +144,8 @@ class MediaListenerService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        instance = null
+        if (instance === this) instance = null
+        trace("service", "Notification listener disconnected")
         main.removeCallbacks(missedTrackCheck)
         main.removeCallbacks(autoClose)
         bubble?.hide()
@@ -165,9 +167,8 @@ class MediaListenerService : NotificationListenerService() {
         } catch (_: Exception) {
         }
         super.onListenerDisconnected()
-        if (android.os.Build.VERSION.SDK_INT >= 24) {
-            runCatching { requestRebind(ComponentName(this, MediaListenerService::class.java)) }
-        }
+        AutoLaunchRecovery.start(this)
+        AutoLaunchRecovery.requestReconnect(this)
     }
 
     // ------------------------------------------------------------ sessions

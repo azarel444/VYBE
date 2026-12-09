@@ -83,6 +83,8 @@ class VybeLinkKeepAliveService : Service() {
         try {
             startForeground(NOTIFICATION_ID, notification())
             isActive = true
+            AutoLaunchRecovery.start(this)
+            AutoLaunchRecovery.requestReconnect(this)
             if (wifiLock?.isHeld != true) {
                 val manager = applicationContext.getSystemService(Context.WIFI_SERVICE)
                     as? WifiManager

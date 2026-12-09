@@ -275,8 +275,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // our independent scene clock while an opaque menu covers Now Playing.
   Future<void> _pushOpaqueMenu(WidgetBuilder builder, {String label = 'Menu'}) async {
     if (!mounted || _sceneCovered) return;
-    _sceneCovered = true;
-    _diagnosticOpaqueMenu = label;
+    setState(() {
+      _sceneCovered = true;
+      _diagnosticOpaqueMenu = label;
+    });
     if (!widget.driveHost) FreezeDiagnostics.mark(label);
     _ticker.stop();
     _syncFxGovernor();
@@ -284,7 +286,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       await Navigator.of(context).push(MaterialPageRoute<void>(builder: builder));
     } finally {
       if (mounted) {
-        _sceneCovered = false;
+        setState(() => _sceneCovered = false);
         if (!widget.driveHost) FreezeDiagnostics.mark('Now Playing');
         _last = Duration.zero;
         _syncSceneTicker();
@@ -415,8 +417,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           'motion': settings.templateBackgroundMotion,
           'quality': settings.fxPerformanceMode,
           'tier': _fxTier,
-          'sceneRenderScale': _sceneRenderScale,
-          'backgroundRenderer': _sceneRenderScale >= .99 ? 'direct shader' : 'scaled texture',
+          'sceneRenderScale': _lightweightPremiumScene ? 'not applicable (canvas)' : _sceneRenderScale,
+          'backgroundRenderer': _lightweightPremiumScene ? 'lightweight scene canvas' :
+              (_sceneRenderScale >= .99 ? 'direct shader' : 'scaled texture'),
           'photoDecodeWidth': _photoDecodeWidth,
           'genreColorMatch': settings.genreMatchAlbumColors,
           'ambientEnabled': AmbientSync.instance.enabled,
@@ -2110,12 +2113,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   // Preserve full quality in Maximum mode. Auto uses measured frame pressure
   // rather than a device-brand blacklist; only the background is resampled.
+  // Head-unit Auto/Performance use inexpensive scene-specific canvas drawing,
+  // never full-screen premium fragment shaders or continuous texture capture.
+  // Maximum Visuals is the explicit opt-in to the original shader.
+  bool get _lightweightPremiumScene => settings.fxPerformanceMode != 2 &&
+      (_headUnitControls || settings.headUnitDevice);
+
   double get _sceneRenderScale {
     if (settings.fxPerformanceMode == 2) return 1.0;
-    // Legacy head-unit drivers can stall on every Picture.toImage even at
-    // low resolution. Render the shader directly instead of round-tripping
-    // through an offscreen image and uploading it on every frame.
-    if (_headUnitControls || settings.headUnitDevice) return 1.0;
     if (settings.performance || settings.fxPerformanceMode == 1) return .38;
     if (!_autoQualityRequested) return 1.0;
     return _fxTier == 0 ? .38 : _fxTier == 1 ? .60 : 1.0;
@@ -2152,6 +2157,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // simulated visualizer bass at the last widget rebuild.
       bassSample: _sampleKick,
       renderScale: _sceneRenderScale,
+      lightweight: _lightweightPremiumScene,
+      detail: _fxTier == 0 ? 0 : 1,
       paused: _diagnosticThemes || _sceneCovered || (!_appResumed && !widget.driveHost),
       lightOrigin: sceneIndex == 0 ? _goldenHourLightOrigin() : null,
       shaderAsset: sceneAssets[sceneIndex],
