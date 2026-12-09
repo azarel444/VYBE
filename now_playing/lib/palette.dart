@@ -44,7 +44,7 @@ class ArtAssets {
   final Uint8List bytes;
   final ui.Image tiny;
   final ArtPalette palette;
-  /// Raw album accents from the same selection used by the visual palette.
+  /// Artwork-derived lighting accents with stricter chromatic support.
   final ArtPalette ambientPalette;
   /// Legacy compatibility flag. Decodable images are not rejected based on
   /// their color distribution or layout; minimalist album covers are valid.
@@ -94,13 +94,14 @@ class ArtAssets {
   }
 
   /// Select meaningful album accents once. The visual palette lifts those
-  /// colors for readability; the raw lighting palette retains their original
-  /// saturation and value. Both are prepared together with the artwork.
+  /// colors for readability; the lighting palette filters weak accent hues
+  /// before retaining original saturation and value. Both are prepared together.
   static List<ArtPalette> _extract(ByteData d, int w, int h) {
     const bins = 12;
     final wt = List<double>.filled(bins, 0.0);
     final counts = List<int>.filled(bins, 0);
     final strong = List<int>.filled(bins, 0);
+    final vividPixels = List<int>.filled(bins, 0);
     final coherent = List<int>.filled(bins, 0);
     final sSum = List<double>.filled(bins, 0.0);
     final vSum = List<double>.filled(bins, 0.0);
@@ -128,6 +129,7 @@ class ArtAssets {
       wt[bi] += score;
       counts[bi]++;
       if (score >= .23 && hsv.value >= .34) strong[bi]++;
+      if (hsv.saturation >= .50 && hsv.value >= .34 && score >= .23) vividPixels[bi]++;
       sSum[bi] += hsv.saturation * score;
       vSum[bi] += hsv.value * score;
       final rad = hsv.hue * math.pi / 180;
@@ -220,7 +222,40 @@ class ArtAssets {
     final rawFirst = accents[0];
     final rawSecond = accents.length > 1 ? accents[1] : rawFirst;
     final rawThird = accents.length > 2 ? accents[2] : rawFirst;
-    final ambient = ArtPalette(rawFirst.toColor(), rawSecond.toColor(), rawThird.toColor());
+    // Lighting boosts chroma far more than screen rendering. A weak
+    // photographic undertone (skin, shadows, compression fringe) can
+    // become an exaggerated new accent. Require measured vivid support
+    // before selecting an additional lighting hue; do not force three
+    // distinct colors. Keep the visual palette selection unchanged.
+    bool supportedLightingAccent(int i) {
+      final color = rep(i);
+      final enoughVividPixels = vividPixels[i] >= math.max(12, n * .0025) &&
+          vividPixels[i] >= counts[i] * .30 &&
+          color.saturation >= .40;
+      // Preserve intentionally muted artwork if a hue occupies a large
+      // part of the actual cover, rather than a small photographic detail.
+      final dominantMutedColor = counts[i] >= n * .20 &&
+          coherent[i] >= n * .12 &&
+          color.saturation >= .30 &&
+          wt[i] >= wt[order.first] * .50;
+      return enoughVividPixels || dominantMutedColor;
+    }
+    final lightingAccents = <HSVColor>[];
+    final lightingOrder = order.where(supportedLightingAccent).toList();
+    for (final i in lightingOrder) {
+      final color = rep(i);
+      if (lightingAccents.any((c) => _hueDist(c.hue, color.hue) < 40)) continue;
+      lightingAccents.add(color);
+      if (lightingAccents.length == 3) break;
+    }
+    if (lightingAccents.isEmpty) lightingAccents.add(rawFirst);
+    if (lightingAccents.length < 3 && chromaticCount < n * .10 &&
+        brightNeutralCount >= n * .12) {
+      lightingAccents.add(const HSVColor.fromAHSV(1, 0, 0, 1));
+    }
+    final ambient = ArtPalette(lightingAccents.first.toColor(),
+        lightingAccents.length > 1 ? lightingAccents[1].toColor() : lightingAccents.first.toColor(),
+        lightingAccents.length > 2 ? lightingAccents[2].toColor() : lightingAccents.first.toColor());
     // Keep visual contrast for genuinely single-hue covers without
     // inventing extra hues. Otherwise both outputs use the same accents.
     final screenSecond = accents.length > 1 ? rawSecond :
