@@ -11,17 +11,25 @@ class AmbientZone {
   int slot;
   int sections;
   String style;
+  int nativeEffect, nativeSpeed;
   bool reversed, enabled;
+  static bool capturedController(String name,String address) =>
+      name.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'),'')=='IOTBT362' ||
+      address.trim().toUpperCase()=='08:65:F0:20:A3:62';
   AmbientZone(this.id, {this.address = '', this.name = '', this.protocol = 'symphony',
-    this.slot = 0, this.sections = 0, this.style = 'solid', this.reversed = false, this.enabled = true});
+    this.slot = 0, this.sections = 0, this.style = 'solid', this.nativeEffect = 0x66,
+    this.nativeSpeed = 80, this.reversed = false, this.enabled = true});
   Map<String,dynamic> toJson() => {'id':id,'address':address,'name':name,
-    'protocol':protocol,'slot':slot,'sections':sections,'style':style,'reversed':reversed,'enabled':enabled};
+    'protocol':protocol,'slot':slot,'sections':sections,'style':style,'reversed':reversed,'enabled':enabled,
+    'nativeEffect':nativeEffect,'nativeSpeed':nativeSpeed};
   static AmbientZone fromJson(Map m) => AmbientZone((m['id'] as int).clamp(0,3).toInt(),
     address:m['address'] as String? ?? '',name:m['name'] as String? ?? '',
     protocol:m['protocol'] == 'palette' ? 'palette' : m['protocol'] == 'segment' ? 'segment' : 'symphony',
     slot:((m['slot'] as int?) ?? 0).clamp(0,2).toInt(),
     sections: const [0,5,9,20].contains(m['sections']) ? m['sections'] as int : 0,
     style: m['style']=='two'?'two':m['style']=='three'?'three':'solid',
+    nativeEffect:const [0x65,0x66,2].contains(m['nativeEffect']) ? m['nativeEffect'] as int : 0x66,
+    nativeSpeed:((m['nativeSpeed'] as int?) ?? 80).clamp(1,100).toInt(),
     reversed:m['reversed']==true,enabled:m['enabled'] != false);
 }
 
@@ -29,7 +37,8 @@ class _Output {
   final Color color;
   final int level;
   final List<Color>? segments;
-  const _Output(this.color,this.level,[this.segments]);
+  final int effect, speed;
+  const _Output(this.color,this.level,[this.segments,this.effect=0x66,this.speed=80]);
   Color sample(double t) {
     final list=segments;
     if(list==null || list.length<2)return color;
@@ -38,7 +47,7 @@ class _Output {
     return i>=list.length-1?list.last:Color.lerp(list[i],list[i+1],p-i)!;
   }
   bool same(_Output? other) {
-    if (other==null || color.value!=other.color.value || level!=other.level ||
+    if (other==null || color.value!=other.color.value || level!=other.level || effect!=other.effect || speed!=other.speed ||
         (segments==null)!=(other.segments==null)) return false;
     if (segments!=null) {
       final list=other.segments!;
@@ -109,8 +118,8 @@ class AmbientSync {
     } catch (_) {}
     for (final z in zones) {
       // Migrate the controller verified by the Zengge BLE capture.
-      if (z.name.trim().toUpperCase() == 'IOTBT362' && z.protocol != 'palette') z.protocol='palette';
-      z.sections=20;
+      if (AmbientZone.capturedController(z.name,z.address)) z.protocol='palette';
+      z.sections=z.protocol=='palette'?0:20;
     }
     _loaded = true;
     await save();
@@ -143,6 +152,7 @@ class AmbientSync {
       // A manual connect is an explicit request to enable and retry this
       // zone, including after using its Disconnect button.
       z.enabled = true;
+      if (AmbientZone.capturedController(z.name,z.address)) z.protocol='palette';
       _last.remove(z.id);
       await save();
       await call('connect',{'zone':z.id,'address':z.address,'protocol':z.protocol});
@@ -161,8 +171,9 @@ class AmbientSync {
     try {
       await call('removeZone',{'zone':z.id});
       z.address=address; z.name=name;
-      z.protocol=const ['palette','segment','symphony'].contains(protocol) ? protocol : 'symphony';
-      z.sections=20;
+      z.protocol=AmbientZone.capturedController(name,address) ? 'palette' :
+          const ['palette','segment','symphony'].contains(protocol) ? protocol : 'symphony';
+      z.sections=z.protocol=='palette'?0:20;
       _last.remove(z.id);
       await save();
       await connect(z);
@@ -348,7 +359,9 @@ class AmbientSync {
     final c=preview(z);
     if(c==null)return null;
     final g=gradient(z);
-    return _Output(g?.first??c,outputBrightness,g);
+    return _Output(g?.first??c,outputBrightness,g,
+        z.protocol=='palette' && g!=null ? z.nativeEffect : 0x66,
+        z.protocol=='palette' && g!=null ? z.nativeSpeed : 80);
   }
 
   int get outputBrightness => (brightness*(_night && nightDim?nightPercent/100:1))
@@ -360,7 +373,7 @@ class AmbientSync {
     await save();
     await _write(z,_Output(c,brightness),manual:true);
   }
-  Future<void> testGradient(AmbientZone z) async {
+  Future<void> testGradient(AmbientZone z,{int? effect}) async {
     if(z.protocol=='symphony')return;
     enabled=false; _stopMotion(); _updateRetry(); _last.clear();
     await save();
@@ -368,7 +381,8 @@ class AmbientSync {
     // No interpolation or palette extraction in this diagnostic.
     final sections=z.protocol=='palette' ? const [Color(0xffff0000),Color(0xff00ff00),Color(0xff0000ff)] : List<Color>.generate(20,(i)=>i<7?const Color(0xffff0000):
       i<13?const Color(0xff00ff00):const Color(0xff0000ff),growable:false);
-    await _write(z,_Output(sections.first,brightness,sections),manual:true);
+    await _write(z,_Output(sections.first,brightness,sections,
+        effect ?? z.nativeEffect,z.nativeSpeed),manual:true);
   }
 
   Future<void> _write(AmbientZone z,_Output o,{bool manual=false}) async {
@@ -380,6 +394,8 @@ class AmbientSync {
       final s=await call('color',{'zone':z.id,'address':z.address,'protocol':z.protocol,
         'r':o.color.red,'g':o.color.green,'b':o.color.blue,'brightness':o.level,'manual':manual,
         if(o.segments!=null)'segments':o.segments!.map((c)=>c.value & 0xffffff).toList(),
+        if(z.protocol=='palette')'effect':o.effect,
+        if(z.protocol=='palette')'effectSpeed':o.speed,
         if(z.protocol=='symphony' && !manual)'fadeMs':fadeMs});
       if (zones.contains(z) && z.address==address && z.protocol==protocol &&
           z.enabled && s['accepted']==true) {
@@ -430,11 +446,15 @@ class AmbientSync {
           (_writeRetryAt[z.id]?.isAfter(now) ?? false)) continue;
       final from=_origin[z.id] ?? to;
       // 3B controllers accept a native fade duration in one packet.
-      // E1 03 has no duration field, so crossfade its 20 sections locally.
+      // E1 palettes and sections have no track-fade duration field.
+      // Crossfade the selected palette stops locally, retaining effect/speed.
       final t=z.protocol=='symphony' || fadeMs==0 || _last[z.id]==null ? 1.0 :
         (now.difference(_started[z.id] ?? now).inMilliseconds/fadeMs).clamp(0.0,1.0).toDouble();
       final eased=t*t*(3-2*t);
-      final count=to.segments?.length ?? from.segments?.length ?? 0;
+      // For native palettes, retain the destination color count throughout
+      // the transition. Never turn a solid target into a multi-stop effect.
+      final count=z.protocol=='palette' ? (to.segments?.length ?? 0) :
+          (to.segments?.length ?? from.segments?.length ?? 0);
       final sections=t>=1 || count<2 ? null :
         List<Color>.generate(count,(i){
           final position=i/(count-1);
@@ -443,7 +463,7 @@ class AmbientSync {
           return _blend(previous,next,eased);
         },growable:false);
       final o=t>=1?to:_Output(sections?.first??_blend(from.color,to.color,eased),
-        (from.level+(to.level-from.level)*eased).round(),sections);
+        (from.level+(to.level-from.level)*eased).round(),sections,to.effect,to.speed);
       if(!o.same(_last[z.id])) {
         // Keep the final target pending until accepted, rather than losing
         // it when an intermediate write is still in progress.
@@ -453,7 +473,7 @@ class AmbientSync {
       }
     }
     if(_target.isNotEmpty) {
-      _fade ??= Timer.periodic(const Duration(milliseconds:200),(_)=>_step());
+      _fade ??= Timer.periodic(const Duration(milliseconds:125),(_)=>_step());
     } else { _fade?.cancel(); _fade=null; }
   }
 }
@@ -590,7 +610,9 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
             trailing:z.address==d['address']?const Icon(Icons.check):null,
             onTap:busy?null:()=>run(()=>sync.select(z,d['address'].toString(),d['name'].toString(),d['protocol'].toString()))),
           if(z.address.isNotEmpty)...[
-            picker<String>('Controller protocol',z.protocol,const [
+            if(AmbientZone.capturedController(z.name,z.address))
+              const Text('Controller protocol: Zengge Native Palette (auto-detected)')
+            else picker<String>('Controller protocol',z.protocol,const [
               DropdownMenuItem(value:'symphony',child:Text('Zengge Symphony (3B A1)')),
               DropdownMenuItem(value:'segment',child:Text('IOTBT Segment (E1 03)')),
               DropdownMenuItem(value:'palette',child:Text('Zengge Native Palette (E1 01)')),
@@ -608,14 +630,22 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
               DropdownMenuItem(value:2,child:Text('Accent')),
             ],(v)=>changed(()=>z.slot=v)),
             if(z.protocol!='symphony')...[
-              picker<String>('Lighting style',z.style,const [
-                DropdownMenuItem(value:'solid',child:Text('Solid color')),
-                DropdownMenuItem(value:'two',child:Text('Two-color gradient')),
-                DropdownMenuItem(value:'three',child:Text('Three-color gradient')),
+              picker<String>('Lighting style',z.style,[
+                const DropdownMenuItem(value:'solid',child:Text('Solid color')),
+                DropdownMenuItem(value:'two',child:Text(z.protocol=='palette'?'Two-color pattern':'Two-color gradient')),
+                DropdownMenuItem(value:'three',child:Text(z.protocol=='palette'?'Three-color pattern':'Three-color gradient')),
               ],(v)=>changed(()=>z.style=v)),
-              if(z.style!='solid')
-                Text(z.protocol=='palette' ? 'Native controller palette (2 or 3 colors).' : 'Full-strip gradient (20 color entries).'),
-              if(z.style!='solid')SwitchListTile(title:const Text('Reverse gradient direction'),
+              if(z.protocol=='palette' && z.style!='solid')...[
+                picker<int>('Native lighting effect',z.nativeEffect,const [
+                  DropdownMenuItem(value:0x66,child:Text('Repeating colors (captured)')),
+                  DropdownMenuItem(value:0x65,child:Text('Alternate pattern (captured)')),
+                  DropdownMenuItem(value:2,child:Text('Flowing trail (meteor • test)')),
+                ],(v)=>changed(()=>z.nativeEffect=v)),
+                slider('Pattern speed: ${z.nativeSpeed}%',z.nativeSpeed.toDouble(),1,100,(v)=>z.nativeSpeed=v.round()),
+                const Text('Native effects repeat or move the selected colors. The controller distributes them. Trail appearance requires hardware verification.'),
+              ] else if(z.style!='solid')
+                const Text('Full-strip gradient (20 color entries).'),
+              if(z.style!='solid')SwitchListTile(title:Text(z.protocol=='palette'?'Reverse palette order':'Reverse gradient direction'),
                 value:z.reversed,onChanged:busy?null:(v)=>changed(()=>z.reversed=v)),
               if(sync.source=='fixed' && z.style!='solid')
                 const Text('Fixed color uses solid lighting. Select Waveform, Album or VYBE Palette for gradients.'),
@@ -631,7 +661,11 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
                   foregroundColor:entry.key=='White'?Colors.black:Colors.white),
                   onPressed:busy||state['ready']!=true?null:()=>run(()=>sync.test(z,entry.value)),
                   child:Text(entry.key)),
-              if(z.protocol!='symphony')
+              if(z.protocol=='palette')...[
+                for(final entry in const [MapEntry('Test RGB repeat',0x66),MapEntry('Test RGB alternate',0x65),MapEntry('Test RGB trail',2)])
+                  OutlinedButton(onPressed:busy||state['ready']!=true?null:()=>run(()=>sync.testGradient(z,effect:entry.value)),
+                    child:Text(entry.key)),
+              ]else if(z.protocol=='segment')
                 OutlinedButton(onPressed:busy||state['ready']!=true?null:()=>run(()=>sync.testGradient(z)),
                   child:const Text('Test full-strip RGB')),
             ]),
@@ -682,7 +716,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
           const Text('50% = original palette saturation • 100% = vivid colors, without added white in blends • 0% = white.'),
           slider('Track color fade: ${sync.fadeMs==0?"Instant":"${(sync.fadeMs/1000).toStringAsFixed(1)} seconds"}',
             sync.fadeMs.toDouble(),0,5000,(v)=>sync.fadeMs=(v/100).round()*100),
-          const Text('Gradients crossfade together when the track changes. Longer fades make changes more gradual.'),
+          const Text('Palette colors crossfade together when the track changes. Longer fades make changes more gradual. Native effect timing depends on the controller.'),
           SwitchListTile(title:const Text('Dim with VYBE night mode'),value:sync.nightDim,onChanged:busy?null:(v)=>changed(()=>sync.nightDim=v)),
           if(sync.nightDim)slider('Night brightness: ${sync.nightPercent}% of selected level',sync.nightPercent.toDouble(),10,100,(v)=>sync.nightPercent=v.round()),
           const Text('Music palette modes hold the last color when paused. VYBE Palette and Fixed Color can run without playback. Saved controllers reconnect automatically while enabled and active.'),

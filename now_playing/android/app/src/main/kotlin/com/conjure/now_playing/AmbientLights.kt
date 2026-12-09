@@ -152,8 +152,14 @@ class AmbientLights(private val activity: Activity) {
                     val segments = call.argument<List<Int>>("segments")
                     // Restore the established 20-entry E1 03 format for
                     // every gradient. Never transmit a partial color table.
-                    val rgb = if (p == "palette" && segments != null && segments.size in 1..6)
-                        base + segments.map { it and 0xffffff }.toIntArray()
+                    val rgb = if (p == "palette") {
+                        val stops = segments?.takeIf { it.size in 1..6 } ?: listOf((base[0] shl 16) or (base[1] shl 8) or base[2])
+                        val requested = call.argument<Int>("effect") ?: 0x66
+                        // Single-color packet is exactly the captured mode; never run a one-color meteor.
+                        val effect = if (stops.size > 1 && requested in listOf(0x65,0x66,2)) requested else 0x66
+                        val speed = if (stops.size > 1) (call.argument<Int>("effectSpeed") ?: 80).coerceIn(1,100) else 80
+                        base + intArrayOf(effect,speed) + stops.map { it and 0xffffff }.toIntArray()
+                    }
                     else if (p == "segment" && segments?.size == 20)
                         base + segments.map { it and 0xffffff }.toIntArray()
                     else if (p == "symphony")
@@ -582,21 +588,22 @@ class AmbientLights(private val activity: Activity) {
         val v = (rgb[3] * hsv[2]).roundToInt().coerceIn(1,100)
         val payload = if (protocol == "palette") {
             // Captured Zengge E1 01 native palette mode (product 00AD).
-            // Fixed effect bytes match the observed three-color command;
-            // send only selected palette stops, never physical LED sections.
-            val count = (rgb.size - 4).coerceIn(1,6)
+            // Native scene brightness is independent of HSV entry value.
+            // E1 01 format: observed modes 65/66; documented meteor mode 2.
+            // Never send physical sections or controller configuration writes.
+            val count = (rgb.size - 6).coerceIn(1,6)
             val entries = ByteArray(count * 4)
             for (i in 0 until count) {
-                val c = rgb.getOrElse(4+i) { (rgb[0] shl 16) or (rgb[1] shl 8) or rgb[2] }
+                val c = rgb.getOrElse(6+i) { (rgb[0] shl 16) or (rgb[1] shl 8) or rgb[2] }
                 Color.RGBToHSV((c shr 16) and 255, (c shr 8) and 255, c and 255, hsv)
                 val packed = (hsv[0].roundToInt().coerceIn(0,360) shl 7) or
                     (hsv[1] * 100).roundToInt().coerceIn(0,100)
                 entries[i*4] = 0xa1.toByte()
                 entries[i*4+1] = (packed shr 8).toByte()
                 entries[i*4+2] = packed.toByte()
-                entries[i*4+3] = (rgb[3] * hsv[2]).roundToInt().coerceIn(0,100).toByte()
+                entries[i*4+3] = (100 * hsv[2]).roundToInt().coerceIn(0,100).toByte()
             }
-            byteArrayOf(0xe1.toByte(),1,0,100,0x66,0,1,100,0x50,0,0xa1.toByte(),0,0,0,count.toByte()) + entries
+            byteArrayOf(0xe1.toByte(),1,0,rgb[3].toByte(),rgb[4].toByte(),0,1,100,rgb[5].toByte(),0,0xa1.toByte(),0,0,0,count.toByte()) + entries
         } else if (protocol == "segment") {
             // E1 03: 20 sections, one HSV entry per section. With no
             // gradient, preserve the original proven repeated-color packet.
