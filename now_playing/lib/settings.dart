@@ -142,7 +142,6 @@ class AppSettings extends ChangeNotifier {
   int fanartCycleSeconds = 10; // Random artist background interval, minimum 5 seconds.
   // Legacy storage key; used only to migrate existing per-theme selections.
   int fanartThemeSource = 0; // 0 auto fanart, 1 forced album, 2 forced animation
-  bool goldenHourVideoTest = false; // explicit per-theme landscape decoder test
   bool animationUseAlbumColors = false; // false: scene default, true: artwork palette
   // Stable stored IDs: the retired Rave scene (18) stays unused so removing
   // it does not renumber existing users' saved animated backgrounds.
@@ -328,7 +327,6 @@ class AppSettings extends ChangeNotifier {
     'artistLogoBeat': artistLogoBeat,
     'layoutSwap': layoutSwap,
     'cinematicFallback': cinematicFallback,
-    'goldenHourVideoTest': goldenHourVideoTest,
     'animationUseAlbumColors': animationUseAlbumColors,
     'cinematicPalette': cinematicPalette,
     'cinematicDarkness': cinematicDarkness,
@@ -429,7 +427,6 @@ class AppSettings extends ChangeNotifier {
     artistLogoBeat = flag('artistLogoBeat', true);
     layoutSwap = flag('layoutSwap', false);
     cinematicFallback = integer('cinematicFallback', 1, 0, 2);
-    goldenHourVideoTest = flag('goldenHourVideoTest', false);
     animationUseAlbumColors = flag('animationUseAlbumColors', false);
     cinematicPalette = integer('cinematicPalette', 15, 14, 19);
     if (cinematicPalette == 18) cinematicPalette = 16;
@@ -680,7 +677,6 @@ class AppSettings extends ChangeNotifier {
     artistLogoMotion = (p.getDouble('artistLogoMotion') ?? .25)
         .clamp(0.0, 2.0).toDouble();
     artistLogoBeat = p.getBool('artistLogoBeat') ?? true;
-    goldenHourVideoTest = p.getBool('goldenHourVideoTest') ?? false;
     animationUseAlbumColors = p.getBool('animationUseAlbumColors') ?? false;
     cinematicPalette = _int(p, 'cinematicPalette', 15, 1, 19);
     // Users who previously selected Rave land on Club Stage rather than
@@ -910,7 +906,6 @@ class AppSettings extends ChangeNotifier {
     // Keep the old key meaningful for users upgrading from older builds.
     await p.setInt('fanartThemeSource',
         fanartOverride ? (fanartFallbackSource == 1 ? 2 : 1) : 0);
-    await p.setBool('goldenHourVideoTest', goldenHourVideoTest);
     await p.setBool('animationUseAlbumColors', animationUseAlbumColors);
     await p.setInt('cinematicPalette', cinematicPalette);
     await p.setDouble('cinematicDarkness', cinematicDarkness);

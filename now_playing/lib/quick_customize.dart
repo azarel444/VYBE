@@ -416,15 +416,6 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                   ],
                   if (_backgroundChoice == 2 || (_usingFanart && s.fanartFallbackSource == 1))
                     _animatedSceneDropdown(),
-                  if (s.cinematicPalette == AppSettings.premiumSceneIds.first &&
-                      (_backgroundChoice == 2 || (_usingFanart && s.fanartFallbackSource == 1))) ...[
-                    _optionRow('Golden Hour renderer', const ['Live shader', 'Video test'],
-                      s.goldenHourVideoTest ? 1 : 0,
-                      (i) => s.update(() => s.goldenHourVideoTest = i == 1)),
-                    if (s.goldenHourVideoTest)
-                      const Text('Landscape prototype • original gold colors • no live bass response',
-                        style: TextStyle(color: Colors.white60, fontSize: 12)),
-                  ],
                   _optionRow('Animation colors', const ['Default', 'Use album colors'],
                     s.animationUseAlbumColors ? 1 : 0,
                     (i) => s.update(() => s.animationUseAlbumColors = i == 1)),

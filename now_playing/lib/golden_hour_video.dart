@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'golden_hour_background.dart';
 
-/// Optional landscape decoder test. The live shader remains the fallback.
+/// Automatic native video compatibility renderer. The live shader remains
+/// the fallback if video decoding is unavailable.
 class GoldenHourVideo extends StatefulWidget {
   final double motion;
   final bool paused;

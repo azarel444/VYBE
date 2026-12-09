@@ -361,6 +361,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   final fxClock = FxClock();
   final _fxGovernor = FxAdaptiveGovernor();
   final _premiumSceneStats = PremiumSceneRenderStats();
+  // Sticky for this screen session: video recovery must not trigger a
+  // repeated trial of an expensive live shader.
+  bool _goldenHourNeedsVideo = false;
+  String? _goldenHourFallbackReason;
+  void _useGoldenHourVideo(String reason) {
+    if (!mounted || _goldenHourNeedsVideo || widget.driveHost) return;
+    setState(() {
+      _goldenHourNeedsVideo = true;
+      _goldenHourFallbackReason = reason;
+    });
+  }
   final _fxProfiler = FxFrameProfiler();
   int _fxTier = 2;
   final ripples = RippleState();
@@ -467,6 +478,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           'tier': _fxTier,
           'sceneRenderScale': _sceneRenderScale,
           'backgroundRenderer': _premiumSceneStats.snapshot,
+          'goldenHourAutoFallback': _goldenHourFallbackReason,
           'photoDecodeWidth': _photoDecodeWidth,
           'genreColorMatch': settings.genreMatchAlbumColors,
           'ambientEnabled': AmbientSync.instance.enabled,
@@ -2194,7 +2206,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // Use the decoded artwork's palette, regardless of the UI accent palette.
     // Hold the last successful colors briefly across MediaSession track swaps.
     final albumPalette = model.art?.palette ?? _lastArtPalette ?? ArtPalette.fallback;
-    Widget live() => GoldenHourBackground(
+    final canUseVideo = sceneIndex == 0 && !widget.driveHost;
+    final preferVideo = canUseVideo && (_headUnitControls || settings.headUnitDevice ||
+        settings.performance || settings.fxPerformanceMode == 1 || _goldenHourNeedsVideo);
+    Widget live({bool watch = true}) => GoldenHourBackground(
       key: ValueKey(sceneAssets[sceneIndex]),
       time: _time,
       motion: motion,
@@ -2210,16 +2225,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       paused: _diagnosticThemes || _sceneCovered || (!_appResumed && !widget.driveHost),
       lightOrigin: sceneIndex == 0 ? _goldenHourLightOrigin() : null,
       shaderAsset: sceneAssets[sceneIndex],
+      onVideoFallback: canUseVideo && watch ? _useGoldenHourVideo : null,
     );
-    final size = MediaQuery.sizeOf(context);
-    if (sceneIndex == 0 && settings.goldenHourVideoTest && !widget.driveHost &&
-        size.width >= size.height) {
+    if (preferVideo) {
       return RepaintBoundary(child: GoldenHourVideo(
-        key: const ValueKey('golden-hour-video-test'),
+        key: const ValueKey('golden-hour-auto-video'),
         motion: motion,
         paused: _diagnosticThemes || _sceneCovered || !_appResumed,
         renderStats: _premiumSceneStats,
-        fallback: live,
+        fallback: () => live(watch: false),
       ));
     }
     return RepaintBoundary(child: live());

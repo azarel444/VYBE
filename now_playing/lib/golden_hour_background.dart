@@ -38,12 +38,13 @@ class GoldenHourBackground extends StatefulWidget {
   final int frameIntervalMs;
   final bool adaptive;
   final PremiumSceneRenderStats? renderStats;
+  final void Function(String reason)? onVideoFallback;
   const GoldenHourBackground({
     super.key, required this.time, required this.motion,
     required this.palette, this.bass = 0.0, this.bassSample, this.lightOrigin,
     this.shaderAsset = 'shaders/golden_hour.frag',
     this.renderScale = 1.0, this.paused = false, this.frameIntervalMs = 34,
-    this.adaptive = false, this.renderStats,
+    this.adaptive = false, this.renderStats, this.onVideoFallback,
   });
 
   @override
@@ -71,6 +72,44 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
   int _slowCaptures = 0;
   int _fastCaptures = 0;
   int _lastCaptureMs = 0;
+  int _fallbackSlowCaptures = 0;
+  int _fallbackSamples = 0;
+  int _fallbackSlowFrames = 0;
+  bool _fallbackRequested = false;
+  late final TimingsCallback _fallbackTimingCallback = _onFallbackTimings;
+
+  void _requestVideo(String reason) {
+    final callback = widget.onVideoFallback;
+    if (!mounted || _fallbackRequested || callback == null) return;
+    _fallbackRequested = true;
+    // May originate in an async shader load or a raster timing callback.
+    // Defer outside widget construction and recheck the mounted scene.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.onVideoFallback != null) widget.onVideoFallback!(reason);
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  void _onFallbackTimings(List<ui.FrameTiming> frames) {
+    if (!mounted || widget.onVideoFallback == null || _fallbackRequested ||
+        widget.paused || widget.motion <= 0 || _program == null || _scaled) {
+      _fallbackSamples = 0;
+      _fallbackSlowFrames = 0;
+      return;
+    }
+    for (final frame in frames) {
+      _fallbackSamples++;
+      if (frame.rasterDuration.inMilliseconds >= 50 ||
+          frame.buildDuration.inMilliseconds >= 50 ||
+          frame.totalSpan.inMilliseconds >= 90) _fallbackSlowFrames++;
+    }
+    if (_fallbackSamples < 18) return;
+    if (_fallbackSlowFrames >= _fallbackSamples * .70) {
+      _requestVideo('sustained slow live shader frames');
+    }
+    _fallbackSamples = 0;
+    _fallbackSlowFrames = 0;
+  }
   String? _lastCaptureError;
   DateTime _retryAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -165,12 +204,22 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
       _captureCount++;
       _lastCaptureMs = timer.elapsedMilliseconds;
       _adjustCaptureQuality(_lastCaptureMs);
+      if (widget.onVideoFallback != null && widget.motion > 0 &&
+          _lastCaptureMs > widget.frameIntervalMs * 1.5) {
+        if (++_fallbackSlowCaptures >= 6 &&
+            (!widget.adaptive || _captureScale <= .25)) {
+          _requestVideo('reduced-resolution shader captures remain slow');
+        }
+      } else {
+        _fallbackSlowCaptures = 0;
+      }
     } catch (error) {
       if (mounted && generation == _generation && _scaled) {
         _captureFailures++;
         _lastCaptureError = error.toString();
         _lastCaptureMs = timer.elapsedMilliseconds;
         _consecutiveFailures++;
+        if (_consecutiveFailures >= 2) _requestVideo('repeated shader capture failures');
         _captureScale = math.max(_minimumScale, _captureScale * .80);
         _retryAt = DateTime.now().add(Duration(seconds:
             1 << math.min(3, _consecutiveFailures - 1)));
@@ -228,6 +277,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
   @override
   void dispose() {
     _generation++;
+    SchedulerBinding.instance.removeTimingsCallback(_fallbackTimingCallback);
     _animationTicker.dispose();
     _directShader?.dispose();
     widget.renderStats?.detach(this);
@@ -244,6 +294,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
     _resetCaptureQuality();
     widget.renderStats?.attach(this, _readStats);
     _animationTicker = createTicker(_onFrame);
+    SchedulerBinding.instance.addTimingsCallback(_fallbackTimingCallback);
     if (!widget.paused) _animationTicker.start();
     _load();
   }
@@ -258,6 +309,9 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
     if (oldWidget.paused != widget.paused) {
       _lastFrame = null;
       _lastCapture = Duration.zero;
+      _fallbackSlowCaptures = 0;
+      _fallbackSamples = 0;
+      _fallbackSlowFrames = 0;
       if (widget.paused) _animationTicker.stop();
       else if (!_animationTicker.isActive) _animationTicker.start();
     }
@@ -295,6 +349,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
       }
     } catch (error) {
       debugPrint('Golden Hour shader unavailable: $error');
+      if (mounted && widget.shaderAsset == requested) _requestVideo('live shader unavailable');
     }
   }
 
