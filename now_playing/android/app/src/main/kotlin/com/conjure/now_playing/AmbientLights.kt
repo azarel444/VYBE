@@ -97,24 +97,31 @@ class AmbientLights(private val activity: Activity) {
                 "\nLatest color write: " + lastColorResult +
                 (lastColorPacket?.let { packet ->
                     "\nLatest color packet: " + packet.joinToString(" ") { "%02X".format(it.toInt() and 255) } +
-                        if (packet.size >= 15 && u(packet, if (u(packet,0) and 3 == 1) 9 else 8) == 0xe1 &&
-                            u(packet, if (u(packet,0) and 3 == 1) 10 else 9) == 3) {
-                            val offset = if (u(packet,0) and 3 == 1) 9 else 8
-                            val count = u(packet,offset+6)
-                            "\nHSV entries (" + count + "): " +
-                                (0 until count).mapNotNull { index ->
-                                    val i = offset + 7 + index * 4
-                                    if (i + 3 >= packet.size) null else {
-                                        val hs = ((packet[i+1].toInt() and 255) shl 8) or
-                                            (packet[i+2].toInt() and 255)
-                                        "H=" + (hs shr 7) + " S=" + (hs and 127) +
-                                            " V=" + (packet[i+3].toInt() and 255)
-                                    }
-                                }.joinToString(" | ")
-                        } else ""
+                        colorPacketDiagnostics(packet)
                 } ?: "")
         )
     )
+
+    // Decode both verified E1 palette formats only when diagnostics are requested.
+    private fun colorPacketDiagnostics(packet: ByteArray): String {
+        if (packet.isEmpty()) return ""
+        val offset = if (u(packet,0) and 3 == 1) 9 else 8
+        if (packet.size <= offset + 1 || u(packet,offset) != 0xe1) return ""
+        val mode = u(packet,offset+1)
+        val countOffset = when (mode) { 1 -> 14; 3 -> 6; else -> return "" }
+        if (packet.size <= offset + countOffset) return ""
+        val count = u(packet,offset+countOffset)
+        val meta = if (mode == 1) "\nNative effect: " + u(packet,offset+4) +
+            "; scene brightness: " + u(packet,offset+3) else ""
+        return meta + "\nHSV entries (" + count + "): " +
+            (0 until count).mapNotNull { index ->
+                val i = offset + countOffset + 1 + index * 4
+                if (i + 3 >= packet.size) null else {
+                    val hs = (u(packet,i+1) shl 8) or u(packet,i+2)
+                    "H=" + (hs shr 7) + " S=" + (hs and 127) + " V=" + u(packet,i+3)
+                }
+            }.joinToString(" | ")
+    }
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         try {

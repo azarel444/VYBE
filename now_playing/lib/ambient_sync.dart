@@ -333,6 +333,28 @@ class AmbientSync {
     return Color.lerp(from,to,t)!;
   }
 
+  // For static lighting, retain the chromatic saturation of the endpoints.
+  // Take the hue from the RGB mix, not a hue-wheel sweep through unrelated
+  // colors. Intentional white/gray stops still blend normally.
+  Color _blendStatic(Color from, Color to, double t) {
+    final mixed = _blend(from, to, t);
+    if (t <= 0 || t >= 1) return mixed;
+    final a = HSVColor.fromColor(from);
+    final b = HSVColor.fromColor(to);
+    if (a.saturation < .10 || b.saturation < .10 ||
+        a.value < .01 || b.value < .01) return mixed;
+    final h = HSVColor.fromColor(mixed);
+    final wanted = a.saturation + (b.saturation - a.saturation) * t;
+    if (h.saturation >= wanted) return mixed;
+    // Complementary colors cancel chroma. At that point dim through dark
+    // rather than invent a hue or emit bright white; preserve actual hue
+    // on either side of the cancellation.
+    if (h.saturation < .01) return const Color(0xFF000000);
+    final strength = (h.saturation / .20).clamp(0.0, 1.0).toDouble();
+    return h.withSaturation(wanted.clamp(0.0, 1.0).toDouble())
+        .withValue(h.value * strength).toColor();
+  }
+
   List<Color>? gradient(AmbientZone z) {
     if(z.protocol=='symphony' || z.style=='solid' || source=='fixed')return null;
     final palette=_sourceColors;
@@ -348,10 +370,10 @@ class AmbientSync {
     const count=20;
     const middle=10;
     final colors=List<Color>.generate(count,(i){
-      if(stops.length==2)return _blend(stops[0],stops[1],i/(count-1));
+      if(stops.length==2)return _blendStatic(stops[0],stops[1],i/(count-1));
       // Preserve the exact middle palette color even for even counts.
-      return i<=middle?_blend(stops[0],stops[1],i/middle):
-          _blend(stops[1],stops[2],(i-middle)/(count-1-middle));
+      return i<=middle?_blendStatic(stops[0],stops[1],i/middle):
+          _blendStatic(stops[1],stops[2],(i-middle)/(count-1-middle));
     },growable:false);
     return z.reversed?colors.reversed.toList(growable:false):colors;
   }
@@ -451,6 +473,9 @@ class AmbientSync {
       final t=z.protocol=='symphony' || fadeMs==0 || _last[z.id]==null ? 1.0 :
         (now.difference(_started[z.id] ?? now).inMilliseconds/fadeMs).clamp(0.0,1.0).toDouble();
       final eased=t*t*(3-2*t);
+      // Do not change the proven native chase or single-color output.
+      final staticMix = (to.segments?.length ?? 0) > 1 &&
+          (z.protocol == 'segment' || (z.protocol == 'palette' && to.effect != 2));
       // For native palettes, retain the destination color count throughout
       // the transition. Never turn a solid target into a multi-stop effect.
       final count=z.protocol=='palette' ? (to.segments?.length ?? 0) :
@@ -460,7 +485,7 @@ class AmbientSync {
           final position=i/(count-1);
           final previous=from.segments?.length==count?from.segments![i]:from.sample(position);
           final next=to.segments?.length==count?to.segments![i]:to.sample(position);
-          return _blend(previous,next,eased);
+          return staticMix ? _blendStatic(previous,next,eased) : _blend(previous,next,eased);
         },growable:false);
       final o=t>=1?to:_Output(sections?.first??_blend(from.color,to.color,eased),
         (from.level+(to.level-from.level)*eased).round(),sections,to.effect,to.speed);
@@ -713,7 +738,7 @@ class _AmbientSyncPageState extends State<AmbientSyncPage> {
           ]),
           slider('Brightness: ${sync.brightness}%',sync.brightness.toDouble(),5,100,(v)=>sync.brightness=v.round()),
           slider('Saturation: ${(sync.saturation*100).round()}%',sync.saturation,0,1,(v)=>sync.saturation=v),
-          const Text('50% = original palette saturation • 100% = vivid colors, without added white in blends • 0% = white.'),
+          const Text('50% = original palette saturation • 100% = vivid colors • 0% = white. Static software blends preserve chroma; native pattern mixing is controller-dependent.'),
           slider('Track color fade: ${sync.fadeMs==0?"Instant":"${(sync.fadeMs/1000).toStringAsFixed(1)} seconds"}',
             sync.fadeMs.toDouble(),0,5000,(v)=>sync.fadeMs=(v/100).round()*100),
           const Text('Palette colors crossfade together when the track changes. Longer fades make changes more gradual. Native effect timing depends on the controller.'),
