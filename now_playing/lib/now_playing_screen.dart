@@ -313,6 +313,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   final fxClock = FxClock();
   final _fxGovernor = FxAdaptiveGovernor();
+  final _premiumSceneStats = PremiumSceneRenderStats();
   final _fxProfiler = FxFrameProfiler();
   int _fxTier = 2;
   final ripples = RippleState();
@@ -418,7 +419,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           'quality': settings.fxPerformanceMode,
           'tier': _fxTier,
           'sceneRenderScale': _sceneRenderScale,
-          'backgroundRenderer': _sceneRenderScale >= .99 ? 'original direct shader' : 'original scaled shader texture',
+          'backgroundRenderer': _premiumSceneStats.snapshot,
           'photoDecodeWidth': _photoDecodeWidth,
           'genreColorMatch': settings.genreMatchAlbumColors,
           'ambientEnabled': AmbientSync.instance.enabled,
@@ -2155,6 +2156,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // simulated visualizer bass at the last widget rebuild.
       bassSample: _sampleKick,
       renderScale: _sceneRenderScale,
+      adaptive: _autoQualityRequested,
+      renderStats: _premiumSceneStats,
       frameIntervalMs: (_headUnitControls || settings.headUnitDevice) && _sceneRenderScale < .99 ? 42 : 34,
       paused: _diagnosticThemes || _sceneCovered || (!_appResumed && !widget.driveHost),
       lightOrigin: sceneIndex == 0 ? _goldenHourLightOrigin() : null,

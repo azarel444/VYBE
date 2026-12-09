@@ -4,6 +4,24 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/material.dart';
 import 'palette.dart';
 
+// A screen owns this handle; the mounted renderer supplies live metrics.
+// No widget rebuild or per-frame diagnostic map allocation is needed.
+class PremiumSceneRenderStats {
+  Object? _owner;
+  Map<String, Object?> Function()? _read;
+  void attach(Object owner, Map<String, Object?> Function() read) {
+    _owner = owner;
+    _read = read;
+  }
+  void detach(Object owner) {
+    if (identical(_owner, owner)) {
+      _owner = null;
+      _read = null;
+    }
+  }
+  Map<String, Object?> get snapshot => _read?.call() ?? {'mode': 'inactive'};
+}
+
 /// Premium shader scene. Compilation happens once per widget lifecycle.
 /// Unsupported shader devices display a neutral stage instead of a cheap
 /// imitation of the effect.
@@ -18,11 +36,14 @@ class GoldenHourBackground extends StatefulWidget {
   final double renderScale;
   final bool paused;
   final int frameIntervalMs;
+  final bool adaptive;
+  final PremiumSceneRenderStats? renderStats;
   const GoldenHourBackground({
     super.key, required this.time, required this.motion,
     required this.palette, this.bass = 0.0, this.bassSample, this.lightOrigin,
     this.shaderAsset = 'shaders/golden_hour.frag',
     this.renderScale = 1.0, this.paused = false, this.frameIntervalMs = 34,
+    this.adaptive = false, this.renderStats,
   });
 
   @override
@@ -37,36 +58,98 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
   final ValueNotifier<ui.Image?> _texture = ValueNotifier<ui.Image?>(null);
   Size _viewport = Size.zero;
   bool _rendering = false;
-  bool _scaledFailed = false;
   int _generation = 0;
   Duration _lastCapture = Duration.zero;
   double _lastBass = -1;
   ui.FragmentShader? _directShader;
-  ui.FragmentShader? _captureShader;
-  ui.FragmentProgram? _captureProgram;
+  double _dpr = 1;
+  double _captureScale = 1;
+  bool _needsCapture = true;
+  int _captureCount = 0;
+  int _captureFailures = 0;
+  int _consecutiveFailures = 0;
+  int _slowCaptures = 0;
+  int _fastCaptures = 0;
+  int _lastCaptureMs = 0;
+  String? _lastCaptureError;
+  DateTime _retryAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  bool get _scaled => widget.renderScale < .99 && !_scaledFailed;
+  // Reduced quality must never silently become a full-screen fragment pass.
+  bool get _scaled => widget.renderScale < .99;
+  double get _requestedScale => widget.renderScale.clamp(.15, 1.0).toDouble();
+  double get _minimumScale => math.min(.20, _requestedScale);
+  void _resetCaptureQuality() {
+    _captureScale = _requestedScale;
+    _slowCaptures = 0;
+    _fastCaptures = 0;
+    _consecutiveFailures = 0;
+    _retryAt = DateTime.fromMillisecondsSinceEpoch(0);
+    _needsCapture = true;
+  }
+
+  Map<String, Object?> _readStats() {
+    final image = _texture.value;
+    return {
+      'asset': widget.shaderAsset,
+      'mode': _program == null ? 'loading' : !_scaled ? 'direct shader' :
+          image == null ? 'scaled texture pending' : 'scaled texture',
+      'paused': widget.paused,
+      'requestedScale': _requestedScale,
+      'nextCaptureScale': _scaled ? _captureScale : 1.0,
+      'viewportLogical': '${_viewport.width.round()}x${_viewport.height.round()}',
+      'viewportPhysical': '${(_viewport.width * _dpr).round()}x${(_viewport.height * _dpr).round()}',
+      'texturePixels': !_scaled ? 'direct' : image == null ? 'none' : '${image.width}x${image.height}',
+      'targetIntervalMs': widget.frameIntervalMs,
+      'captureMs': _lastCaptureMs,
+      'captures': _captureCount,
+      'captureFailures': _captureFailures,
+      'lastCaptureError': _lastCaptureError,
+    };
+  }
+
+  // Offscreen raster time is not necessarily visible to Flutter's display
+  // frame governor. Independently reduce the actual shader target when
+  // captures exceed the budget, even when no FX Library layers are enabled.
+  void _adjustCaptureQuality(int elapsedMs) {
+    if (!widget.adaptive) return;
+    if (elapsedMs > widget.frameIntervalMs) {
+      _fastCaptures = 0;
+      if (++_slowCaptures >= 3) {
+        _captureScale = math.max(_minimumScale, _captureScale * .80);
+        _slowCaptures = 0;
+      }
+    } else if (elapsedMs < widget.frameIntervalMs * .55) {
+      _slowCaptures = 0;
+      if (++_fastCaptures >= 90) {
+        _captureScale = math.min(_requestedScale, _captureScale * 1.12);
+        _fastCaptures = 0;
+      }
+    } else {
+      _slowCaptures = 0;
+      _fastCaptures = 0;
+    }
+  }
 
   Future<void> _renderTexture() async {
     final program = _program;
     if (!mounted || program == null || _viewport.isEmpty ||
-        _rendering || !_scaled || widget.paused) return;
+        _rendering || !_scaled || widget.paused ||
+        DateTime.now().isBefore(_retryAt)) return;
     _rendering = true;
     final generation = _generation;
-    final scale = widget.renderScale;
+    final scale = _captureScale;
     final size = Size(math.max(1, (_viewport.width * scale).round()).toDouble(),
         math.max(1, (_viewport.height * scale).round()).toDouble());
     final recorder = ui.PictureRecorder();
-    // Reuse the original shader wrapper; captures are serialized.
-    if (_captureProgram != program) {
-      _captureShader?.dispose();
-      _captureShader = program.fragmentShader();
-      _captureProgram = program;
-    }
-    final shader = _captureShader!;
+    final timer = Stopwatch()..start();
+    ui.FragmentShader? shader;
     ui.Picture? picture;
     try {
-      final painter = _painter(program, shader);
+      // Restore the per-capture shader lifecycle used by the original
+      // adaptive renderer; do not reuse mutable uniforms across pictures.
+      final frameShader = program.fragmentShader();
+      shader = frameShader;
+      final painter = _painter(program, frameShader);
       painter.paint(Canvas(recorder), size);
       picture = recorder.endRecording();
       final image = await picture.toImage(size.width.toInt(), size.height.toInt());
@@ -77,14 +160,30 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
       final old = _texture.value;
       _texture.value = image;
       old?.dispose();
+      _needsCapture = false;
+      _consecutiveFailures = 0;
+      _captureCount++;
+      _lastCaptureMs = timer.elapsedMilliseconds;
+      _adjustCaptureQuality(_lastCaptureMs);
     } catch (error) {
-      if (mounted && generation == _generation) {
-        debugPrint('VYBE adaptive background texture failed: $error');
-        setState(() => _scaledFailed = true);
+      if (mounted && generation == _generation && _scaled) {
+        _captureFailures++;
+        _lastCaptureError = error.toString();
+        _lastCaptureMs = timer.elapsedMilliseconds;
+        _consecutiveFailures++;
+        _captureScale = math.max(_minimumScale, _captureScale * .80);
+        _retryAt = DateTime.now().add(Duration(seconds:
+            1 << math.min(3, _consecutiveFailures - 1)));
+        _needsCapture = true;
+        // Keep the last valid texture and retry at a smaller resolution.
+        // If no valid frame exists, the texture painter draws a neutral
+        // background. Maximum Visuals is the only explicit full-res mode.
+        debugPrint('VYBE adaptive background capture failed: $error');
       }
     } finally {
+      if (recorder.isRecording) recorder.endRecording().dispose();
       picture?.dispose();
-      if (!mounted) { _captureShader?.dispose(); _captureShader = null; }
+      shader?.dispose();
       _rendering = false;
     }
   }
@@ -117,7 +216,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
     if (_scaled && !_rendering &&
         (elapsed - _lastCapture).inMilliseconds >= widget.frameIntervalMs) {
       final bass = widget.bassSample?.call() ?? widget.bass;
-      if (widget.motion > 0 || _texture.value == null ||
+      if (_needsCapture || widget.motion > 0 || _texture.value == null ||
           (bass - _lastBass).abs() > .01) {
         _lastCapture = elapsed;
         _lastBass = bass;
@@ -131,7 +230,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
     _generation++;
     _animationTicker.dispose();
     _directShader?.dispose();
-    if (!_rendering) { _captureShader?.dispose(); _captureShader = null; }
+    widget.renderStats?.detach(this);
     _texture.value?.dispose();
     _texture.dispose();
     _sceneClock.dispose();
@@ -142,6 +241,8 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
   @override
   void initState() {
     super.initState();
+    _resetCaptureQuality();
+    widget.renderStats?.attach(this, _readStats);
     _animationTicker = createTicker(_onFrame);
     if (!widget.paused) _animationTicker.start();
     _load();
@@ -150,6 +251,10 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
   @override
   void didUpdateWidget(covariant GoldenHourBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.renderStats != widget.renderStats) {
+      oldWidget.renderStats?.detach(this);
+      widget.renderStats?.attach(this, _readStats);
+    }
     if (oldWidget.paused != widget.paused) {
       _lastFrame = null;
       _lastCapture = Duration.zero;
@@ -161,7 +266,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
       _program = null;
       _directShader?.dispose();
       _directShader = null;
-      _scaledFailed = false;
+      _resetCaptureQuality();
       _load();
     }
     if (oldWidget.renderScale != widget.renderScale ||
@@ -171,7 +276,9 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
         oldWidget.lightOrigin != widget.lightOrigin) {
       _generation++;
       _lastBass = -1;
-      _scaledFailed = false;
+      _needsCapture = true;
+      if (oldWidget.renderScale != widget.renderScale ||
+          oldWidget.adaptive != widget.adaptive) _resetCaptureQuality();
     }
   }
 
@@ -198,11 +305,13 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
       return const ColoredBox(color: Color(0xFF06070D));
     }
     return LayoutBuilder(builder: (context, constraints) {
+      _dpr = MediaQuery.devicePixelRatioOf(context);
       final size = constraints.biggest;
       if (_viewport != size) {
         _viewport = size;
         _generation++;
         _lastBass = -1;
+        _needsCapture = true;
       }
       if (_scaled) {
         return CustomPaint(
