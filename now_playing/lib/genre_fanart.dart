@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'net.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -71,328 +72,242 @@ class GenreFanart {
     final slot = rotate ? (hash + (positionMs < 0 ? 0 : positionMs ~/ interval)) % n : 0;
     return 'assets/genre_fanart/${genre}_0${slot + 1}.webp';
   }
-  static String _key(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-  static final Map<String, Future<GenreLookupResult>> _pending = {};
-  static final Map<String, GenreLookupResult> _lastFailure = {};
-  static final Map<String, DateTime> _retryAfter = {};
-  // Genre cache belongs to a MusicBrainz identity, not a display name.
-  static final Map<String, String> _artistCache = {};
-  static final Map<String, String> _identityCache = {};
-  static bool _validId(String id) =>
-      RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(id);
+  static String _key(String s) => s.trim().toLowerCase().replaceAll(RegExp(r'\s+'),' ');
+  static String _clean(String s) => s.replaceAll(RegExp(r'\s*[\(\[][^\)\]]*(?:remaster(?:ed)?|official(?: music)? video|lyric video|radio edit|visualizer)[^\)\]]*[\)\]]',caseSensitive:false),'').trim();
+  static bool _qid(String s) => RegExp(r'^Q[1-9][0-9]*$').hasMatch(s);
+  static String _artistKey(String name) => 'vybe_wikidata_artist_v1_'+_key(name);
+  static String _trackKey(String name,String title,String album) =>
+      'vybe_wikidata_track_v1_'+jsonEncode([_key(name),_key(title),_key(album)]);
+  static final Map<String,Future<GenreLookupResult>> _pending={};
+  static final Map<String,DateTime> _retryAfter={};
+  static final Map<String,GenreLookupResult> _failures={};
+  static final Map<String,Map> _entitiesMemory={};
+  static final Map<String,List<String>> _searchMemory={};
+  static final Map<String,Future<GenreLookupResult>> _artistPending={};
+  static Future<void> _gate=Future<void>.value();
+  static DateTime _cooldown=DateTime.fromMillisecondsSinceEpoch(0);
+  static DateTime _next=DateTime.fromMillisecondsSinceEpoch(0);
+  static int _throttleCount=0;
 
-  static String _identityKey(String artist, String album, String title) =>
-      jsonEncode([artist.trim().toLowerCase(), album.trim().toLowerCase(),
-          title.trim().toLowerCase()]);
-
-  static String _quoted(String value) =>
-      '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
-
-  static Future<Map> _json(String path, Map<String, String> args) async {
-    var failure = 'Network unavailable';
-    final body = await httpGetString(
-      Uri.https('musicbrainz.org', path, {...args, 'fmt': 'json'}),
-      onFailure: (reason) => failure = reason,
-    );
-    if (body == null) throw _GenreLookupFailure('Lookup failed: ' + failure);
+  static void _throttle() {
+    const delays=[30,60,120,240,300];
+    _cooldown=DateTime.now().add(Duration(seconds:delays[_throttleCount]));
+    if(_throttleCount<delays.length-1)_throttleCount++;
+  }
+  static Future<Map> _api(Map<String,String> args) async {
+    final previous=_gate;
+    final done=Completer<void>();
+    _gate=done.future;
     try {
-      final value = jsonDecode(body);
-      if (value is Map) return value;
-    } catch (_) {}
-    throw const _GenreLookupFailure('Lookup failed: invalid MusicBrainz response');
-  }
-
-  static String _genreFrom(Map item) {
-    // Aggregate related subgenres into their parent artwork category.
-    // Prefer official genres over arbitrary free-form tags.
-    for (final field in ['genres', 'tags']) {
-      final raw = item[field];
-      if (raw is! List) continue;
-      final scores = <String, num>{};
-      final strongest = <String, num>{};
-      final seen = <String>{};
-      for (final tag in raw.whereType<Map>()) {
-        final name = tag['name']?.toString() ?? '';
-        if (!seen.add(name.toLowerCase())) continue;
-        final count = (tag['count'] as num?) ?? 1;
-        final genre = normalize(name);
-        if (count <= 0 || genre.isEmpty) continue;
-        scores[genre] = (scores[genre] ?? 0) + count;
-        if (count > (strongest[genre] ?? 0)) strongest[genre] = count;
+      await previous;
+      if(DateTime.now().isBefore(_cooldown)){
+        throw const _GenreLookupFailure('Lookup failed: HTTP 503 (Wikidata cooldown)');
       }
-      if (scores.isEmpty) continue;
-      final ranked = scores.keys.toList()..sort((a,b) {
-        final total = scores[b]!.compareTo(scores[a]!);
-        return total != 0 ? total : strongest[b]!.compareTo(strongest[a]!);
-      });
-      if (ranked.length > 1 && scores[ranked[0]] == scores[ranked[1]] &&
-          strongest[ranked[0]] == strongest[ranked[1]]) return '';
-      return ranked.first;
-    }
-    return '';
+      final wait=_next.difference(DateTime.now());
+      if(wait>Duration.zero)await Future<void>.delayed(wait);
+      var reason='Network unavailable';
+      final body=await httpGetString(Uri.https('www.wikidata.org','/w/api.php',{
+        'format':'json','formatversion':'2','maxlag':'5',...args,
+      }),onFailure:(r)=>reason=r);
+      _next=DateTime.now().add(const Duration(milliseconds:750));
+      if(body==null){
+        if(reason.startsWith('HTTP 429')||reason.startsWith('HTTP 5'))_throttle();
+        throw _GenreLookupFailure('Lookup failed: '+reason+' (Wikidata)');
+      }
+      final data=jsonDecode(body);
+      if(data is! Map)throw const _GenreLookupFailure('Lookup failed: invalid Wikidata response');
+      if(data['error'] is Map){
+        final code=data['error']['code']?.toString()??'';
+        if(['maxlag','ratelimited','readonly'].contains(code)){
+          _throttle();throw const _GenreLookupFailure('Lookup failed: HTTP 503 (Wikidata busy)');
+        }
+        throw _GenreLookupFailure('Lookup failed: Wikidata API '+code);
+      }
+      _throttleCount=0;
+      return data;
+    }finally{done.complete();}
   }
 
-  static bool _matchesArtist(Map item, String name) {
-    final wanted = _key(name);
-    if (wanted.isEmpty) return false;
-    if (_key(item['name']?.toString() ?? '') == wanted) return true;
-    final aliases = item['aliases'];
-    return aliases is List && aliases.whereType<Map>().any((a) =>
-        a['type'] != 'Search hint' && _key(a['name']?.toString() ?? '') == wanted);
+  static String _label(Map e){
+    final labels=e['labels'];
+    return labels is Map&&labels['en'] is Map?labels['en']['value']?.toString()??'':'';
   }
-
-  // An album identity is reusable across tracks only when the recording
-  // actually names the supplied release. Never cache a bare ambiguous name.
-  static bool _knownAlbum(String album) => _key(album).isNotEmpty &&
-      !const ['unknown', 'unknownalbum', 'albumunknown', 'na', 'none', 'null',
-        'notavailable'].contains(_key(album));
-
-  static String _cleanRecording(String title) => title.replaceAll(
-      RegExp(r'\s*[\(\[][^\)\]]*(?:remaster(?:ed)?|official(?: music)? video|lyric video|radio edit|visualizer)[^\)\]]*[\)\]]',
-          caseSensitive: false), '').trim();
-
-  static Set<String> _recordingArtists(Map item, String name) {
-    final credit = item['artist-credit'];
-    final result = <String>{};
-    if (credit is! List) return result;
-    for (final entry in credit.whereType<Map>()) {
-      final artist = entry['artist'];
-      if (artist is! Map) continue;
-      if (!_matchesArtist(artist, name) &&
-          _key(entry['name']?.toString() ?? '') != _key(name)) continue;
-      final id = artist['id']?.toString() ?? '';
-      if (_validId(id)) result.add(id);
+  static bool _matches(Map e,String name){
+    final wanted=_key(name);
+    if(_key(_label(e))==wanted)return true;
+    final aliases=e['aliases'];
+    final en=aliases is Map?aliases['en']:null;
+    return en is List&&en.whereType<Map>().any((a)=>_key(a['value']?.toString()??'')==wanted);
+  }
+  static List<dynamic> _values(Map e,String p){
+    final claims=e['claims'];
+    final list=claims is Map?claims[p]:null;
+    if(list is! List)return [];
+    final valid=list.whereType<Map>().where((c)=>c['rank']!='deprecated').toList();
+    final preferred=valid.where((c)=>c['rank']=='preferred').toList();
+    final out=<dynamic>[];
+    for(final claim in preferred.isEmpty?valid:preferred){
+      final snak=claim['mainsnak'];
+      if(snak is! Map||snak['snaktype']!='value')continue;
+      final value=snak['datavalue'];
+      if(value is Map)out.add(value['value']);
     }
+    return out;
+  }
+  static List<String> _items(Map e,String p)=>_values(e,p).whereType<Map>()
+    .map((v)=>v['id']?.toString()??'').where(_qid).toSet().toList();
+  static bool _artist(Map e){
+    if(['P434','P1953','P1902','P1728','P2850','P2722'].any((p)=>_values(e,p).any((v)=>v is String)))return true;
+    if(_items(e,'P31').any((id)=>const ['Q215380','Q2088357','Q5741069','Q216337','Q13474373'].contains(id)))return true;
+    return _items(e,'P106').any((id)=>const ['Q639669','Q177220','Q488205','Q753110','Q183945','Q486748','Q2405480','Q130857','Q36834','Q2252262','Q158852','Q855091','Q713200','Q2643890'].contains(id));
+  }
+  static Future<List<String>> _search(String name) async{
+    final key=_key(name);
+    if(_searchMemory.containsKey(key))return _searchMemory[key]!;
+    final data=await _api({'action':'wbsearchentities','search':name,'language':'en','uselang':'en','type':'item','limit':'30'});
+    final hits=data['search'];
+    if(hits is! List)throw const _GenreLookupFailure('Lookup failed: invalid Wikidata search');
+    final ids=<String>{};
+    for(final h in hits.whereType<Map>()){
+      final match=h['match'];
+      if(_key(h['label']?.toString()??'')==key||(match is Map&&_key(match['text']?.toString()??'')==key)){
+        final id=h['id']?.toString()??'';
+        if(_qid(id))ids.add(id);
+      }
+    }
+    // If exact search is incomplete, do not establish a name-only identity.
+    final result=ids.toList();
+    if(data.containsKey('search-continue'))result.add('incomplete');
+    if(_searchMemory.length>=200)_searchMemory.remove(_searchMemory.keys.first);
+    _searchMemory[key]=result;
     return result;
   }
-
-  static Future<GenreLookupResult> _genreForId(String id, SharedPreferences? prefs) async {
-    if (!_validId(id)) return const GenreLookupResult('', 'Artist identity not verified');
-    final cached = _artistCache[id] ??
-        prefs?.getString('vybe_genre_mbid_v5_' + id) ?? '';
-    if (ids.contains(cached)) return GenreLookupResult(cached, 'Cached artist catalog');
-    final full = await _json('/ws/2/artist/' + id, {'inc': 'genres+tags'});
-    final genre = _genreFrom(full);
-    if (genre.isNotEmpty) {
-      if (_artistCache.length >= 300) _artistCache.remove(_artistCache.keys.first);
-      _artistCache[id] = genre;
-      try { await prefs?.setString('vybe_genre_mbid_v5_' + id, genre); } catch (_) {}
-    }
-    return GenreLookupResult(genre,
-        genre.isEmpty ? 'No usable genre data for verified artist' : 'Artist catalog');
-  }
-
-  static String _storedIdentity(String key, SharedPreferences? prefs) =>
-      _identityCache[key] ?? prefs?.getString('vybe_genre_identity_v4_' + key) ?? '';
-
-  static Future<void> _rememberIdentity(String key, String id, SharedPreferences? prefs) async {
-    if (_identityCache.length >= 300) _identityCache.remove(_identityCache.keys.first);
-    _identityCache[key] = id;
-    try { await prefs?.setString('vybe_genre_identity_v4_' + key, id); } catch (_) {}
-  }
-
-  static Future<GenreLookupResult> _resolve(String name, String title, String album,
-      SharedPreferences? prefs) async {
-    final trackKey = _identityKey(name, album, title);
-    final albumKey = _identityKey(name, album, '');
-    final knownAlbum = _knownAlbum(album);
-    final storedTrack = _storedIdentity(trackKey, prefs);
-    if (_validId(storedTrack)) return _genreForId(storedTrack, prefs);
-    final storedAlbum = knownAlbum ? _storedIdentity(albumKey, prefs) : '';
-    if (_validId(storedAlbum)) return _genreForId(storedAlbum, prefs);
-
-    final cleanTitle = _cleanRecording(title);
-    final exact = <String>{}, albumMatches = <String>{};
-    if (cleanTitle.isNotEmpty) {
-      final result = await _json('/ws/2/recording/', {
-        'query': 'recording:' + _quoted(cleanTitle) + ' AND artist:' + _quoted(name),
-        'limit': '50',
-      });
-      final recordings = result['recordings'];
-      if (recordings is! List) throw const _GenreLookupFailure('Lookup failed: invalid recording response');
-      if (recordings is List) {
-        for (final item in recordings.whereType<Map>()) {
-          if (_key(_cleanRecording(item['title']?.toString() ?? '')) != _key(cleanTitle)) continue;
-          final matches = _recordingArtists(item, name);
-          if (matches.isEmpty) continue;
-          exact.addAll(matches);
-          final releases = item['releases'];
-          if (knownAlbum && releases is List && releases.whereType<Map>().any((release) =>
-              _key(release['title']?.toString() ?? '') == _key(album))) {
-            albumMatches.addAll(matches);
-          }
-        }
-        // Incomplete result pages cannot prove uniqueness. An exact album
-        // match can still establish the identity when no other match exists.
-        final complete = ((result['count'] as num?) ?? recordings.length) <= recordings.length;
-        final candidates = albumMatches.isNotEmpty ? albumMatches : exact;
-        if (albumMatches.length > 1) return const GenreLookupResult('', 'Ambiguous artist: multiple recording/release matches');
-        if (candidates.length == 1 && (complete || albumMatches.isNotEmpty)) {
-          final id = candidates.first;
-          await _rememberIdentity(trackKey, id, prefs);
-          if (albumMatches.length == 1) await _rememberIdentity(albumKey, id, prefs);
-          return _genreForId(id, prefs);
+  static Future<Map<String,Map>> _entities(Iterable<String> ids) async{
+    final wanted=ids.where(_qid).toSet().toList();
+    final missing=wanted.where((id)=>!_entitiesMemory.containsKey(id)).toList();
+    for(var i=0;i<missing.length;i+=20){
+      final data=await _api({'action':'wbgetentities','ids':missing.skip(i).take(20).join('|'),'props':'labels|aliases|claims','languages':'en','languagefallback':'1'});
+      final entities=data['entities'];
+      if(entities is! Map)throw const _GenreLookupFailure('Lookup failed: invalid Wikidata entities');
+      for(final e in entities.entries){
+        if(e.value is Map&&!(e.value as Map).containsKey('missing')){
+          if(_entitiesMemory.length>=400)_entitiesMemory.remove(_entitiesMemory.keys.first);
+          _entitiesMemory[e.key.toString()]=e.value as Map;
         }
       }
     }
-    // A release-group search can verify an album when a recording is absent,
-    // duplicated, or its search page is incomplete.
-    if (knownAlbum) {
-      final result = await _json('/ws/2/release-group/', {
-        'query': 'releasegroup:' + _quoted(album) + ' AND artist:' + _quoted(name),
-        'limit': '50',
-      });
-      final groups = result['release-groups'];
-      if (groups is! List) throw const _GenreLookupFailure('Lookup failed: invalid album response');
-      final matches = <String>{};
-      for (final group in groups.whereType<Map>()) {
-        if (_key(group['title']?.toString() ?? '') != _key(album)) continue;
-        matches.addAll(_recordingArtists(group, name));
-      }
-      if (matches.length > 1) {
-        return const GenreLookupResult('', 'Ambiguous artist: multiple album matches');
-      }
-      final complete = ((result['count'] as num?) ?? groups.length) <= groups.length;
-      if (matches.length == 1 && complete &&
-          (exact.isEmpty || exact.contains(matches.first))) {
-        final id = matches.first;
-        await _rememberIdentity(trackKey, id, prefs);
-        await _rememberIdentity(albumKey, id, prefs);
-        return _genreForId(id, prefs);
-      }
-      if (matches.isNotEmpty && exact.isNotEmpty && !exact.containsAll(matches)) {
-        return const GenreLookupResult('', 'Artist identity conflict between song and album');
-      }
-    }
-    if (exact.isNotEmpty) {
-      return const GenreLookupResult('', 'Ambiguous artist: recording identity not unique');
-    }
-    // Artist-only fallback is safe only for a unique exact catalog identity.
-    // Unknown/untagged duplicate artists still count as ambiguous.
-    final result = await _json('/ws/2/artist/', {
-      'query': 'artist:' + _quoted(name), 'limit': '100',
-    });
-    final artists = result['artists'];
-    if (artists is! List) throw const _GenreLookupFailure('Lookup failed: invalid artist response');
-    if (((result['count'] as num?) ?? artists.length) > artists.length) {
-      return const GenreLookupResult('', 'Artist identity not verified: incomplete search');
-    }
-    final matches = artists.whereType<Map>().where((a) => _matchesArtist(a, name))
-        .map((a) => a['id']?.toString() ?? '').where(_validId).toSet();
-    if (matches.isEmpty) return const GenreLookupResult('', 'No matching artist in MusicBrainz');
-    if (matches.length != 1) return const GenreLookupResult('', 'Ambiguous artist: multiple catalog identities');
-    final id = matches.first;
-    // Cache this track, not every release of this display name.
-    await _rememberIdentity(trackKey, id, prefs);
-    return _genreForId(id, prefs);
+    return {for(final id in wanted)if(_entitiesMemory.containsKey(id))id:_entitiesMemory[id]!};
   }
-
-  static Future<GenreLookupResult> _cachedLookup(String name, String title, String album,
-      {bool force = false}) async {
-    final key = _identityKey(name, album, title);
-    final pending = _pending[key];
-    if (pending != null) return pending;
-    final retry = _retryAfter[key];
-    if (!force && retry != null && DateTime.now().isBefore(retry)) {
-      return _lastFailure[key] ?? const GenreLookupResult('', 'Waiting to retry genre lookup');
+  static Future<List<String>> _genres(Map e) async{
+    final ids=_items(e,'P136');
+    final entities=await _entities(ids);
+    return ids.map((id)=>_label(entities[id]??{})).where((s)=>normalize(s).isNotEmpty).toSet().toList();
+  }
+  static String _category(List<String> labels){
+    final votes=<String,int>{};
+    for(final label in labels){
+      final id=normalize(label);
+      if(id.isNotEmpty)votes[id]=(votes[id]??0)+1;
     }
-    final future = () async {
-      SharedPreferences? prefs;
-      try { prefs = await SharedPreferences.getInstance(); } catch (_) {}
+    final ranked=votes.keys.toList()..sort((a,b)=>votes[b]!.compareTo(votes[a]!));
+    return ranked.isEmpty?'':ranked.first;
+  }
+  static GenreLookupResult? _cached(SharedPreferences? p,String key){
+    try{
+      final raw=p?.getString(key);
+      if(raw==null)return null;
+      final e=jsonDecode(raw);
+      if(e is! Map||!_qid(e['qid']?.toString()??'')||e['genres'] is! List)return null;
+      final labels=(e['genres'] as List).whereType<String>().toList();
+      final genre=_category(labels);
+      return genre.isEmpty?null:GenreLookupResult(genre,'Cached Wikidata '+(e['scope']?.toString()??'artist')+' • '+labels.join(', '));
+    }catch(_){return null;}
+  }
+  static Future<GenreLookupResult> _remember(SharedPreferences? p,String key,String qid,List<String> labels,String scope) async{
+    final genre=_category(labels);
+    if(genre.isEmpty)return const GenreLookupResult('','No supported Wikidata genre');
+    try{await p?.setString(key,jsonEncode({'qid':qid,'genres':labels,'scope':scope,'source':'Wikidata','savedAt':DateTime.now().toIso8601String()}));}catch(_){}
+    return GenreLookupResult(genre,'Wikidata '+scope+' • '+labels.join(', '));
+  }
+  static Future<GenreLookupResult> _resolve(String name,String title,String album,SharedPreferences? p) async{
+    final ak=_artistKey(name),tk=_trackKey(name,title,album);
+    final cached=_cached(p,tk)??_cached(p,ak);
+    if(cached!=null)return cached;
+    final hitIds=await _search(name);
+    final entities=await _entities(hitIds);
+    final candidates=entities.entries.where((e)=>_matches(e.value,name)&&_artist(e.value)).toList();
+    // Unique exact musical identity. Ignore unrelated non-musician homonyms.
+    // If more search pages exist, require a recording/release confirmation.
+    if(candidates.length==1&&!hitIds.contains('incomplete')){
+      final existing=_artistPending[ak];
+      if(existing!=null){final result=await existing;if(result.genre.isNotEmpty)return result;}
+      else{
+        final e=candidates.first;
+        final future=()async{
+          final labels=await _genres(e.value);
+          return _remember(p,ak,e.key,labels,'artist');
+        }();
+        _artistPending[ak]=future;
+        try{final result=await future;if(result.genre.isNotEmpty)return result;}
+        finally{_artistPending.remove(ak);}
+      }
+    }
+    // Disambiguate by verified performer QID, not title alone.
+    if(candidates.isNotEmpty){
+      final works=<String>{_clean(title),album.trim()}..removeWhere((s)=>s.isEmpty);
+      for(final work in works){
+        final hits=await _search(work);
+        final items=await _entities(hits);
+        final verified=items.entries.where((e)=>_matches(e.value,work)&&
+            candidates.any((a)=>_items(e.value,'P175').contains(a.key))).toList();
+        if(verified.length!=1)continue;
+        final workEntity=verified.first.value;
+        final performers=candidates.where((a)=>_items(workEntity,'P175').contains(a.key)).toList();
+        if(performers.length!=1)continue;
+        final labels=await _genres(workEntity);
+        final artistLabels=labels.isEmpty?await _genres(performers.first.value):labels;
+        if(artistLabels.isNotEmpty)return _remember(p,tk,performers.first.key,artistLabels,
+            labels.isEmpty?'verified performer':'recording/release');
+      }
+    }
+    return GenreLookupResult('',candidates.length>1?'Ambiguous artist in Wikidata':'No verified supported genre in Wikidata');
+  }
+  static Future<GenreLookupResult> _lookup(String name,String title,String album,{bool force=false}) async{
+    final key=_trackKey(name,title,album);
+    final pending=_pending[key];if(pending!=null)return pending;
+    final future=()async{
+      SharedPreferences? p;
+      try{p=await SharedPreferences.getInstance();}catch(_){}
+      final cached=_cached(p,key)??_cached(p,_artistKey(name));
+      if(cached!=null)return cached;
+      if(!force&&(_retryAfter[key]?.isAfter(DateTime.now())??false)){
+        return _failures[key]??const GenreLookupResult('','Waiting to retry Wikidata');
+      }
       GenreLookupResult result;
-      try {
-        result = await _resolve(name, title, album, prefs);
-      } on _GenreLookupFailure catch (error) {
-        result = GenreLookupResult('', error.status);
-      } catch (_) {
-        result = const GenreLookupResult('', 'Lookup failed: unexpected catalog error');
-      }
-      if (result.genre.isEmpty) {
-        if (_retryAfter.length >= 300) {
-          final oldest = _retryAfter.keys.first;
-          _retryAfter.remove(oldest);
-          _lastFailure.remove(oldest);
-        }
-        _retryAfter[key] = DateTime.now().add(const Duration(minutes: 2));
-        _lastFailure[key] = result;
-      } else {
-        _retryAfter.remove(key);
-        _lastFailure.remove(key);
-      }
+      try{result=await _resolve(name,title,album,p);}
+      on _GenreLookupFailure catch(e){result=GenreLookupResult('',e.status);}
+      catch(_){result=const GenreLookupResult('','Lookup failed: unexpected Wikidata error');}
+      if(result.genre.isEmpty){
+        if(_retryAfter.length>=300){final oldest=_retryAfter.keys.first;_retryAfter.remove(oldest);_failures.remove(oldest);}
+        _retryAfter[key]=DateTime.now().add(Duration(minutes:result.retryable?1:10));_failures[key]=result;
+      }else{_retryAfter.remove(key);_failures.remove(key);}
       return result;
     }();
-    _pending[key] = future;
-    try { return await future; } finally { _pending.remove(key); }
+    _pending[key]=future;
+    try{return await future;}finally{_pending.remove(key);}
   }
-
-  /// Local/session tags take precedence. Verify the recording and release
-  /// before using an artist genre, and never borrow an ambiguous identity.
-  static Future<GenreLookupResult> lookupDetailed(String title, String artist, String album,
-      {bool force = false}) async {
-    final name = artist.trim();
-    if (name.isEmpty) return const GenreLookupResult('', 'Waiting for artist metadata');
-    final full = await _cachedLookup(name, title, album, force: force);
-    if (full.genre.isNotEmpty || full.status.startsWith('Lookup failed')) return full;
-    final lead = name.split(RegExp(r'\s+(?:feat(?:uring)?\.?|ft\.?)\s+',
-        caseSensitive: false)).first.trim();
-    if (_key(lead) != _key(name)) {
-      return _cachedLookup(lead, title, album, force: force);
-    }
-    return full;
+  static Future<GenreLookupResult> lookupDetailed(String title,String artist,String album,{bool force=false}) async{
+    final name=artist.trim();
+    if(name.isEmpty)return const GenreLookupResult('','Waiting for artist metadata');
+    final result=await _lookup(name,title,album,force:force);
+    if(result.genre.isNotEmpty||result.retryable)return result;
+    final lead=name.split(RegExp(r'\s+(?:feat(?:uring)?\.?|ft\.?)\s+',caseSensitive:false)).first.trim();
+    return _key(lead)==_key(name)?result:_lookup(lead,title,album,force:force);
   }
-
-  // Up Next does not reliably expose album names. Only accept a complete,
-  // exact recording search with a single verified artist identity. Never
-  // prefetch using an artist-name-only fallback or an old name-only cache.
-  static final Map<String, String> _prefetchRecordingIds = {};
-
-  static Future<GenreLookupResult> prefetchRecording(String title, String artist) async {
-    final name = artist.trim();
-    final cleanTitle = _cleanRecording(title);
-    if (name.isEmpty || cleanTitle.isEmpty) {
-      return const GenreLookupResult('', 'Waiting for queue metadata');
-    }
-    final key = _identityKey(name, '', title);
-    try {
-      SharedPreferences? prefs;
-      try { prefs = await SharedPreferences.getInstance(); } catch (_) {}
-      var id = _prefetchRecordingIds[key] ??
-          prefs?.getString('vybe_genre_verified_recording_v1_' + key) ?? '';
-      if (!_validId(id)) {
-        final result = await _json('/ws/2/recording/', {
-          'query': 'recording:' + _quoted(cleanTitle) + ' AND artist:' + _quoted(name),
-          'limit': '50',
-        });
-        final recordings = result['recordings'];
-        if (recordings is! List) {
-          throw const _GenreLookupFailure('Lookup failed: invalid recording response');
-        }
-        final complete = ((result['count'] as num?) ?? recordings.length) <= recordings.length;
-        final candidates = <String>{};
-        for (final item in recordings.whereType<Map>()) {
-          if (_key(_cleanRecording(item['title']?.toString() ?? '')) != _key(cleanTitle)) continue;
-          candidates.addAll(_recordingArtists(item, name));
-        }
-        if (!complete || candidates.length != 1) {
-          return const GenreLookupResult('', 'Queue recording not uniquely verified');
-        }
-        id = candidates.first;
-        if (_prefetchRecordingIds.length >= 300) {
-          _prefetchRecordingIds.remove(_prefetchRecordingIds.keys.first);
-        }
-        _prefetchRecordingIds[key] = id;
-        try { await prefs?.setString('vybe_genre_verified_recording_v1_' + key, id); } catch (_) {}
-      }
-      final result = await _genreForId(id, prefs);
-      return result.genre.isEmpty
-          ? result : GenreLookupResult(result.genre, 'Prefetched artist catalog');
-    } on _GenreLookupFailure catch (error) {
-      return GenreLookupResult('', error.status);
-    } catch (_) {
-      return const GenreLookupResult('', 'Lookup failed: unexpected catalog error');
-    }
+  static Future<GenreLookupResult> prefetchRecording(String title,String artist)async{
+    if(title.trim().isEmpty||artist.trim().isEmpty)return const GenreLookupResult('','Waiting for queue metadata');
+    return _lookup(artist.trim(),title,'');
   }
-
-  static Future<String> lookup(String title, String artist, String album) async =>
-      (await lookupDetailed(title, artist, album)).genre;
+  static Future<String> lookup(String title,String artist,String album)async=>
+      (await lookupDetailed(title,artist,album)).genre;
 }
