@@ -92,8 +92,12 @@ class NowPlayingModel extends ChangeNotifier {
 
   void _scheduleGenreRetry(String key, int generation) {
     const delays = [30, 60, 120, 240, 300];
-    _genreRetryDelay = delays[math.min(_genreRetryAttempt, delays.length - 1)];
-    if (_genreRetryAttempt < delays.length - 1) _genreRetryAttempt++;
+    final serviceWait = GenreFanart.cooldownRemaining;
+    final waitingForService = serviceWait > Duration.zero;
+    final serviceSeconds = (serviceWait.inMilliseconds / 1000).ceil() + 1;
+    _genreRetryDelay = waitingForService ? serviceSeconds :
+        delays[math.min(_genreRetryAttempt, delays.length - 1)];
+    if (!waitingForService && _genreRetryAttempt < delays.length - 1) _genreRetryAttempt++;
     final delay = Duration(seconds: _genreRetryDelay);
     _genreLookupRetry = DateTime.now().add(delay);
     _genreRetryTimer?.cancel();
@@ -147,7 +151,9 @@ class NowPlayingModel extends ChangeNotifier {
     }
     // Keep one timer, not one task per player position notification.
     if (_genrePrefetchTimer?.isActive == true) return;
-    final wait = earliest.difference(DateTime.now());
+    final queuedWait = earliest.difference(DateTime.now());
+    final serviceWait = GenreFanart.cooldownRemaining;
+    final wait = serviceWait > queuedWait ? serviceWait : queuedWait;
     _genrePrefetchTimer = Timer(
         wait > const Duration(milliseconds: 750) ? wait : const Duration(milliseconds: 750),
         () {
@@ -187,8 +193,10 @@ class NowPlayingModel extends ChangeNotifier {
             _queueGenreRetryAfter.remove(oldest);
           }
           final attempt = _queueGenreAttempts[key] ?? 0;
-          _queueGenreRetryAfter[key] = DateTime.now().add(Duration(seconds: delays[attempt]));
-          _queueGenreAttempts[key] = math.min(attempt + 1, delays.length - 1);
+          final serviceWait = GenreFanart.cooldownRemaining;
+          _queueGenreRetryAfter[key] = DateTime.now().add(serviceWait > Duration.zero
+              ? serviceWait + const Duration(seconds: 1) : Duration(seconds: delays[attempt]));
+          if (serviceWait <= Duration.zero) _queueGenreAttempts[key] = math.min(attempt + 1, delays.length - 1);
         } else {
           // The full current-track lookup can still use album metadata.
           if (_queueGenreUnverified.length >= 100) {
@@ -262,7 +270,7 @@ class NowPlayingModel extends ChangeNotifier {
       } else {
         final prefetched = pending == null ? null : await pending;
         if (_disposed || _genreLookupGeneration != generation || _trackKey != key) return;
-        if (prefetched != null && (prefetched.genre.isNotEmpty || (!bypassFailureCache && prefetched.retryable))) {
+        if (prefetched != null && prefetched.genre.isNotEmpty) {
           result = prefetched;
         } else {
           result = await GenreFanart.lookupDetailed(trackTitle, trackArtist, trackAlbum,

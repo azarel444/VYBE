@@ -109,6 +109,47 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   bool _mixedShowGenre = false;
   String _mixedTrack = '';
   String _mixedGenre = '';
+  Timer? _genreAlbumTimer;
+  bool _genreAlbumPhase = false;
+  String _genreAlbumTrack = '';
+  int _genreAlbumSeconds = 0;
+
+  // Alternate actual cover and genre art only when artist fanart is missing.
+  bool get _canRotateGenreAlbum => model.active && !model.isSpotifyAdvertisement &&
+      (_mixedFanart || settings.genreFanartMode == 1) &&
+      (_isGenreTheme ? !settings.fanartOverride : settings.backgroundSource == 6 ||
+          (settings.backgroundSource == 0 && settings.fanartMode == 1)) &&
+      (_fanartArtist != model.artist.trim() || _fanartBytes == null) &&
+      _genreBytes != null && _loadedGenre == _selectedGenre &&
+      model.art != null && !model.art!.flat;
+  bool get _showGenreAlbum => _genreAlbumPhase && _canRotateGenreAlbum;
+  String get _genreAlbumKey => '${model.artist}|${model.title}|${model.album}|$_selectedGenre';
+
+  void _syncGenreAlbumRotation() {
+    final track = _genreAlbumKey;
+    final seconds = settings.fanartCycleSeconds.clamp(5, 300).toInt();
+    if (!_canRotateGenreAlbum) {
+      _genreAlbumTimer?.cancel();
+      _genreAlbumTimer = null;
+      _genreAlbumPhase = false;
+      _genreAlbumTrack = '';
+      return;
+    }
+    if (_genreAlbumTimer?.isActive == true && _genreAlbumTrack == track &&
+        _genreAlbumSeconds == seconds) return;
+    _genreAlbumTimer?.cancel();
+    _genreAlbumTrack = track;
+    _genreAlbumSeconds = seconds;
+    _genreAlbumPhase = false;
+    _genreAlbumTimer = Timer.periodic(Duration(seconds: seconds), (_) {
+      if (!mounted) return;
+      if (!_canRotateGenreAlbum || _genreAlbumTrack != _genreAlbumKey) {
+        setState(_syncGenreAlbumRotation);
+        return;
+      }
+      setState(() => _genreAlbumPhase = !_genreAlbumPhase);
+    });
+  }
 
   bool get _mixedFanart => settings.fanartGenreMix &&
       (_isGenreTheme ? !settings.fanartOverride :
@@ -179,7 +220,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final allowArtist = !_isGenreTheme || !settings.fanartOverride;
     final genre = (settings.genreFanartMode != 0 || _mixedFanart) &&
         _loadedGenre == _selectedGenre ? _genreBytes : null;
-    if (!allowArtist) return null;
+    if (!allowArtist || _showGenreAlbum) return null;
     if (_mixedFanart) return _mixedShowGenre ? genre ?? artist : artist ?? genre;
     if (settings.genreFanartMode == 2 && genre != null) return genre;
     return artist ?? genre;
@@ -187,6 +228,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   bool get _displayingGenre => _genreBytes != null && identical(_displayFanart, _genreBytes);
   void _loadGenreFanart() {
     _syncMixedArtRotation();
+    _syncGenreAlbumRotation();
     final enabled = (settings.genreFanartMode != 0 || _mixedFanart) && (_isGenreTheme || settings.backgroundSource == 6 || (settings.backgroundSource == 0 && settings.fanartMode == 1)) && (!_isGenreTheme || !settings.fanartOverride);
     final genre = enabled && model.active ? _selectedGenre : '';
     final link = VybeLink.instance;
@@ -211,7 +253,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (path.isEmpty) return;
     rootBundle.load(path).then<void>((data) {
       if (!mounted || request != _genreRequest) return;
-      setState(() { _loadedGenre = genre; _genreBytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes); });
+      setState(() {
+        _loadedGenre = genre;
+        _genreBytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+        _syncGenreAlbumRotation();
+      });
     }).catchError((Object error) {
       if (mounted && request == _genreRequest) {
         _genreAsset = ''; // Do not permanently cache a failed asset load.
@@ -552,6 +598,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   void dispose() {
     _genreCycleTimer?.cancel();
     _mixedArtTimer?.cancel();
+    _genreAlbumTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     if (!widget.driveHost) {
       FreezeDiagnostics.snapshot = null;
@@ -2184,7 +2231,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final fanart = _displayFanart;
     final art = model.art;
     final showFanart = !settings.fanartOverride && fanart != null;
-    final useAnimated = !showFanart && settings.fanartFallbackSource == 1;
+    final useAnimated = !showFanart && !_showGenreAlbum && settings.fanartFallbackSource == 1;
     final hasAlbum = art != null && !art.flat;
     Widget background = showFanart
         ? Image.memory(fanart!, fit: BoxFit.cover,
@@ -2251,7 +2298,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     }
     if (settings.backgroundSource == 1 ||
         ((settings.backgroundSource == 6 || (settings.backgroundSource == 0 && settings.fanartMode == 1)) &&
-         _displayFanart == null && settings.fanartFallbackSource == 1)) {
+         _displayFanart == null && !_showGenreAlbum && settings.fanartFallbackSource == 1)) {
       return _premiumAnimatedBackground(settings.templateBackgroundMotion);
     }
     return _albumBackdrop();
@@ -2403,11 +2450,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           ? const ValueKey('vybe-placeholder-artwork') : ValueKey(art),
       child: blurred,
     );
-    return ClipRect(child: SizedBox.expand(child: AnimatedSwitcher(
+    return ClipRect(child: AnimatedSwitcher(
         layoutBuilder: (currentChild, previousChildren) => Stack(
           fit: StackFit.expand,
           children: [...previousChildren, if (currentChild != null) currentChild]),
-        duration: const Duration(milliseconds: 800), child: child)));
+        duration: const Duration(milliseconds: 700), child: child));
   }
 
   /// GPU-composited motion applied to the decoded artwork or fanart layer,
@@ -2510,7 +2557,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // FALLBACKS when fanart is missing, not competing fanart sources.
     final showFanart = !settings.fanartOverride && fanart != null;
     final useAlbum = !showFanart &&
-        settings.fanartFallbackSource == 0 && hasAlbum;
+        (_showGenreAlbum || settings.fanartFallbackSource == 0) && hasAlbum;
     // An unavailable album cover still has a designed VYBE image. An
     // explicitly selected animated fallback remains an intentional choice.
     final useVybePlaceholder = !showFanart && !hasAlbum &&

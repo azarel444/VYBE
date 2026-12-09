@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpDate;
 import 'net.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -8,6 +9,8 @@ class GenreLookupResult {
   final String status;
   const GenreLookupResult(this.genre, this.status);
   bool get retryable => genre.isEmpty && (
+      status.startsWith('Waiting for Wikidata') ||
+      status.startsWith('Waiting to retry Wikidata') ||
       status.startsWith('Lookup failed: HTTP 5') ||
       status.startsWith('Lookup failed: HTTP 429') ||
       status.startsWith('Lookup failed: HTTP 408') ||
@@ -89,41 +92,59 @@ class GenreFanart {
   static DateTime _next=DateTime.fromMillisecondsSinceEpoch(0);
   static int _throttleCount=0;
 
-  static void _throttle() {
+  static String _lastServiceFailure = '';
+  static Duration get cooldownRemaining {
+    final remaining=_cooldown.difference(DateTime.now());
+    return remaining>Duration.zero?remaining:Duration.zero;
+  }
+  static String get _cooldownStatus =>
+      'Waiting for Wikidata cooldown (previous: $_lastServiceFailure; no new request)';
+  static void _throttle(String reason,String? retryAfter) {
     const delays=[30,60,120,240,300];
-    _cooldown=DateTime.now().add(Duration(seconds:delays[_throttleCount]));
+    final now=DateTime.now();
+    var until=now.add(Duration(seconds:delays[_throttleCount]));
+    final seconds=int.tryParse(retryAfter??'');
+    DateTime? serverUntil;
+    if(seconds!=null&&seconds>=0){
+      serverUntil=now.add(Duration(seconds:seconds));
+    }else if(retryAfter!=null){
+      try{serverUntil=HttpDate.parse(retryAfter);}catch(_){}
+    }
+    if(serverUntil!=null&&serverUntil.isAfter(until))until=serverUntil;
+    if(until.isAfter(_cooldown))_cooldown=until;
+    _lastServiceFailure=reason;
     if(_throttleCount<delays.length-1)_throttleCount++;
   }
-  static Future<Map> _api(Map<String,String> args) async {
+  static Future<Map> _api(Map<String,String> args,{required bool interactive}) async {
     final previous=_gate;
     final done=Completer<void>();
     _gate=done.future;
     try {
       await previous;
-      if(DateTime.now().isBefore(_cooldown)){
-        throw const _GenreLookupFailure('Lookup failed: HTTP 503 (Wikidata cooldown)');
-      }
+      if(cooldownRemaining>Duration.zero)throw _GenreLookupFailure(_cooldownStatus);
       final wait=_next.difference(DateTime.now());
       if(wait>Duration.zero)await Future<void>.delayed(wait);
       var reason='Network unavailable';
+      String? retryAfter;
+      final action=args['action']??'request';
       final body=await httpGetString(Uri.https('www.wikidata.org','/w/api.php',{
-        'format':'json','formatversion':'2','maxlag':'5',...args,
-      }),onFailure:(r)=>reason=r);
-      _next=DateTime.now().add(const Duration(milliseconds:750));
+        'format':'json','formatversion':'2',if(!interactive)'maxlag':'5',...args,
+      }),onFailure:(r)=>reason=r,onResponse:(code,header)=>retryAfter=header);
+      _next=DateTime.now().add(const Duration(milliseconds:1150));
       if(body==null){
-        if(reason.startsWith('HTTP 429')||reason.startsWith('HTTP 5'))_throttle();
-        throw _GenreLookupFailure('Lookup failed: '+reason+' (Wikidata)');
+        if(reason.startsWith('HTTP 429')||reason.startsWith('HTTP 5'))_throttle('$reason ($action)',retryAfter);
+        throw _GenreLookupFailure('Lookup failed: $reason (Wikidata $action)');
       }
       final data=jsonDecode(body);
       if(data is! Map)throw const _GenreLookupFailure('Lookup failed: invalid Wikidata response');
       if(data['error'] is Map){
-        final code=data['error']['code']?.toString()??'';
+        final code=data['error']['code']?.toString()??'unknown';
         if(['maxlag','ratelimited','readonly'].contains(code)){
-          _throttle();throw const _GenreLookupFailure('Lookup failed: HTTP 503 (Wikidata busy)');
+          _throttle('$code ($action)',retryAfter);
+          throw _GenreLookupFailure('Waiting for Wikidata ($code; $action)');
         }
-        throw _GenreLookupFailure('Lookup failed: Wikidata API '+code);
+        throw _GenreLookupFailure('Lookup failed: Wikidata API $code ($action)');
       }
-      _throttleCount=0;
       return data;
     }finally{done.complete();}
   }
@@ -161,10 +182,10 @@ class GenreFanart {
     if(_items(e,'P31').any((id)=>const ['Q215380','Q2088357','Q5741069','Q216337','Q13474373'].contains(id)))return true;
     return _items(e,'P106').any((id)=>const ['Q639669','Q177220','Q488205','Q753110','Q183945','Q486748','Q2405480','Q130857','Q36834','Q2252262','Q158852','Q855091','Q713200','Q2643890'].contains(id));
   }
-  static Future<List<String>> _search(String name) async{
+  static Future<List<String>> _search(String name,{required bool interactive}) async{
     final key=_key(name);
     if(_searchMemory.containsKey(key))return _searchMemory[key]!;
-    final data=await _api({'action':'wbsearchentities','search':name,'language':'en','uselang':'en','type':'item','limit':'30'});
+    final data=await _api({'action':'wbsearchentities','search':name,'language':'en','uselang':'en','type':'item','limit':'30'},interactive:interactive);
     final hits=data['search'];
     if(hits is! List)throw const _GenreLookupFailure('Lookup failed: invalid Wikidata search');
     final ids=<String>{};
@@ -182,11 +203,11 @@ class GenreFanart {
     _searchMemory[key]=result;
     return result;
   }
-  static Future<Map<String,Map>> _entities(Iterable<String> ids) async{
+  static Future<Map<String,Map>> _entities(Iterable<String> ids,{required bool interactive}) async{
     final wanted=ids.where(_qid).toSet().toList();
     final missing=wanted.where((id)=>!_entitiesMemory.containsKey(id)).toList();
     for(var i=0;i<missing.length;i+=20){
-      final data=await _api({'action':'wbgetentities','ids':missing.skip(i).take(20).join('|'),'props':'labels|aliases|claims','languages':'en','languagefallback':'1'});
+      final data=await _api({'action':'wbgetentities','ids':missing.skip(i).take(20).join('|'),'props':'labels|aliases|claims','languages':'en','languagefallback':'1'},interactive:interactive);
       final entities=data['entities'];
       if(entities is! Map)throw const _GenreLookupFailure('Lookup failed: invalid Wikidata entities');
       for(final e in entities.entries){
@@ -198,9 +219,9 @@ class GenreFanart {
     }
     return {for(final id in wanted)if(_entitiesMemory.containsKey(id))id:_entitiesMemory[id]!};
   }
-  static Future<List<String>> _genres(Map e) async{
+  static Future<List<String>> _genres(Map e,{required bool interactive}) async{
     final ids=_items(e,'P136');
-    final entities=await _entities(ids);
+    final entities=await _entities(ids,interactive:interactive);
     return ids.map((id)=>_label(entities[id]??{})).where((s)=>normalize(s).isNotEmpty).toSet().toList();
   }
   static String _category(List<String> labels){
@@ -229,12 +250,12 @@ class GenreFanart {
     try{await p?.setString(key,jsonEncode({'qid':qid,'genres':labels,'scope':scope,'source':'Wikidata','savedAt':DateTime.now().toIso8601String()}));}catch(_){}
     return GenreLookupResult(genre,'Wikidata '+scope+' • '+labels.join(', '));
   }
-  static Future<GenreLookupResult> _resolve(String name,String title,String album,SharedPreferences? p) async{
+  static Future<GenreLookupResult> _resolve(String name,String title,String album,SharedPreferences? p,{required bool interactive}) async{
     final ak=_artistKey(name),tk=_trackKey(name,title,album);
     final cached=_cached(p,tk)??_cached(p,ak);
     if(cached!=null)return cached;
-    final hitIds=await _search(name);
-    final entities=await _entities(hitIds);
+    final hitIds=await _search(name,interactive:interactive);
+    final entities=await _entities(hitIds,interactive:interactive);
     final candidates=entities.entries.where((e)=>_matches(e.value,name)&&_artist(e.value)).toList();
     // Unique exact musical identity. Ignore unrelated non-musician homonyms.
     // If more search pages exist, require a recording/release confirmation.
@@ -244,7 +265,7 @@ class GenreFanart {
       else{
         final e=candidates.first;
         final future=()async{
-          final labels=await _genres(e.value);
+          final labels=await _genres(e.value,interactive:interactive);
           return _remember(p,ak,e.key,labels,'artist');
         }();
         _artistPending[ak]=future;
@@ -256,23 +277,23 @@ class GenreFanart {
     if(candidates.isNotEmpty){
       final works=<String>{_clean(title),album.trim()}..removeWhere((s)=>s.isEmpty);
       for(final work in works){
-        final hits=await _search(work);
-        final items=await _entities(hits);
+        final hits=await _search(work,interactive:interactive);
+        final items=await _entities(hits,interactive:interactive);
         final verified=items.entries.where((e)=>_matches(e.value,work)&&
             candidates.any((a)=>_items(e.value,'P175').contains(a.key))).toList();
         if(verified.length!=1)continue;
         final workEntity=verified.first.value;
         final performers=candidates.where((a)=>_items(workEntity,'P175').contains(a.key)).toList();
         if(performers.length!=1)continue;
-        final labels=await _genres(workEntity);
-        final artistLabels=labels.isEmpty?await _genres(performers.first.value):labels;
+        final labels=await _genres(workEntity,interactive:interactive);
+        final artistLabels=labels.isEmpty?await _genres(performers.first.value,interactive:interactive):labels;
         if(artistLabels.isNotEmpty)return _remember(p,tk,performers.first.key,artistLabels,
             labels.isEmpty?'verified performer':'recording/release');
       }
     }
     return GenreLookupResult('',candidates.length>1?'Ambiguous artist in Wikidata':'No verified supported genre in Wikidata');
   }
-  static Future<GenreLookupResult> _lookup(String name,String title,String album,{bool force=false}) async{
+  static Future<GenreLookupResult> _lookup(String name,String title,String album,{bool force=false,bool interactive=true}) async{
     final key=_trackKey(name,title,album);
     final pending=_pending[key];if(pending!=null)return pending;
     final future=()async{
@@ -280,17 +301,23 @@ class GenreFanart {
       try{p=await SharedPreferences.getInstance();}catch(_){}
       final cached=_cached(p,key)??_cached(p,_artistKey(name));
       if(cached!=null)return cached;
+      if(cooldownRemaining>Duration.zero)return GenreLookupResult('',_cooldownStatus);
       if(!force&&(_retryAfter[key]?.isAfter(DateTime.now())??false)){
-        return _failures[key]??const GenreLookupResult('','Waiting to retry Wikidata');
+        final failure=_failures[key];
+        if(failure?.retryable==true)return GenreLookupResult('','Waiting to retry Wikidata (previous: ${failure!.status})');
+        return failure??const GenreLookupResult('','Waiting to retry Wikidata');
       }
       GenreLookupResult result;
-      try{result=await _resolve(name,title,album,p);}
+      try{result=await _resolve(name,title,album,p,interactive:interactive);}
       on _GenreLookupFailure catch(e){result=GenreLookupResult('',e.status);}
       catch(_){result=const GenreLookupResult('','Lookup failed: unexpected Wikidata error');}
       if(result.genre.isEmpty){
         if(_retryAfter.length>=300){final oldest=_retryAfter.keys.first;_retryAfter.remove(oldest);_failures.remove(oldest);}
-        _retryAfter[key]=DateTime.now().add(Duration(minutes:result.retryable?1:10));_failures[key]=result;
-      }else{_retryAfter.remove(key);_failures.remove(key);}
+        final pause=cooldownRemaining;
+        _retryAfter[key]=DateTime.now().add(result.retryable
+            ? (pause>Duration.zero?pause:const Duration(seconds:30))
+            : const Duration(minutes:10));_failures[key]=result;
+      }else{_retryAfter.remove(key);_failures.remove(key);_throttleCount=0;}
       return result;
     }();
     _pending[key]=future;
@@ -307,7 +334,7 @@ class GenreFanart {
   }
   static Future<GenreLookupResult> prefetchRecording(String title,String artist)async{
     if(title.trim().isEmpty||artist.trim().isEmpty)return const GenreLookupResult('','Waiting for queue metadata');
-    return _lookup(artist.trim(),title,'');
+    return _lookup(artist.trim(),title,'',interactive:false);
   }
   static Future<String> lookup(String title,String artist,String album)async=>
       (await lookupDetailed(title,artist,album)).genre;

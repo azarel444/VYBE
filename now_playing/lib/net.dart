@@ -50,7 +50,8 @@ Future<void> waitForMusicBrainz() {
   }();
 }
 
-Future<Uint8List?> httpGetBytes(Uri uri, {void Function(String)? onFailure}) async {
+Future<Uint8List?> httpGetBytes(Uri uri, {void Function(String)? onFailure,
+    void Function(int, String?)? onResponse}) async {
   if (uri.scheme != 'https') { onFailure?.call('HTTPS required'); return null; }
   if (uri.host == 'musicbrainz.org') await waitForMusicBrainz();
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
@@ -59,6 +60,7 @@ Future<Uint8List?> httpGetBytes(Uri uri, {void Function(String)? onFailure}) asy
     req.headers.set('User-Agent',
         'VYBE/1.9.9 (https://github.com/azarel444/VYBE; Android music metadata lookup)');
     final res = await req.close().timeout(const Duration(seconds: 10));
+    onResponse?.call(res.statusCode, res.headers.value('retry-after'));
     if (res.statusCode != 200) {
       if (uri.host == 'musicbrainz.org') {
         noteMusicBrainzResponse(res.statusCode, res.headers.value('retry-after'));
@@ -87,8 +89,9 @@ Future<Uint8List?> httpGetBytes(Uri uri, {void Function(String)? onFailure}) asy
   }
 }
 
-Future<String?> httpGetString(Uri uri, {void Function(String)? onFailure}) async {
-  final bytes = await httpGetBytes(uri, onFailure: onFailure);
+Future<String?> httpGetString(Uri uri, {void Function(String)? onFailure,
+    void Function(int, String?)? onResponse}) async {
+  final bytes = await httpGetBytes(uri, onFailure: onFailure, onResponse: onResponse);
   if (bytes == null) return null;
   try {
     return utf8.decode(bytes);
