@@ -85,10 +85,12 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
       s.fanartGenreMix = choice == 3;
       if (_fanartTheme) {
         s.fanartOverride = !fan;
-        if (!fan) s.fanartFallbackSource = choice == 2 ? 1 : 0;
+        // Selecting Fanart defaults to album fallback. Set animated fallback explicitly below.
+        s.fanartFallbackSource = fan ? 0 : choice == 2 ? 1 : 0;
       } else {
         s.backgroundSource = fan ? 6 : choice == 1 ? 0 : 1;
         s.fanartMode = fan ? 1 : 0;
+        if (fan) s.fanartFallbackSource = 0;
       }
     });
   }
@@ -407,8 +409,12 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                         _sourceChip(2, 'Animated'),
                       ])),
                   ]),
-                  if (_usingFanart) _genreControls(),
-                  if (_backgroundChoice == 2)
+                  if (_usingFanart) ...[
+                    _genreControls(),
+                    _optionRow('If fanart is unavailable', const ['Album Art', 'Animated Background'],
+                      s.fanartFallbackSource, (i) => s.update(() => s.fanartFallbackSource = i)),
+                  ],
+                  if (_backgroundChoice == 2 || (_usingFanart && s.fanartFallbackSource == 1))
                     _animatedSceneDropdown(),
                   _optionRow('Animation colors', const ['Default', 'Use album colors'],
                     s.animationUseAlbumColors ? 1 : 0,

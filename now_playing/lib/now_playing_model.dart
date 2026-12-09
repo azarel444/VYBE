@@ -68,7 +68,7 @@ class NowPlayingModel extends ChangeNotifier {
     if (!active || title.trim().isEmpty || artist.trim().isEmpty) return 'Waiting for track metadata';
     if (isSpotifyAdvertisement) return 'Not available for advertisements';
     if (_linkReceiverActive) return genreSource.isEmpty ? 'Waiting for genre from VYBE Connect' : genreSource;
-    if (_genreLookupRunning && _genreLookupTrack == _trackKey) return 'Looking up genre…';
+    if (_genreLookupRunning && _genreLookupTrack == _trackKey) return 'Looking up genre on Wikidata…';
     if (_genreRetryTimer?.isActive == true && _genreLookupTrack == _trackKey) {
       final seconds = math.max(0, ((_genreLookupRetry?.difference(DateTime.now()).inMilliseconds ?? 0) / 1000).ceil());
       return '$genreSource • Auto retry #$_genreRetryAttempt in ${seconds}s';
@@ -91,7 +91,7 @@ class NowPlayingModel extends ChangeNotifier {
   }
 
   void _scheduleGenreRetry(String key, int generation) {
-    const delays = [5, 10, 20, 40, 60];
+    const delays = [30, 60, 120, 240, 300];
     _genreRetryDelay = delays[math.min(_genreRetryAttempt, delays.length - 1)];
     if (_genreRetryAttempt < delays.length - 1) _genreRetryAttempt++;
     final delay = Duration(seconds: _genreRetryDelay);
@@ -180,7 +180,7 @@ class NowPlayingModel extends ChangeNotifier {
           _queueGenreAttempts.remove(key);
           debugPrint('VYBE Smart Prefetch: ready genre for ${entry.artist} — ${entry.title}: ${result.genre}');
         } else if (result.retryable) {
-          const delays = [5, 10, 20, 40, 60];
+          const delays = [30, 60, 120, 240, 300];
           if (_queueGenreAttempts.length >= 100 && !_queueGenreAttempts.containsKey(key)) {
             final oldest = _queueGenreAttempts.keys.first;
             _queueGenreAttempts.remove(oldest);
@@ -227,7 +227,7 @@ class NowPlayingModel extends ChangeNotifier {
         artist.trim().isEmpty || _trackKey.isEmpty) return;
     if (GenreFanart.normalize(genre).isNotEmpty &&
         (genreSource == 'Artist catalog' || genreSource == 'Cached artist catalog' ||
-         genreSource == 'Prefetched artist catalog')) return;
+         genreSource == 'Prefetched artist catalog' || genreSource.contains('Wikidata'))) return;
     if (_genreLookupTrack == _trackKey &&
         (_genreLookupRunning || (!force && (_genreLookupFinished ||
             (_genreLookupRetry?.isAfter(DateTime.now()) ?? false))))) return;

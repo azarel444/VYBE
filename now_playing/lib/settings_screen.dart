@@ -591,7 +591,7 @@ class SettingsScreen extends StatelessWidget {
           (i) => s.update(() => s.fanartFallbackSource = i)),
         // Source override is now the Fanart/Album/Animated choice in Customize.
         const Text('If Album Art is selected but no usable cover exists, '
-            'the selected animated background is used instead.'),
+            'the VYBE artwork placeholder is used.'),
         // Fanart blur and contrast are available on the playback screen.
       ],
       _section('Visualizer'),
