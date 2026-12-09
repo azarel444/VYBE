@@ -40,7 +40,14 @@ class GoldenHourVideoHost(
             return
         }
         when (call.method) {
-            "create" -> open(id, result)
+            "create" -> {
+                val asset = call.argument<String>("asset") ?: ""
+                val scene = asset.removeSuffix("_landscape.mp4").removeSuffix("_portrait.mp4")
+                if (scene !in setOf("golden_hour", "neon_ribbons", "club_stage", "lightstorm", "neon_club") ||
+                    (asset != "${scene}_landscape.mp4" && asset != "${scene}_portrait.mp4")) {
+                    result.error("video", "Unknown background asset", null)
+                } else open(id, asset, result)
+            }
             "control" -> {
                 val s = sessions[id]
                 if (s == null || !s.prepared) { result.success(false); return }
@@ -56,7 +63,7 @@ class GoldenHourVideoHost(
     }
 
     @Suppress("DEPRECATION")
-    private fun open(id: Int, result: MethodChannel.Result) {
+    private fun open(id: Int, asset: String, result: MethodChannel.Result) {
         release(id)
         var entry: TextureRegistry.SurfaceTextureEntry? = null
         var surface: Surface? = null
@@ -64,7 +71,8 @@ class GoldenHourVideoHost(
         try {
             val e = registry.createSurfaceTexture()
             entry = e
-            e.surfaceTexture().setDefaultBufferSize(1280, 720)
+            val portrait = asset.endsWith("_portrait.mp4")
+            e.surfaceTexture().setDefaultBufferSize(if (portrait) 720 else 1280, if (portrait) 1280 else 720)
             val output = Surface(e.surfaceTexture())
             surface = output
             val mp = MediaPlayer()
@@ -90,7 +98,7 @@ class GoldenHourVideoHost(
                 if (sessions[id] === s) release(id, "MediaPlayer error $what/$extra")
                 true
             }
-            context.assets.openFd("flutter_assets/assets/background_loops/golden_hour_landscape.mp4").use { afd ->
+            context.assets.openFd("flutter_assets/assets/background_loops/$asset").use { afd ->
                 mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
             }
             val timeout = Runnable {

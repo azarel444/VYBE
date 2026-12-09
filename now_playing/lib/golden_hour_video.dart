@@ -2,16 +2,22 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'golden_hour_background.dart';
+import 'palette.dart';
 
 /// Automatic native video compatibility renderer. The live shader remains
 /// the fallback if video decoding is unavailable.
 class GoldenHourVideo extends StatefulWidget {
+  final String asset;
+  final bool portrait;
+  final ArtPalette originalPalette;
+  final ArtPalette? albumPalette;
   final double motion;
   final bool paused;
   final PremiumSceneRenderStats renderStats;
   final Widget Function() fallback;
-  const GoldenHourVideo({super.key, required this.motion, required this.paused,
-    required this.renderStats, required this.fallback});
+  const GoldenHourVideo({super.key, required this.asset, required this.portrait,
+    required this.originalPalette, this.albumPalette, required this.motion,
+    required this.paused, required this.renderStats, required this.fallback});
   @override
   State<GoldenHourVideo> createState() => _GoldenHourVideoState();
 }
@@ -26,13 +32,17 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
   Timer? _health;
   bool _checking = false;
   String? _error;
+  ColorFilter? _recolor;
+  double get _width => widget.portrait ? 720 : 1280;
+  double get _height => widget.portrait ? 1280 : 720;
   double get _speed => (widget.motion / .65).clamp(.25, 1.54).toDouble();
   bool get _playing => !widget.paused && widget.motion > 0;
 
   Map<String, Object?> _stats() => {
-    'asset': 'golden_hour_landscape.mp4',
+    'asset': widget.asset,
     'mode': _failed ? 'video failed' : _texture == null ? 'video preparing' : 'native video texture',
-    'texturePixels': '1280x720',
+    'texturePixels': '${_width.toInt()}x${_height.toInt()}',
+    'albumRecolor': _recolor != null,
     'encodedFPS': 30,
     'playbackSpeed': _speed,
     'paused': !_playing,
@@ -43,12 +53,13 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
   void initState() {
     super.initState();
     widget.renderStats.attach(this, _stats);
+    _updateRecolor();
     unawaited(_open());
   }
 
   Future<void> _open() async {
     try {
-      final result = await _channel.invokeMapMethod<String, dynamic>('create', {'id': _id})
+      final result = await _channel.invokeMapMethod<String, dynamic>('create', {'id': _id, 'asset': widget.asset})
           .timeout(const Duration(seconds: 15));
       if (_disposed || !mounted) return;
       final texture = result?['texture'];
@@ -85,7 +96,7 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
     if (_disposed || !mounted || _failed) return;
     _health?.cancel();
     _error = error;
-    debugPrint('VYBE Golden Hour video: $error; returning to original shader');
+    debugPrint('VYBE background video ${widget.asset}: $error; returning to original shader');
     setState(() => _failed = true);
     unawaited(_release());
   }
@@ -96,6 +107,10 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
     if (oldWidget.renderStats != widget.renderStats) {
       oldWidget.renderStats.detach(this);
       if (!_failed) widget.renderStats.attach(this, _stats);
+    }
+    if (!_samePalette(oldWidget.albumPalette, widget.albumPalette) ||
+        !_samePalette(oldWidget.originalPalette, widget.originalPalette)) {
+      _updateRecolor();
     }
     if (oldWidget.motion != widget.motion || oldWidget.paused != widget.paused) {
       unawaited(_sync());
@@ -111,15 +126,61 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
     super.dispose();
   }
 
+  bool _samePalette(ArtPalette? a, ArtPalette? b) =>
+      a == null || b == null ? a == b : a.a == b.a && a.b == b.b && a.c == b.c;
+
+  // Fit a bounded RGB matrix to the three scene/album accents. Neutral
+  // pixels remain neutral (row sums are one). This is a cheap color pass,
+  // not the original expensive procedural shader. It approximates rather
+  // than reconstructs the original shader's individual light contributions.
+  void _updateRecolor() {
+    final target = widget.albumPalette;
+    if (target == null || _samePalette(target, widget.originalPalette)) {
+      _recolor = null;
+      return;
+    }
+    final source = widget.originalPalette.colors;
+    final dest = target.colors;
+    double rr(Color c) => c.red / 255;
+    double gg(Color c) => c.green / 255;
+    double bb(Color c) => c.blue / 255;
+    var xx = .035, xy = 0.0, yy = .035;
+    final dx = List<double>.filled(3, 0);
+    final dy = List<double>.filled(3, 0);
+    for (var i = 0; i < 3; i++) {
+      final a = source[i];
+      final b = HSVColor.fromColor(dest[i]).withValue(HSVColor.fromColor(a).value).toColor();
+      final x = rr(a) - gg(a), y = bb(a) - gg(a);
+      final changes = [rr(b)-rr(a), gg(b)-gg(a), bb(b)-bb(a)];
+      xx += x*x; xy += x*y; yy += y*y;
+      for (var row = 0; row < 3; row++) {
+        dx[row] += x*changes[row];
+        dy[row] += y*changes[row];
+      }
+    }
+    final determinant = xx*yy-xy*xy;
+    final matrix = <double>[];
+    for (var row = 0; row < 3; row++) {
+      final x = ((yy*dx[row]-xy*dy[row])/determinant).clamp(-1.5, 1.5).toDouble();
+      final y = ((xx*dy[row]-xy*dx[row])/determinant).clamp(-1.5, 1.5).toDouble();
+      matrix.addAll([(row == 0 ? 1.0 : 0.0)+x,
+        (row == 1 ? 1.0 : 0.0)-x-y, (row == 2 ? 1.0 : 0.0)+y, 0, 0]);
+    }
+    matrix.addAll([0,0,0,1,0]);
+    _recolor = ColorFilter.matrix(matrix);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_failed) return widget.fallback();
     final texture = _texture;
     if (texture == null) return const ColoredBox(color: Color(0xFF06070D));
+    Widget video = Texture(textureId: texture, filterQuality: FilterQuality.low);
+    final filter = _recolor;
+    if (filter != null) video = ColorFiltered(colorFilter: filter, child: video);
     return ClipRect(child: SizedBox.expand(child: FittedBox(
       fit: BoxFit.cover,
-      child: SizedBox(width: 1280, height: 720,
-        child: Texture(textureId: texture, filterQuality: FilterQuality.low)),
+      child: SizedBox(width: _width, height: _height, child: video),
     )));
   }
 }

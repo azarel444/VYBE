@@ -363,14 +363,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   final _premiumSceneStats = PremiumSceneRenderStats();
   // Sticky for this screen session: video recovery must not trigger a
   // repeated trial of an expensive live shader.
-  bool _goldenHourNeedsVideo = false;
-  String? _goldenHourFallbackReason;
-  void _useGoldenHourVideo(String reason) {
-    if (!mounted || _goldenHourNeedsVideo || widget.driveHost) return;
-    setState(() {
-      _goldenHourNeedsVideo = true;
-      _goldenHourFallbackReason = reason;
-    });
+  final Map<String, String> _sceneVideoFallbacks = {};
+  void _useSceneVideo(String scene, String reason) {
+    if (!mounted || _sceneVideoFallbacks.containsKey(scene) || widget.driveHost) return;
+    setState(() => _sceneVideoFallbacks[scene] = reason);
   }
   final _fxProfiler = FxFrameProfiler();
   int _fxTier = 2;
@@ -478,7 +474,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           'tier': _fxTier,
           'sceneRenderScale': _sceneRenderScale,
           'backgroundRenderer': _premiumSceneStats.snapshot,
-          'goldenHourAutoFallback': _goldenHourFallbackReason,
+          'backgroundAutoFallbacks': Map<String, String>.of(_sceneVideoFallbacks),
           'photoDecodeWidth': _photoDecodeWidth,
           'genreColorMatch': settings.genreMatchAlbumColors,
           'ambientEnabled': AmbientSync.instance.enabled,
@@ -2206,9 +2202,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // Use the decoded artwork's palette, regardless of the UI accent palette.
     // Hold the last successful colors briefly across MediaSession track swaps.
     final albumPalette = model.art?.palette ?? _lastArtPalette ?? ArtPalette.fallback;
-    final canUseVideo = sceneIndex == 0 && !widget.driveHost;
+    final shader = sceneAssets[sceneIndex];
+    final scene = shader.split('/').last.replaceAll('.frag', '');
+    final canUseVideo = !widget.driveHost;
     final preferVideo = canUseVideo && (_headUnitControls || settings.headUnitDevice ||
-        settings.performance || settings.fxPerformanceMode == 1 || _goldenHourNeedsVideo);
+        settings.performance || settings.fxPerformanceMode == 1 ||
+        _sceneVideoFallbacks.containsKey(scene));
+    final size = MediaQuery.sizeOf(context);
+    final portrait = size.height > size.width;
+    final clip = '${scene}_${portrait ? "portrait" : "landscape"}.mp4';
     Widget live({bool watch = true}) => GoldenHourBackground(
       key: ValueKey(sceneAssets[sceneIndex]),
       time: _time,
@@ -2225,11 +2227,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       paused: _diagnosticThemes || _sceneCovered || (!_appResumed && !widget.driveHost),
       lightOrigin: sceneIndex == 0 ? _goldenHourLightOrigin() : null,
       shaderAsset: sceneAssets[sceneIndex],
-      onVideoFallback: canUseVideo && watch ? _useGoldenHourVideo : null,
+      onVideoFallback: canUseVideo && watch ? (reason) => _useSceneVideo(scene, reason) : null,
     );
     if (preferVideo) {
       return RepaintBoundary(child: GoldenHourVideo(
-        key: const ValueKey('golden-hour-auto-video'),
+        key: ValueKey(clip),
+        asset: clip,
+        portrait: portrait,
+        originalPalette: scenePalettes[sceneIndex],
+        albumPalette: settings.animationUseAlbumColors ? albumPalette : null,
         motion: motion,
         paused: _diagnosticThemes || _sceneCovered || !_appResumed,
         renderStats: _premiumSceneStats,

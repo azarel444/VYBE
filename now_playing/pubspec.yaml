@@ -33,7 +33,7 @@ flutter:
     - assets/coverflow_floor_portrait.png
     - assets/theme_previews/
     - assets/genre_fanart/
-    - assets/background_loops/golden_hour_landscape.mp4
+    - assets/background_loops/
   shaders:
     - shaders/artist_logo.frag
     - shaders/vybe_refraction.frag
