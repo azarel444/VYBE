@@ -39,6 +39,7 @@ import kotlin.math.pow
 open class MainActivity : FlutterActivity() {
 
     private var ambientLights: AmbientLightHub? = null
+    private var backgroundVideo: GoldenHourVideoHost? = null
     private var artworkFolderResult: MethodChannel.Result? = null
     private var cacheFolderResult: MethodChannel.Result? = null
     private val artworkRequestCode = 8943
@@ -432,6 +433,13 @@ open class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        if (this !is DriveActivity) {
+            backgroundVideo?.close()
+            val host = GoldenHourVideoHost(this, flutterEngine.renderer).also { backgroundVideo = it }
+            MethodChannel(messenger, "vybe/background_video").setMethodCallHandler { call, result ->
+                host.handle(call, result)
+            }
+        }
         // Ambient BLE belongs only to the normal activity, not the Drive engine.
         if (this !is DriveActivity) {
             val lights = AmbientLightHub(this).also { ambientLights = it }
@@ -2283,6 +2291,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        backgroundVideo?.setHostResumed(true)
         freezeWatchdog?.resume()
         if (!countedAsResumed) {
             countedAsResumed = true
@@ -2298,6 +2307,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
+        backgroundVideo?.setHostResumed(false)
         freezeWatchdog?.pause()
         if (countedAsResumed) {
             countedAsResumed = false
@@ -2329,6 +2339,8 @@ open class MainActivity : FlutterActivity() {
             resumedActivities = maxOf(0, resumedActivities - 1)
             visible = resumedActivities > 0
         }
+        backgroundVideo?.close()
+        backgroundVideo = null
         ambientLights?.close()
         ambientLights = null
         freezeWatchdog?.close()

@@ -240,6 +240,36 @@ jobs:
           python3 -m pip install --quiet lxml
           python3 tools/extend_riot_font.py
 
+      # Generate the exact original shader's fixed-color video once per source
+      # revision; every APK contains the local clip, no network during playback.
+      - name: Cache Golden Hour video prototype
+        uses: actions/cache@v5
+        with:
+          path: now_playing/assets/background_loops/golden_hour_landscape.mp4
+          key: golden-hour-v1-${{ hashFiles('now_playing/shaders/golden_hour.frag', 'now_playing/tools/render_golden_hour_loop.py') }}
+
+      - name: Render and validate Golden Hour loop
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          if [ ! -s assets/background_loops/golden_hour_landscape.mp4 ]; then
+            sudo apt-get update
+            sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
+            python3 -m pip install --quiet moderngl==5.12.0 glcontext==3.0.0
+            LIBGL_ALWAYS_SOFTWARE=1 python3 tools/render_golden_hour_loop.py
+          fi
+          python3 tools/render_golden_hour_loop.py --verify-only
+          echo '### Golden Hour loop: H.264, 1280×720, 30 FPS, 30 seconds' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Golden Hour preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-hour-video-preview
+          path: now_playing/assets/background_loops/golden_hour_landscape.mp4
+
       - run: flutter pub get
 
       # A permanent certificate plus a monotonically increasing Android

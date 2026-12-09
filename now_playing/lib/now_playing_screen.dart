@@ -22,6 +22,7 @@ import 'package:flutter/scheduler.dart';
 
 import 'effects.dart';
 import 'golden_hour_background.dart';
+import 'golden_hour_video.dart';
 import 'refraction_shader.dart';
 import 'fx_adaptive.dart';
 import 'fx_profile.dart';
@@ -2193,7 +2194,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // Use the decoded artwork's palette, regardless of the UI accent palette.
     // Hold the last successful colors briefly across MediaSession track swaps.
     final albumPalette = model.art?.palette ?? _lastArtPalette ?? ArtPalette.fallback;
-    return RepaintBoundary(child: GoldenHourBackground(
+    Widget live() => GoldenHourBackground(
       key: ValueKey(sceneAssets[sceneIndex]),
       time: _time,
       motion: motion,
@@ -2209,7 +2210,19 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       paused: _diagnosticThemes || _sceneCovered || (!_appResumed && !widget.driveHost),
       lightOrigin: sceneIndex == 0 ? _goldenHourLightOrigin() : null,
       shaderAsset: sceneAssets[sceneIndex],
-    ));
+    );
+    final size = MediaQuery.sizeOf(context);
+    if (sceneIndex == 0 && settings.goldenHourVideoTest && !widget.driveHost &&
+        size.width >= size.height) {
+      return RepaintBoundary(child: GoldenHourVideo(
+        key: const ValueKey('golden-hour-video-test'),
+        motion: motion,
+        paused: _diagnosticThemes || _sceneCovered || !_appResumed,
+        renderStats: _premiumSceneStats,
+        fallback: live,
+      ));
+    }
+    return RepaintBoundary(child: live());
   }
 
   /// Only one cached photo and a simple transform while nothing is playing.
