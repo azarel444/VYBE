@@ -426,8 +426,12 @@ class MediaListenerService : NotificationListenerService() {
             PlaybackState.STATE_STOPPED,
             PlaybackState.STATE_NONE,
             PlaybackState.STATE_ERROR -> {
-                if (playing.remove(pkg)) {
-                    pausedAt[pkg] = now
+                val wasPlaying = playing.remove(pkg)
+                // A session first attached while paused is real evidence for
+                // the subsequent PLAYING transition, even at mid-track with
+                // a stale timestamp. Do not refresh this on every poll.
+                if (wasPlaying || !pausedAt.containsKey(pkg)) pausedAt[pkg] = now
+                if (wasPlaying) {
                     val s = snaps[pkg]
                     if (s != null && s.durationMs > 0 &&
                         (s.endedNaturally || s.estimate(now) >= s.durationMs - END_WINDOW_MS)

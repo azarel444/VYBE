@@ -1,35 +1,45 @@
 package com.conjure.now_playing
 
 import android.content.Context
-import android.media.MediaPlayer
-import android.os.Build
+import android.media.MediaCodec
+import android.media.MediaExtractor
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
+import java.util.concurrent.Executors
 
-/** Silent local H.264 decoder. No WebView, no shader frame capture, no audio focus. */
+/**
+ * Backgrounds are visual effects, never music players. Decode ONLY the H.264
+ * video track onto a Flutter texture. No MediaPlayer, AudioTrack, audio
+ * attributes, audio focus, media session, or audio route manipulation.
+ * All codec/extractor operations run on one serial worker to prevent
+ * multiple hardware decoders competing during scene/orientation changes.
+ */
 class GoldenHourVideoHost(
     private val context: Context,
     private val registry: TextureRegistry
 ) {
     private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
     private val sessions = mutableMapOf<Int, Session>()
-    private var resumed = true
+    @Volatile private var resumed = true
     private var closed = false
 
     private class Session(
         val texture: TextureRegistry.SurfaceTextureEntry,
         val surface: Surface,
-        val player: MediaPlayer,
+        val asset: String,
         var opening: MethodChannel.Result?
     ) {
-        var prepared = false
-        var desiredPlaying = false
-        var speed = 1f
-        var appliedSpeed = 1f
+        @Volatile var cancelled = false
+        @Volatile var prepared = false
+        @Volatile var desiredPlaying = false
+        @Volatile var speed = 1.0
         var timeout: Runnable? = null
     }
 
@@ -50,13 +60,14 @@ class GoldenHourVideoHost(
             }
             "control" -> {
                 val s = sessions[id]
-                if (s == null || !s.prepared) { result.success(false); return }
+                if (s == null || !s.prepared || s.cancelled) {
+                    result.success(false); return
+                }
+                s.speed = (call.argument<Double>("speed") ?: 1.0).coerceIn(.25, 1.54)
                 s.desiredPlaying = call.argument<Boolean>("playing") == true
-                s.speed = (call.argument<Double>("speed") ?: 1.0).toFloat().coerceIn(.25f, 1.54f)
-                try { reconcile(s); result.success(true) }
-                catch (e: Exception) { release(id, e.toString()); result.success(false) }
+                result.success(true)
             }
-            "status" -> result.success(sessions[id]?.prepared == true)
+            "status" -> result.success(sessions[id]?.let { it.prepared && !it.cancelled } == true)
             "release" -> { release(id); result.success(null) }
             else -> result.notImplemented()
         }
@@ -67,90 +78,166 @@ class GoldenHourVideoHost(
         release(id)
         var entry: TextureRegistry.SurfaceTextureEntry? = null
         var surface: Surface? = null
-        var player: MediaPlayer? = null
         try {
             val e = registry.createSurfaceTexture()
             entry = e
             val portrait = asset.endsWith("_portrait.mp4")
-            e.surfaceTexture().setDefaultBufferSize(if (portrait) 720 else 1280, if (portrait) 1280 else 720)
+            e.surfaceTexture().setDefaultBufferSize(if (portrait) 720 else 1280,
+                if (portrait) 1280 else 720)
             val output = Surface(e.surfaceTexture())
             surface = output
-            val mp = MediaPlayer()
-            player = mp
-            val s = Session(e, output, mp, result)
+            val s = Session(e, output, asset, result)
             sessions[id] = s
-            mp.setSurface(output)
-            mp.setVolume(0f, 0f)
-            mp.setOnPreparedListener {
-                if (sessions[id] !== s) return@setOnPreparedListener
-                try {
-                    s.prepared = true
-                    mp.isLooping = true
-                    mp.setVolume(0f, 0f)
-                    s.timeout?.let { main.removeCallbacks(it) }
-                    s.timeout = null
-                    val waiting = s.opening
-                    s.opening = null
-                    waiting?.success(mapOf("texture" to e.id()))
-                } catch (ex: Exception) { release(id, ex.toString()) }
-            }
-            mp.setOnErrorListener { _, what, extra ->
-                if (sessions[id] === s) release(id, "MediaPlayer error $what/$extra")
-                true
-            }
-            context.assets.openFd("flutter_assets/assets/background_loops/$asset").use { afd ->
-                mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-            }
             val timeout = Runnable {
                 if (sessions[id] === s && !s.prepared) release(id, "Video preparation timed out")
             }
             s.timeout = timeout
             main.postDelayed(timeout, 12000)
-            mp.prepareAsync()
-        } catch (ex: Exception) {
-            if (sessions.containsKey(id)) release(id, ex.toString())
-            else {
-                try { player?.release() } catch (_: Exception) {}
-                try { surface?.release() } catch (_: Exception) {}
-                try { entry?.release() } catch (_: Exception) {}
-                result.error("video", ex.toString(), null)
+            worker.execute { decode(id, s) }
+        } catch (e: Exception) {
+            val s = sessions.remove(id)
+            s?.timeout?.let { main.removeCallbacks(it) }
+            try { surface?.release() } catch (_: Exception) {}
+            try { entry?.release() } catch (_: Exception) {}
+            result.error("video", e.toString(), null)
+        }
+    }
+
+    private fun decode(id: Int, s: Session) {
+        var extractor: MediaExtractor? = null
+        var codec: MediaCodec? = null
+        var failure: String? = null
+        try {
+            if (s.cancelled) return
+            val ex = MediaExtractor()
+            extractor = ex
+            context.assets.openFd("flutter_assets/assets/background_loops/${s.asset}").use { afd ->
+                ex.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            }
+            val tracks = (0 until ex.trackCount).filter {
+                ex.getTrackFormat(it).getString("mime")?.startsWith("video/") == true
+            }
+            require(tracks.size == 1) { "Expected exactly one video track" }
+            val track = tracks.first()
+            val format = ex.getTrackFormat(track)
+            val mime = format.getString("mime") ?: error("Missing video MIME")
+            require(mime == "video/avc") { "Unexpected background codec: $mime" }
+            ex.selectTrack(track)
+            val decoder = MediaCodec.createDecoderByType(mime)
+            codec = decoder
+            decoder.configure(format, s.surface, null, 0)
+            decoder.start()
+            if (s.cancelled) return
+            main.post {
+                if (sessions[id] === s && !s.cancelled) {
+                    s.prepared = true
+                    s.timeout?.let { main.removeCallbacks(it) }
+                    s.timeout = null
+                    val waiting = s.opening
+                    s.opening = null
+                    waiting?.success(mapOf("texture" to s.texture.id()))
+                    Log.i("VYBE", "Video-only background ready: ${s.asset}")
+                }
+            }
+            val info = MediaCodec.BufferInfo()
+            var inputEnded = false
+            var held = -1
+            var rendered = false
+            var previousPts = -1L
+            var remainingUs = 0.0
+            var lastNs = SystemClock.elapsedRealtimeNanos()
+            while (!s.cancelled) {
+                val nowNs = SystemClock.elapsedRealtimeNanos()
+                val playing = resumed && s.desiredPlaying
+                if (playing) {
+                    remainingUs -= (nowNs-lastNs).coerceAtLeast(0L) / 1000.0 * s.speed
+                }
+                lastNs = nowNs
+                // Produce one still frame even when animation speed is zero.
+                // Once paused, keep that frame and stop feeding the decoder.
+                if (!playing && rendered) {
+                    remainingUs = remainingUs.coerceAtLeast(0.0)
+                    Thread.sleep(20)
+                    continue
+                }
+                if (!inputEnded) {
+                    val index = decoder.dequeueInputBuffer(0)
+                    if (index >= 0) {
+                        val input = decoder.getInputBuffer(index) ?: error("No decoder input")
+                        input.clear()
+                        val size = ex.readSampleData(input, 0)
+                        if (size < 0) {
+                            decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputEnded = true
+                        } else {
+                            decoder.queueInputBuffer(index, 0, size, ex.sampleTime, 0)
+                            ex.advance()
+                        }
+                    }
+                }
+                if (held < 0) {
+                    val index = decoder.dequeueOutputBuffer(info, 0)
+                    if (index >= 0) {
+                        held = index
+                        if (info.size > 0 && previousPts >= 0) {
+                            remainingUs += (info.presentationTimeUs-previousPts)
+                                .coerceIn(0L, 100000L).toDouble()
+                        }
+                    }
+                }
+                if (held >= 0 && (!rendered || remainingUs <= 0.0 || info.size == 0)) {
+                    val end = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                    val draw = info.size > 0
+                    decoder.releaseOutputBuffer(held, draw)
+                    held = -1
+                    if (draw) {
+                        previousPts = info.presentationTimeUs
+                        rendered = true
+                        // Bound catch-up after a long OS stall.
+                        remainingUs = remainingUs.coerceAtLeast(-33333.0)
+                    }
+                    if (end) {
+                        decoder.flush()
+                        ex.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                        inputEnded = false
+                        previousPts = -1L
+                        remainingUs += 1000000.0/30.0
+                    }
+                }
+                Thread.sleep(if (held >= 0) 3 else 2)
+            }
+        } catch (e: Exception) {
+            failure = e.toString()
+            Log.w("VYBE", "Video-only decoder failed: ${s.asset}", e)
+        } finally {
+            try { codec?.stop() } catch (_: Exception) {}
+            try { codec?.release() } catch (_: Exception) {}
+            try { extractor?.release() } catch (_: Exception) {}
+            val reason = failure ?: "Video released"
+            main.post {
+                if (sessions[id] === s) release(id, reason)
+                try { s.surface.release() } catch (_: Exception) {}
+                try { s.texture.release() } catch (_: Exception) {}
             }
         }
     }
 
-    private fun reconcile(s: Session) {
-        if (!s.prepared) return
-        if (!resumed || !s.desiredPlaying) {
-            if (s.player.isPlaying) s.player.pause()
-            return
-        }
-        if (!s.player.isPlaying) s.player.start()
-        if (Build.VERSION.SDK_INT >= 23 && s.appliedSpeed != s.speed) {
-            s.player.playbackParams = s.player.playbackParams.setSpeed(s.speed)
-            s.appliedSpeed = s.speed
-        }
-    }
-
-    fun setHostResumed(value: Boolean) {
-        resumed = value
-        for ((id, s) in sessions.toMap()) {
-            try { reconcile(s) } catch (e: Exception) { release(id, e.toString()) }
-        }
-    }
+    fun setHostResumed(value: Boolean) { resumed = value }
 
     private fun release(id: Int, reason: String = "Video released") {
         val s = sessions.remove(id) ?: return
+        s.cancelled = true
+        s.prepared = false
         s.timeout?.let { main.removeCallbacks(it) }
         val waiting = s.opening
         s.opening = null
-        try { s.player.release() } catch (_: Exception) {}
-        try { s.surface.release() } catch (_: Exception) {}
-        try { s.texture.release() } catch (_: Exception) {}
         waiting?.error("video", reason, null)
+        // Worker releases codec first, then posts texture/surface disposal.
     }
 
     fun close() {
         closed = true
         for (id in sessions.keys.toList()) release(id)
+        worker.shutdown()
     }
 }

@@ -39,6 +39,8 @@ object PlayerFilter {
     fun classify(ctx: Context, pkg: String, md: MediaMetadata?): Kind {
         if (pkg in navApps) return Kind.NAV
         if (pkg in videoApps) return Kind.VIDEO
+        // Musicolet may publish playback before artist/album metadata.
+        if (pkg == "in.krosbits.musicolet") return Kind.MUSIC
         if (Build.VERSION.SDK_INT >= 26) {
             try {
                 when (ctx.packageManager.getApplicationInfo(pkg, 0).category) {
