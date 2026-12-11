@@ -21,6 +21,15 @@ flutter:
     - family: VYBERiot
       fonts:
         - asset: assets/fonts/VYBE_Riot.ttf
+    - family: VYBEAgamtoh
+      fonts:
+        - asset: assets/fonts/Agamtoh.ttf
+    - family: VYBEDeftoneStylus
+      fonts:
+        - asset: assets/fonts/Deftone Stylus.otf
+    - family: VYBEHotInk
+      fonts:
+        - asset: assets/fonts/Hot Ink.ttf
   assets:
     - assets/vybe_icon.png
     - assets/vybe_logo.png

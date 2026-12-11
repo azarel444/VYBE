@@ -128,6 +128,10 @@ class AppSettings extends ChangeNotifier {
   // GPU-treated Riot artist wordmark, distinct from downloaded clearlogos.
   // 0 original, 1 chrome, 2 neon, 3 extruded 3D, 4 emboss,
   // 5 electric, 6 holographic. Each theme saves its own treatment.
+  int artistFont = 0; // Per-theme generated artist wordmark font.
+  static const artistFontNames = <String>['Riot', 'Agamtoh', 'Deftone Stylus', 'Hot Ink'];
+  static const artistFontFamilies = <String>['VYBERiot', 'VYBEAgamtoh', 'VYBEDeftoneStylus', 'VYBEHotInk'];
+  String get artistFontFamily => artistFontFamilies[artistFont];
   int artistLogoFx = 0;
   double artistLogoDepth = 0.65;
   double artistLogoEdge = 0.75;
@@ -319,6 +323,7 @@ class AppSettings extends ChangeNotifier {
     'genreMatchIntensity': genreMatchIntensity,
     'useArtistClearLogo': useArtistClearLogo,
     'artistLogoScale': artistLogoScale,
+    'artistFont': artistFont,
     'artistLogoFx': artistLogoFx,
     'artistLogoDepth': artistLogoDepth,
     'artistLogoEdge': artistLogoEdge,
@@ -419,6 +424,7 @@ class AppSettings extends ChangeNotifier {
     genreMatchIntensity = number('genreMatchIntensity', .65, 0.0, 1.0);
     useArtistClearLogo = flag('useArtistClearLogo', true);
     artistLogoScale = number('artistLogoScale', 1.0, 0.5, 2.0);
+    artistFont = integer('artistFont', 0, 0, artistFontNames.length - 1);
     artistLogoFx = integer('artistLogoFx', 0, 0, artistLogoFxNames.length - 1);
     artistLogoDepth = number('artistLogoDepth', .65, 0.0, 1.0);
     artistLogoEdge = number('artistLogoEdge', .75, 0.0, 1.0);
@@ -666,6 +672,7 @@ class AppSettings extends ChangeNotifier {
     genreMatchIntensity = (p.getDouble('genreMatchIntensity') ?? .65).clamp(0.0, 1.0).toDouble();
     useArtistClearLogo = p.getBool('useArtistClearLogo') ?? true;
     artistLogoScale = (p.getDouble('artistLogoScale') ?? 1.0).clamp(0.5, 2.0).toDouble();
+    artistFont = _int(p, 'artistFont', 0, 0, artistFontNames.length - 1);
     artistLogoFx = (p.getInt('artistLogoFx') ?? 0)
         .clamp(0, artistLogoFxNames.length - 1).toInt();
     artistLogoDepth = (p.getDouble('artistLogoDepth') ?? .65)
@@ -897,6 +904,7 @@ class AppSettings extends ChangeNotifier {
     await p.setDouble('genreMatchIntensity', genreMatchIntensity);
     await p.setBool('useArtistClearLogo', useArtistClearLogo);
     await p.setDouble('artistLogoScale', artistLogoScale);
+    await p.setInt('artistFont', artistFont);
     await p.setInt('artistLogoFx', artistLogoFx);
     await p.setDouble('artistLogoDepth', artistLogoDepth);
     await p.setDouble('artistLogoEdge', artistLogoEdge);

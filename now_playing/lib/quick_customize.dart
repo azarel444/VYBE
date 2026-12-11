@@ -458,7 +458,32 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                       color: Color(0xFFFF6BB5))),
                   Row(children: [
                     const SizedBox(width: 98,
-                      child: Text('Riot finish', style: TextStyle(fontSize: 13))),
+                      child: Text('Artist font', style: TextStyle(fontSize: 13))),
+                    Expanded(child: DropdownButton<int>(
+                      value: s.artistFont,
+                      isExpanded: true,
+                      itemHeight: widget.headUnit ? 60 : 48,
+                      dropdownColor: const Color(0xFF1B1F2D),
+                      items: [
+                        for (var i = 0; i < AppSettings.artistFontNames.length; i++)
+                          DropdownMenuItem<int>(value: i,
+                            child: Text(AppSettings.artistFontNames[i],
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontFamily: AppSettings.artistFontFamilies[i],
+                                fontSize: 20))),
+                      ],
+                      onChanged: (i) {
+                        if (i == null) return;
+                        s.update(() {
+                          s.artistFont = i;
+                          s.useArtistClearLogo = false;
+                        });
+                      },
+                    )),
+                  ]),
+                  Row(children: [
+                    const SizedBox(width: 98,
+                      child: Text('Logo finish', style: TextStyle(fontSize: 13))),
                     Expanded(child: DropdownButton<int>(
                       value: s.artistLogoFx,
                       isExpanded: true,
@@ -468,7 +493,7 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                         for (var i=0; i<AppSettings.artistLogoFxNames.length; i++)
                           DropdownMenuItem<int>(
                             value: i,
-                            child: Text(AppSettings.artistLogoFxNames[i],
+                            child: Text(i == 0 && s.artistFont != 0 ? 'Original' : AppSettings.artistLogoFxNames[i],
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 14))),
@@ -521,8 +546,8 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                     ),
                   ],
                   const Text(
-                    'Selecting an FX finish turns Clearlogo off so the '
-                    'generated Riot wordmark is visible. Turn Clearlogo back '
+                    'Selecting a font or FX finish turns Clearlogo off so the '
+                    'generated artist wordmark is visible. Turn Clearlogo back '
                     'on below to restore downloaded artist logos.',
                     style: TextStyle(color: Colors.white54, fontSize: 11)),
                   const Divider(height: 14, color: Colors.white24),
@@ -551,7 +576,7 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                           visualDensity: widget.headUnit ? VisualDensity.standard : VisualDensity.compact,
                         ),
                       ),
-                      OutlinedButton.icon(
+                      if (s.artistFont == 0) OutlinedButton.icon(
                         onPressed: widget.onOpenRiotEditor,
                         icon: const Icon(Icons.text_fields, size: 17),
                         label: const Text('Riot Spacing Editor'),

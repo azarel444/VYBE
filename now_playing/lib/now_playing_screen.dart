@@ -4156,15 +4156,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // Riot's actual glyph size until both lines fit the reserved width/height.
   // This is deliberately Drive-only; all other themes keep their typography.
   Widget _drivePortraitArtist(double availableWidth, double availableHeight) {
-    final name = _artistStr.toUpperCase().trim();
+    final name = _artistLettering.trim();
     if (name.isEmpty) return const SizedBox.shrink();
 
     final baseSize = _artistFontSize(0);
     final safeWidth = math.max(1.0, availableWidth * .92);
     // Riot glyph sizes include its 1.45x scale and enlarged word initials.
     // The pitch leaves a visible separation between the two brush rows.
-    final lineBoxFactor = 1.45 * _riotWordInitialScale * 1.07;
-    const linePitchRatio = .82;
+    final lineBoxFactor = settings.artistFont == 0
+        ? 1.45 * _riotWordInitialScale * 1.07
+        : _artistRowHeight(baseSize) / baseSize * 1.12;
+    final linePitchRatio = settings.artistFont == 0 ? .82 : 1.0;
 
     double fittingSize(List<String> lines) {
       final widthAtBase = lines.map((line) =>
@@ -6737,8 +6739,62 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   double _artistFxPadY(double size) => settings.artistLogoFx == 3
       ? math.max(13.0, size * 1.45 * .27) : 13.0;
 
+  String get _artistLettering => settings.artistFont == 0
+      ? _artistStr.toUpperCase() : _artistStr;
+
+  TextStyle _alternateArtistStyle(double size) => TextStyle(
+    fontFamily: settings.artistFontFamily,
+    fontFamilyFallback: const ['Roboto'],
+    fontSize: size * 1.15,
+    height: 1.10,
+    letterSpacing: 0,
+    wordSpacing: 0,
+  );
+
+  Size _alternateArtistMetrics(String lettering, double size) {
+    final p = TextPainter(
+      text: TextSpan(text: lettering, style: _alternateArtistStyle(size)),
+      textDirection: TextDirection.ltr, maxLines: 1,
+    )..layout();
+    final measured = Size(p.width + size * .10, p.height);
+    p.dispose();
+    return measured;
+  }
+
+  double _artistRowHeight(double size) => settings.artistFont == 0
+      ? size * 1.45 * _riotWordInitialScale
+      : _alternateArtistMetrics('Agj', size).height;
+
+  Widget _alternateArtistText(String lettering, double size, Color? color,
+      bool logoTreatment) {
+    final gpuLogo = logoTreatment && settings.artistLogoFx != 0 && model.active;
+    final style = _alternateArtistStyle(size).copyWith(
+      color: gpuLogo ? Colors.white : (color ?? Colors.white),
+      shadows: gpuLogo ? const <Shadow>[] : _artistNeonShadows,
+    );
+    final metrics = _alternateArtistMetrics(lettering, size);
+    Widget buildWordmark(bool fallback) => SizedBox(
+      width: math.max(1.0, metrics.width),
+      height: metrics.height,
+      child: Align(alignment: Alignment.centerLeft,
+        child: Text(lettering, maxLines: 1, softWrap: false,
+          overflow: TextOverflow.visible,
+          style: fallback ? artistLogoFallbackStyle(style,
+            treatment: settings.artistLogoFx, position: .5,
+            depth: settings.artistLogoDepth, edge: settings.artistLogoEdge,
+            accent: _artistNeonPalette.a, secondary: _artistNeonPalette.b,
+            tertiary: _artistNeonPalette.c, colorStrength: settings.artistLogoColor)
+            : style)),
+    );
+    return gpuLogo ? _finishArtistWordmark(size, buildWordmark) : buildWordmark(false);
+  }
+
   Widget _artistText(double size, {Color? color, String? letteringOverride,
       bool logoTreatment = true}) {
+    if (settings.artistFont != 0) {
+      return _alternateArtistText(letteringOverride ?? _artistLettering,
+          size, color, logoTreatment);
+    }
     final lettering = (letteringOverride ?? _artistStr).toUpperCase();
     final fontSize = size * 1.45;
     // The original alpha mask accidentally contained Riot's pre-existing
@@ -6840,6 +6896,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (!gpuLogo) {
       return buildWordmark();
     }
+    return _finishArtistWordmark(size, (fallback) => buildWordmark(fallback: fallback));
+  }
+
+  Widget _finishArtistWordmark(double size, Widget Function(bool) buildWordmark) {
     // The GPU reads this entire composited wordmark as one alpha mask,
     // not separately illuminated characters. Padding preserves room for
     // silhouette contour lighting, emboss shadow and outer neon spill.
@@ -6859,11 +6919,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       compatibilityMode: _headUnitControls && (VybeLink.instance.directAndroidSdk == 0 || VybeLink.instance.directAndroidSdk <= 28),
       fallback: Padding(
         padding: fxPadding,
-        child: buildWordmark(fallback: true),
+        child: buildWordmark(true),
       ),
       child: Padding(
         padding: fxPadding,
-        child: buildWordmark(),
+        child: buildWordmark(false),
       ),
     );
   }
@@ -6877,12 +6937,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       Widget Function(String) buildLine) {
     if (lines.isEmpty) return const SizedBox.shrink();
     if (lines.length == 1) return Align(alignment: align, child: buildLine(lines.first));
-    final lineHeight = size * 1.45 * _riotWordInitialScale;
-    // Keep consecutive wordmarks close; the tall font metrics previously
-    // created conspicuous blank strips between wrapped lines.
-    final lineStep = lineHeight * .47;
+    final lineHeight = _artistRowHeight(size);
+    // Keep the approved Riot pitch; other fonts need their own normal
+    // line spacing to avoid overlapping connected strokes and descenders.
+    final effectPadding = settings.artistFont != 0 && settings.artistLogoFx > 0 && model.active
+        ? 2 * _artistFxPadY(size) : 0.0;
+    final rowHeight = lineHeight + effectPadding;
+    final lineStep = settings.artistFont == 0 ? lineHeight * .47 : rowHeight * .95;
     return SizedBox(
-      height: lineHeight + lineStep * (lines.length - 1),
+      height: rowHeight + lineStep * (lines.length - 1),
       child: Stack(clipBehavior: Clip.none, children: [
         for (var i = 0; i < lines.length; i++)
           Positioned(
@@ -6898,9 +6961,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // Calculate widths with the SAME optical overlaps as the approved glyphs.
   // Width measurement is cached so visualizer frames don't repeatedly measure.
   double _artistRunWidth(String lettering, double size) {
-    final key = '${settings.artistLogoFx}|${model.active}|' + size.toStringAsFixed(2) + '|' + lettering;
+    final key = '${settings.artistFont}|${settings.artistLogoFx}|${model.active}|' + size.toStringAsFixed(2) + '|' + lettering;
     final saved = _artistWidthCache[key];
     if (saved != null) return saved;
+    if (settings.artistFont != 0) {
+      final measured = _alternateArtistMetrics(lettering, size).width +
+          (settings.artistLogoFx > 0 && model.active ? 2 * _artistFxPadX(size) : 0.0);
+      if (_artistWidthCache.length > 256) _artistWidthCache.clear();
+      return _artistWidthCache[key] = measured;
+    }
     final fontSize = size * 1.45;
     final style = TextStyle(fontFamily: 'VYBERiot',
         fontFamilyFallback: const ['Roboto'],
@@ -6993,7 +7062,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       Widget Function(String) render) {
     final wordWidth = _artistRunWidth(line, size) + size * .10;
     final travel = math.max(0.0, wordWidth - available);
-    final lineHeight = size * 1.45 * _riotWordInitialScale * 1.12;
+    final lineHeight = _artistRowHeight(size) * 1.12 +
+        (settings.artistFont != 0 && settings.artistLogoFx > 0 && model.active
+          ? 2 * _artistFxPadY(size) : 0.0);
     final seconds = (travel / 42.0 + 4.0).clamp(9.0, 40.0).toDouble();
     return SizedBox(
       width: available,
@@ -7283,7 +7354,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       final screen = MediaQuery.sizeOf(context);
       final available = box.maxWidth.isFinite
           ? math.max(1.0, box.maxWidth) : math.max(1.0, screen.width * .88);
-      final name = _artistStr.toUpperCase().trim();
+      final name = _artistLettering.trim();
       // BigFan landscape uses its wider header and the existing
       // edge-faded marquee instead of stacking artist names.
       var lines = singleLine ? <String>[name] :
@@ -7320,9 +7391,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // Finite artist slots (Coverflow/Focused) must NOT paint into album
       // artwork. If two full-size rows exceed the available height, show
       // the whole name as one horizontally scrolling row instead.
-      final rowHeight = fontSize * 1.45 * _riotWordInitialScale;
-      final twoRowsHeight = rowHeight * 1.47 +
-          (settings.artistLogoFx > 0 && model.active ? 2 * _artistFxPadY(fontSize) : 0.0);
+      final rowHeight = _artistRowHeight(fontSize);
+      final fxHeight = settings.artistLogoFx > 0 && model.active ? 2 * _artistFxPadY(fontSize) : 0.0;
+      final twoRowsHeight = settings.artistFont == 0
+          ? rowHeight * 1.47 + fxHeight : (rowHeight + fxHeight) * 1.95;
       if (!wrapWithoutMarquee && _textPortrait && lines.length > 1 &&
           box.maxHeight.isFinite &&
           twoRowsHeight > box.maxHeight - 2.0) {

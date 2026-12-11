@@ -524,7 +524,13 @@ class SettingsScreen extends StatelessWidget {
     final isFanartTheme = s.theme == AppSettings.tCinematic ||
         s.theme == AppSettings.tEditorial;
     return [
-      if (onOpenRiotEditor != null) ...[
+      _section('Artist typography'),
+      _choices('Artist font', AppSettings.artistFontNames, s.artistFont,
+        (i) => s.update(() {
+          s.artistFont = i;
+          s.useArtistClearLogo = false;
+        })),
+      if (onOpenRiotEditor != null && s.artistFont == 0) ...[
         _section('VYBE Riot typography'),
         _action('Riot Spacing Editor',
           'Adjust uppercase letters, numbers, punctuation and symbols. '
@@ -533,11 +539,12 @@ class SettingsScreen extends StatelessWidget {
           'Open editor', onOpenRiotEditor!),
       ],
       _section('Artist Logo FX'),
-      const Text('GPU surface materials for the generated Riot name. '
-          'These effects do not alter downloaded clearlogos or the Riot font. '
-          'Each visual theme remembers its own finish.'),
-      _choices('Riot wordmark material',
-        AppSettings.artistLogoFxNames, s.artistLogoFx,
+      const Text('GPU surface materials for the generated artist name. '
+          'These effects do not alter downloaded clearlogos or the selected font. '
+          'Each visual theme remembers its own font and finish.'),
+      _choices('Artist wordmark material',
+        s.artistFont == 0 ? AppSettings.artistLogoFxNames :
+            ['Original', ...AppSettings.artistLogoFxNames.skip(1)], s.artistLogoFx,
         (i) => s.update(() {
           s.artistLogoFx = i;
           if (i > 0) s.useArtistClearLogo = false;
