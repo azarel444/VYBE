@@ -46,6 +46,21 @@ Future<ui.Image> _decodeCoverflowFloor(String asset) async {
 /// album/brand palette are rendered live. The mockup itself is NEVER painted
 /// as a static background.
 class CoverflowScene extends StatelessWidget {
+  // One proportional scale for the entire projected sleeve group. The
+  // stage contact line remains unchanged in both orientations.
+  static const double sleeveScale = .88;
+  static bool isPortrait(double w, double h) => h > w * 1.08;
+  static double sleeveSize(double w, double h) => sleeveScale *
+      (isPortrait(w, h) ? math.min(w * .72, h * .37)
+          : math.min(h * .54, w * .345));
+  static double floorContactY(double w, double h) =>
+      h * (isPortrait(w, h) ? .695 : .766);
+  // Match the bounding-box center of the projected front sleeve, including
+  // before its render box exists, for artwork-emitted shader and Canvas FX.
+  static Offset fxOrigin(double w, double h) => h <= 0
+      ? const Offset(.5, .52)
+      : Offset(.5, (floorContactY(w, h) - sleeveSize(w, h) * .936 / 2) / h);
+
   final String trackKey;
   final Uint8List? activeCover;
   final List<CoverflowCover> queue;
@@ -96,15 +111,13 @@ class CoverflowScene extends StatelessWidget {
       final w = box.maxWidth;
       final h = box.maxHeight;
       if (w <= 0 || h <= 0) return const SizedBox.shrink();
-      final portrait = h > w * 1.08;
+      final portrait = isPortrait(w, h);
 
-      // Use the space reclaimed from the removed progress bar for the main
-      // sleeve and move BOTH text sections down. Every sleeve is projected
-      // onto the SAME stage, never staggered down as it recedes.
-      final centerSize = portrait
-          ? math.min(w * .72, h * .37)
-          : math.min(h * .54, w * .345);
-      final floorY = h * (portrait ? .695 : .766);
+      // Shrink all covers around the shared bottom contact line, not their
+      // centers. Every quad, reflection, shadow and glow uses this size.
+      // The floor PNG, title, album plaque and visualizers stay stationary.
+      final centerSize = sleeveSize(w, h);
+      final floorY = floorContactY(w, h);
       final floorImage = portrait ? _coverflowPortraitFloor
           : _coverflowLandscapeFloor;
       final selectedQuad = _coverQuad(w, floorY, centerSize,
@@ -120,9 +133,12 @@ class CoverflowScene extends StatelessWidget {
       // Give two-line Riot names room, but never let their box intrude
       // into the cover's actual upper edge.
       final portraitHeaderHeight = math.max(1.0,
-          math.min(h * .245, upperCoverEdge - safeTop - h * .032));
+          math.min(h * .27, upperCoverEdge - safeTop - h * .032));
       final portraitHeaderTop = math.max(
           safeTop, (upperCoverEdge - portraitHeaderHeight) * .5);
+      final landscapeHeaderTop = h * .002;
+      final landscapeHeaderHeight = math.max(1.0,
+          math.min(h * .30, upperCoverEdge - landscapeHeaderTop - h * .015));
       final side = queue.where((e) =>
           e.slot != 0 && e.slot.abs() <= (portrait ? 2 : 3)).toList()
         ..sort((a, b) => b.slot.abs().compareTo(a.slot.abs()));
@@ -345,9 +361,9 @@ class CoverflowScene extends StatelessWidget {
             )),
 
             Positioned(
-              top: portrait ? portraitHeaderTop : h * .002,
+              top: portrait ? portraitHeaderTop : landscapeHeaderTop,
               left: w * .095, width: w * .81,
-              height: portrait ? portraitHeaderHeight : h * .255,
+              height: portrait ? portraitHeaderHeight : landscapeHeaderHeight,
               // Clip even the GPU glow and skew at this boundary so a long
               // name cannot paint across the projected cover.
               child: ClipRect(child: Center(child: artistHeader)),

@@ -3255,7 +3255,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// Coverflow keeps its approved stage projection.
   Offset? _currentFxOrigin() {
     if (settings.theme == AppSettings.tCoverflow) {
-      return const Offset(.50, .52);
+      final viewport = _fxViewportKey.currentContext?.findRenderObject();
+      final size = viewport is RenderBox && viewport.attached && viewport.hasSize
+          ? viewport.size : MediaQuery.sizeOf(context);
+      return CoverflowScene.fxOrigin(size.width, size.height);
     }
     final art = _artKey.currentContext?.findRenderObject();
     final viewport = _fxViewportKey.currentContext?.findRenderObject();
@@ -3435,14 +3438,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       final middle = _coverflowMidFxNames.contains(name);
       return coverflowDepthOnly ? middle : !middle;
     }
-    // The Coverflow sleeve's perspective center is at ~52% screen height.
-    // Pin artwork-emitted effects there even on the initial frame before
-    // its GlobalKey is laid out, rather than spawning at the left fallback.
+    // Keep the Coverflow emitter pinned to the actual projected sleeve
+    // center at the current size and orientation, even before layout.
     // For ordinary themes, painters resolve render boxes each paint.
-    // Only Coverflow has an authored stage origin that must remain pinned.
     Offset? localOrigin(String name) {
       if (!coverflow) return null;
-      const fxOrigin = Offset(.50, .52);
+      final fxOrigin = _currentFxOrigin() ?? const Offset(.50, .52);
       final full = name == 'Aurora Sweep' ||
           name == 'Moving Bokeh' || name == 'Light Rays';
       final scale = full ? 1.0 : (1.18 *
