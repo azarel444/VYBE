@@ -42,7 +42,6 @@ import 'template_background.dart';
 import 'club_background.dart';
 import 'coverflow_theme.dart';
 import 'music_video_theme.dart';
-import 'music_video_vhs.dart';
 import 'riot_fixed_spacing.dart';
 import 'riot_approved_spacing.dart';
 import 'riot_spacing_store.dart';
@@ -424,6 +423,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   /// The VHS look is an effect now: it can sit over any theme.
   bool get _vhsOn => settings.fxVhs;
+  bool get _tapeOverlayOn => settings.theme == AppSettings.tMusicVideo && !widget.driveHost
+      ? settings.musicVideoVhs > 0 : _vhsOn && settings.vhsEffects > 0;
 
   // Brand colors are the idle fallback only; active tracks retain their
   // extracted album-art colors and existing custom/VHS palette overrides.
@@ -1044,7 +1045,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _lastTrack = key;
     if (hadTrack &&
         key.isNotEmpty &&
-        _vhsOn &&
+        _tapeOverlayOn &&
         !settings.performance) {
       _startGlitch(0.8, 4);
     }
@@ -1059,7 +1060,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   void _stepGlitch() {
-    if (!_vhsOn || settings.performance) {
+    if (!_tapeOverlayOn || settings.performance || _fxTier == 0) {
       glitch.active = 0;
       return;
     }
@@ -1408,12 +1409,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     settings.theme == AppSettings.tCoverflow),
             if (heavy && settings.theme != AppSettings.tMusicVideo)
               ..._extraFx(),
-            if (heavy && vhs && !_gpuFxActive && _fxTier > 0 &&
+            // Restore the original analogue VHS backdrop independently of
+            // the GPU image-processing FX stack. Low tiers keep the color
+            // wash but omit the animated horizon/grid.
+            if (heavy && vhs && fx > 0 &&
                 settings.theme != AppSettings.tMusicVideo)
               FxComposite(mode: settings.fxBlendMode['VHS'] ?? 0,
               opacity: settings.fxBlendOpacity['VHS'] ?? 1.0,
               child: Transform.scale(scale: settings.fxSize['VHS'] ?? 1.0,
-                child: Stack(fit: StackFit.expand, children: _vhsBackdrop(fx)))),
+                child: Stack(fit: StackFit.expand, children:
+                  _vhsBackdrop(fx, !settings.performance && _fxTier > 0)))),
             if (settings.bgEffects && settings.particles && heavy &&
                 settings.theme != AppSettings.tMusicVideo &&
                 settings.theme != AppSettings.tCoverflow && !_gpuFxActive)
@@ -1535,14 +1540,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                   ),
                 );
               }),
-            // These sit on top of everything, so they must not catch touches.
-            if (heavy && vhs && _fxTier == 0 &&
-                settings.theme != AppSettings.tMusicVideo)
-              IgnorePointer(child: RepaintBoundary(
-                child: CustomPaint(painter: ScanlinePainter(alpha: .16 * fx)),
-              )),
-            if (heavy && vhs && !_gpuFxActive && _fxTier > 0 &&
-                settings.theme != AppSettings.tMusicVideo)
+            // The original VHS texture belongs above the complete scene,
+            // not just the background. Retain grain at every quality tier;
+            // only intermittent tracking glitches are budgeted out.
+            // MVP uses its independent intensity, but the same organic
+            // analogue texture instead of a continuously rolling band.
+            if (heavy && _tapeOverlayOn)
               IgnorePointer(
                 child: FxComposite(
                   mode: settings.fxBlendMode['VHS'] ?? 0,
@@ -1550,35 +1553,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                   child: Transform.scale(
                     scale: settings.fxSize['VHS'] ?? 1.0,
                     child: Stack(fit: StackFit.expand,
-                      children: _vhsOverlay(fx, heavy)),
-                  ),
-                ),
-              ),
-            // Music Video's independent VHS intensity starts at OFF (0).
-            // Skip every VHS layer when zero; only draw overlays on demand.
-            if (heavy && !widget.driveHost &&
-                settings.theme == AppSettings.tMusicVideo &&
-                settings.musicVideoVhs > 0.0)
-              IgnorePointer(
-                child: FxComposite(
-                  mode: settings.fxBlendMode['VHS'] ?? 0,
-                  opacity: settings.fxBlendOpacity['VHS'] ?? 1.0,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ..._vhsOverlay(settings.musicVideoVhs,
-                          !settings.performance &&
-                              settings.fxPerformanceMode == 0),
-                      RepaintBoundary(
-                        child: CustomPaint(
-                          painter: MusicVideoTrackingPainter(
-                            intensity: settings.musicVideoVhs,
-                            clock: () => _time,
-                            repaint: _tick,
-                          ),
-                        ),
-                      ),
-                    ],
+                      children: _vhsOverlay(
+                        settings.theme == AppSettings.tMusicVideo && !widget.driveHost
+                          ? settings.musicVideoVhs : fx,
+                        !settings.performance && _fxTier > 0)),
                   ),
                 ),
               ),
@@ -3316,7 +3294,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       'Particle Currents', 'Water Shimmer', 'Beat Ripples',
       'Moving Bokeh', 'Aurora Sweep', 'Light Rays', 'Nebula Haze',
       'Perspective Grid', 'Twinkling Stars', 'Floating Particles',
-      'Cover Bloom', 'VHS',
+      'Cover Bloom',
     ];
     final enabled = <bool>[
       settings.extraFx['Liquid Refraction'] ?? false,
@@ -3333,14 +3311,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       settings.fxSweep, settings.fxRays, settings.fxNebula,
       settings.fxGrid, settings.fxStars,
       settings.bgEffects && settings.particles,
-      settings.fxBloom, settings.fxVhs,
+      settings.fxBloom,
     ];
     final intensity = <double>[
       for (final n in names.take(10)) settings.extraStrength[n] ?? 0.8,
       settings.kWater, settings.kRipples, settings.kGlow,
       settings.kSweep, settings.kRays, settings.kNebula,
       settings.kGrid, settings.kStars,
-      settings.kParticles, settings.kBloom, settings.vhsEffects,
+      settings.kParticles, settings.kBloom,
     ];
     final tier = settings.fxPerformanceMode == 2 ? 2 : _fxTier;
     final limit = tier == 0 ? 1 : tier == 1 ? 3 : names.length;
@@ -3542,7 +3520,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     return layers.take(maxLayers).toList();
   }
 
-  List<Widget> _vhsBackdrop(double fx) => [
+  List<Widget> _vhsBackdrop(double fx, bool animate) => [
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -3555,23 +3533,25 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             ),
           ),
         ),
-        RepaintBoundary(
-          child: CustomPaint(
-            painter: HorizonGlowPainter(
-                clock: fxClock, palette: _palette, k: fx, repaint: _tick),
+        if (animate) ...[
+          RepaintBoundary(
+            child: CustomPaint(
+              painter: HorizonGlowPainter(
+                  clock: fxClock, palette: _palette, k: fx, repaint: _tick),
+            ),
           ),
-        ),
-        RepaintBoundary(
-          child: CustomPaint(
-              painter: GridPainter(state: grid, k: fx, repaint: _tick)),
-        ),
+          RepaintBoundary(
+            child: CustomPaint(
+                painter: GridPainter(state: grid, k: fx, repaint: _tick)),
+          ),
+        ],
       ];
 
   List<Widget> _vhsOverlay(double fx, bool heavy) => [
         RepaintBoundary(
           child: CustomPaint(painter: ScanlinePainter(alpha: 0.16 * fx)),
         ),
-        if (heavy && _noise != null)
+        if (_noise != null)
           RepaintBoundary(
             child: CustomPaint(
               painter:
