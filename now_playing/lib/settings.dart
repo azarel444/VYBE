@@ -128,7 +128,8 @@ class AppSettings extends ChangeNotifier {
   // GPU-treated Riot artist wordmark, distinct from downloaded clearlogos.
   // 0 original, 1 chrome, 2 neon, 3 extruded 3D, 4 emboss,
   // 5 electric, 6 holographic. Each theme saves its own treatment.
-  int artistFont = 0; // Per-theme generated artist wordmark font.
+  static const int defaultArtistFont = 3; // Hot Ink
+  int artistFont = defaultArtistFont; // Per-theme generated artist wordmark font.
   static const artistFontNames = <String>['Riot', 'Agamtoh', 'Deftone Stylus', 'Hot Ink'];
   static const artistFontFamilies = <String>['VYBERiot', 'VYBEAgamtoh', 'VYBEDeftoneStylus', 'VYBEHotInk'];
   String get artistFontFamily => artistFontFamilies[artistFont];
@@ -324,6 +325,7 @@ class AppSettings extends ChangeNotifier {
     'useArtistClearLogo': useArtistClearLogo,
     'artistLogoScale': artistLogoScale,
     'artistFont': artistFont,
+    'artistFontDefaultV2': true,
     'artistLogoFx': artistLogoFx,
     'artistLogoDepth': artistLogoDepth,
     'artistLogoEdge': artistLogoEdge,
@@ -424,7 +426,7 @@ class AppSettings extends ChangeNotifier {
     genreMatchIntensity = number('genreMatchIntensity', .65, 0.0, 1.0);
     useArtistClearLogo = flag('useArtistClearLogo', true);
     artistLogoScale = number('artistLogoScale', 1.0, 0.5, 2.0);
-    artistFont = integer('artistFont', 0, 0, artistFontNames.length - 1);
+    artistFont = integer('artistFont', defaultArtistFont, 0, artistFontNames.length - 1);
     artistLogoFx = integer('artistLogoFx', 0, 0, artistLogoFxNames.length - 1);
     artistLogoDepth = number('artistLogoDepth', .65, 0.0, 1.0);
     artistLogoEdge = number('artistLogoEdge', .75, 0.0, 1.0);
@@ -585,6 +587,19 @@ class AppSettings extends ChangeNotifier {
       ..addAll(_decodeAppearances(
           preferences.getString(_appearanceProfilesKey)));
     _dirtyAppearanceThemes.clear();
+    // The comparison build defaulted to Riot. Move those old default
+    // selections to Hot Ink once, preserving other explicit font choices.
+    // Subsequent user selections, including Riot, remain saved normally.
+    for (final entry in _appearanceProfiles.entries) {
+      final profile = entry.value;
+      if (profile['artistFontDefaultV2'] != true) {
+        if (profile['artistFont'] == null || profile['artistFont'] == 0) {
+          profile['artistFont'] = defaultArtistFont;
+        }
+        profile['artistFontDefaultV2'] = true;
+        _dirtyAppearanceThemes.add(entry.key);
+      }
+    }
     // Migrate the old device-wide flip only into the theme that was active.
     // Other themes start unflipped, then remember their own choice.
     if (_appearanceProfiles.isNotEmpty &&
@@ -607,7 +622,7 @@ class AppSettings extends ChangeNotifier {
       return true;
     }
     _applyAppearance(_appearanceProfiles[theme]!);
-    return false;
+    return _dirtyAppearanceThemes.isNotEmpty;
   }
 
   ArtPalette? get accentPalette =>
@@ -672,7 +687,10 @@ class AppSettings extends ChangeNotifier {
     genreMatchIntensity = (p.getDouble('genreMatchIntensity') ?? .65).clamp(0.0, 1.0).toDouble();
     useArtistClearLogo = p.getBool('useArtistClearLogo') ?? true;
     artistLogoScale = (p.getDouble('artistLogoScale') ?? 1.0).clamp(0.5, 2.0).toDouble();
-    artistFont = _int(p, 'artistFont', 0, 0, artistFontNames.length - 1);
+    artistFont = _int(p, 'artistFont', defaultArtistFont, 0, artistFontNames.length - 1);
+    if (p.getBool('artistFontDefaultV2') != true && artistFont == 0) {
+      artistFont = defaultArtistFont;
+    }
     artistLogoFx = (p.getInt('artistLogoFx') ?? 0)
         .clamp(0, artistLogoFxNames.length - 1).toInt();
     artistLogoDepth = (p.getDouble('artistLogoDepth') ?? .65)
@@ -905,6 +923,7 @@ class AppSettings extends ChangeNotifier {
     await p.setBool('useArtistClearLogo', useArtistClearLogo);
     await p.setDouble('artistLogoScale', artistLogoScale);
     await p.setInt('artistFont', artistFont);
+    await p.setBool('artistFontDefaultV2', true);
     await p.setInt('artistLogoFx', artistLogoFx);
     await p.setDouble('artistLogoDepth', artistLogoDepth);
     await p.setDouble('artistLogoEdge', artistLogoEdge);

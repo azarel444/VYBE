@@ -3178,8 +3178,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _drawArtist(textAlign, false, singleLine: true),
-                  SizedBox(height: h * .008),
+                  // Bottom-align clearlogos within the existing slot.
+                  // Preserve the title, album plaque and cover anchors;
+                  // only the visible artist lettering moves downward.
+                  Transform.translate(
+                    offset: Offset(0, settings.useArtistClearLogo &&
+                        _clearLogoBytes != null && model.active ? 0 : h * .009),
+                    child: _drawArtist(textAlign, false, singleLine: true,
+                        bottomAlignLogo: true),
+                  ),
+                  SizedBox(height: h * .004),
                   Stack(
                     children: [
                       // The song and album determine the height of this
@@ -7291,7 +7299,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   Widget _drawArtist(Alignment a, bool vhs,
       {Color? textColor, bool singleLine = false,
-       double? sizeOverride, bool wrapWithoutMarquee = false}) {
+       double? sizeOverride, bool wrapWithoutMarquee = false,
+       bool bottomAlignLogo = false}) {
     final fontSize = sizeOverride ?? _artistFontSize(0);
     if (model.isSpotifyAdvertisement) {
       // Spotify publishes "Advertisement 2 of 3" as an artist string.
@@ -7339,7 +7348,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         return SizedBox(
           width: math.max(1.0, maxWidth),
           height: math.max(1.0, maxHeight),
-          child: _scaledClearLogo(alignment: a),
+          child: _scaledClearLogo(
+            alignment: bottomAlignLogo ? Alignment(a.x, 1.0) : a),
         );
       }));
     }
