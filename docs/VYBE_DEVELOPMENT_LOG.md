@@ -192,3 +192,18 @@ GitHub active-lineage snapshot: 1,209 unique reachable commits from October 5 th
 - Remove the Beta designation only after sufficient hardware testing, reliable reconnection and color delivery, and stable compatibility across supported controller families. No fixed completion date or universal guarantee.
 
 **STATUS:** Product/release decision only. No runtime implementation or APK build requested by this entry.
+
+
+## Dec 14 — Onboarding refresh and optional guided tour
+
+**APPROVED PLAN (user):** Refresh the outdated onboarding instructions and add an optional full interactive app walkthrough before public beta. The app has grown substantially since the original onboarding was designed.
+
+- Audit existing onboarding, actual buttons, gestures, settings, feature availability, and both screen orientations before implementation; keep illustrations and explanations aligned with current UI.
+- Keep essential first-run setup short: device configuration, necessary permissions, local music/artwork folder access, auto-launch/navigation preferences, performance defaults, and optional Connect setup. Preserve working permission flows; distinguish required and optional permissions.
+- After essential setup, offer **Take the guided tour** or **Skip and start listening**. Tour is entirely optional, can be exited at any step, and does not gate normal playback. Use highlighted actual controls and concise explanations where practical; no destructive actions or involuntary changes to saved customization. Provide a usable demonstration when no track is playing.
+- Modular tour chapters: main screen/buttons/gestures/transport; theme selection and per-theme/orientation settings; Quick Customize/floating controls; artwork, animated backgrounds and fallback order; genre lookup and manual selection; typography/clearlogos; visualizers; visual FX; MVP music video and fallback; VYBE Connect; AmbiSync (explicit Beta/compatibility notice); advanced settings/performance/cache/auto-launch/diagnostics. Verify actual available features and access restrictions in the audit rather than assuming all controls exist.
+- Add Settings > Help & Tutorials with restartable full tour and individually accessible chapters. Contextual first-use tips are dismissible, nonintrusive and not repeatedly shown after dismissal. Existing users can access the new tour without repeating permissions or resetting onboarding.
+- Adapt to portrait/landscape, phone/head-unit layouts, available capabilities and Free/Pro access. Offline instruction content; avoid audio interruptions and unnecessary performance overhead. Make future chapters easy to add as features evolve.
+- Acceptance tests: complete/skip/exit/restart; individual chapters; existing-user migration; no active track; both orientations and device classes; restricted or unavailable features; no playback or settings regressions.
+
+**STATUS:** Approved pre-beta requirement, implementation pending. Documentation only; no runtime changes or APK build.
