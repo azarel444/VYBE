@@ -223,3 +223,12 @@ GitHub active-lineage snapshot: 1,209 unique reachable commits from October 5 th
 **USER DECISION:** Artist fanart and genre artwork are VYBE Pro features. Include local and online artist fanart, genre artwork selection, automatic genre artwork lookup and genre-art fallback in the Pro artwork entitlement. Preserve standard album artwork for Free users. Do not unnecessarily disable unrelated metadata or features solely because artwork is gated. Finalize entitlement enforcement across settings, Quick Customize, background selection, automatic fallback and VYBE Connect consistently before release. Preserve saved Pro preferences across entitlement changes. Remaining Free/Pro allocations are not decided by this entry.
 
 **STATUS:** Product decision recorded; no runtime changes or APK build.
+
+
+## Dec 14 — Expanded Pro visual entitlement
+
+**USER DECISION:** All extra artwork collections and animated backgrounds are Pro features, in addition to the previously confirmed local/online artist fanart and genre artwork. The original album-art-based experience remains the Free baseline. Premium animated scenes must be gated consistently whether using the live shader or equivalent local video fallback; hardware performance must not change entitlement. Future extra artwork collections are Pro by default. The purpose is a meaningful upgrade incentive rather than deliberately degrading the Free experience.
+
+Before release, audit all selection surfaces, saved preferences, automatic fallback paths, caches, and VYBE Connect to enforce the same entitlement without resetting preferences or affecting standard album artwork. Update onboarding and the Pro feature description accordingly. Exact allocation of other features (themes, visualizers, effects, etc.) remains a separate decision. Planned one-time Pro price remains $9.99 unless changed by the user.
+
+**STATUS:** Product decision only; no runtime changes or APK build.
