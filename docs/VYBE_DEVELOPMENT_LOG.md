@@ -207,3 +207,12 @@ GitHub active-lineage snapshot: 1,209 unique reachable commits from October 5 th
 - Acceptance tests: complete/skip/exit/restart; individual chapters; existing-user migration; no active track; both orientations and device classes; restricted or unavailable features; no playback or settings regressions.
 
 **STATUS:** Approved pre-beta requirement, implementation pending. Documentation only; no runtime changes or APK build.
+
+
+## Dec 14 — Pre-beta refinement and auto-launch test status
+
+**USER TEST UPDATE:** Most functionality appears to be working as intended. Auto-launch works; user plans additional head-unit tests to compare launch triggers with phone behavior. User reports strong phone behavior and considers head-unit-specific restrictions a likely source of intermittent launch issues. This is a user test observation and hypothesis, not a verified root cause for every launch failure.
+
+**RELEASE DIRECTION:** Prioritize visual refinement, remaining artwork, updated onboarding and optional guided tour, and focused regression testing rather than broad architectural changes. Preserve functioning auto-launch behavior. Investigate reproducible app-side regressions; document manufacturer/OS restrictions and practical setup guidance where applicable. Do not make universal head-unit compatibility a release gate, or promise that VYBE can bypass OS restrictions. AmbiSync remains optional Beta after release as previously agreed.
+
+**STATUS:** Documentation only. No runtime changes or APK build.
