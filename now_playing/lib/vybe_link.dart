@@ -1544,6 +1544,7 @@ class VybeLink extends ChangeNotifier {
         _model = model;
         model.addListener(_onModel);
         model.setLinkLyricsSourceEnabled(enabled && role == 'sender');
+        model.setLinkGenreSourceEnabled(enabled && role == 'sender');
       }
       onResumed();
       return;
@@ -1563,6 +1564,7 @@ class VybeLink extends ChangeNotifier {
         (savedRole == 'receiver' ? 'head_unit' : 'phone');
     role = deviceType == 'head_unit' ? 'receiver' : 'sender';
     model.setLinkLyricsSourceEnabled(enabled && role == 'sender');
+    model.setLinkGenreSourceEnabled(enabled && role == 'sender');
     _autoPreferenceExplicit = p.getBool('link_auto') != null;
     autoConnect = p.getBool('link_auto') ?? (role == 'receiver');
     bluetoothSourcePackage = p.getString('link_bluetooth_source') ?? '';
@@ -1926,6 +1928,7 @@ class VybeLink extends ChangeNotifier {
     if (isEnabled != null) enabled = isEnabled;
     if (deviceRole != null && (deviceRole == 'sender' || deviceRole == 'receiver')) role = deviceRole;
     _model?.setLinkLyricsSourceEnabled(enabled && role == 'sender');
+    _model?.setLinkGenreSourceEnabled(enabled && role == 'sender');
     if (automatic != null) {
       autoConnect = automatic;
       _autoPreferenceExplicit = true;
@@ -2520,6 +2523,10 @@ class VybeLink extends ChangeNotifier {
     final socket = _socket, model = _model;
     if (socket == null || model == null || !enabled || role != 'sender' ||
         !_senderReceiverIdentityVerified) return;
+    // A verified connection should resolve the current song even if the
+    // phone uses MVP, a manual genre selection, or no genre fanart at all.
+    model.setLinkGenreSourceEnabled(true);
+    unawaited(model.resolveGenre());
     final track = '${model.title}|${model.artist}|${model.album}';
     final changed = track != _lastTrack;
     if (changed) {
@@ -2545,13 +2552,14 @@ class VybeLink extends ChangeNotifier {
         : 'Sending $videoId (${hasEmbed ? "VYBE player" : "Android media session"})';
     final videoPlaying = hasEmbed ? _embedPlaying : model.playing;
     final videoPosition = hasEmbed ? _embedPosition : model.positionMs;
-    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying|${model.genre}';
+    final genreStatus = model.genreLinkStatus;
+    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying|${model.genre}|$genreStatus';
     if (changed || state != _lastMetadataState ||
         now - _lastMetadataSentAt >= 2000) {
       final payload = jsonEncode({
         'v': 2, 'kind': 'meta', 'track': track,
         'title': model.title, 'artist': model.artist, 'album': model.album,
-        'genre': model.genre,
+        'genre': model.genre, 'genreStatus': genreStatus,
         'playing': model.playing, 'active': model.active,
         'duration': model.durationMs, 'position': model.positionMs,
         'videoId': videoId, 'videoPlaying': videoPlaying,
@@ -2992,6 +3000,7 @@ class VybeLink extends ChangeNotifier {
           artistValue: data['artist'] is String ? data['artist'] : '',
           albumValue: data['album'] is String ? data['album'] : '',
           genreValue: data['genre'] is String ? data['genre'] : '',
+          remoteGenreStatus: data['genreStatus'] is String ? data['genreStatus'] : '',
           isPlaying: data['playing'] == true,
           isActive: data['active'] == true,
           duration: (data['duration'] as num?)?.toInt() ?? 0,

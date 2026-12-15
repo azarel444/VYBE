@@ -78,18 +78,37 @@ class NowPlayingModel extends ChangeNotifier {
   String _genreLookupTrack = '';
   DateTime? _genreLookupRetry;
   bool _genreLookupRunning = false;
-  bool _genreLookupEnabled = false;
+  bool _localGenreLookupEnabled = false;
+  bool _linkGenreSourceEnabled = false;
+  bool get _genreLookupEnabled => _localGenreLookupEnabled || _linkGenreSourceEnabled;
   Timer? _genreRetryTimer;
   int _genreRetryAttempt = 0;
   int _genreRetryDelay = 0;
   bool _genreLookupFinished = false;
 
   void setGenreLookupEnabled(bool enabled) {
-    if (_genreLookupEnabled == enabled) return;
-    _genreLookupEnabled = enabled;
-    if (!enabled) _resetGenreLookup();
-    // Re-enabling Automatic starts with a fresh model-level retry state.
-    // Verified disk cache and actual server rate limits remain intact.
+    if (_localGenreLookupEnabled == enabled) return;
+    _localGenreLookupEnabled = enabled;
+    if (!_genreLookupEnabled) _resetGenreLookup();
+  }
+
+  // Connect is an independent consumer of verified genre metadata, just
+  // like synchronized lyrics. A theme change must not cancel its lookup.
+  void setLinkGenreSourceEnabled(bool enabled) {
+    if (_linkGenreSourceEnabled == enabled) return;
+    _linkGenreSourceEnabled = enabled;
+    if (!_genreLookupEnabled) _resetGenreLookup();
+    if (enabled) unawaited(resolveGenre());
+  }
+
+  // Stable between actual lookup transitions; do not send a fresh packet
+  // on every second of a retry countdown or visualizer tick.
+  String get genreLinkStatus {
+    if (!active || title.trim().isEmpty || artist.trim().isEmpty) return 'Waiting for track metadata';
+    if (isSpotifyAdvertisement) return 'Not available for advertisements';
+    if (_genreLookupRunning && _genreLookupTrack == _trackKey) return 'Looking up genre on Wikidata…';
+    if (genreSource.isNotEmpty) return genreSource;
+    return 'Waiting to start genre lookup';
   }
 
   void _scheduleGenreRetry(String key, int generation) {
@@ -1521,7 +1540,8 @@ class NowPlayingModel extends ChangeNotifier {
 
   void applyLinkMetadata({required String titleValue, required String artistValue,
       required String albumValue, required bool isPlaying, required bool isActive,
-      required int duration, required int position, String genreValue = '', Uint8List? artwork,
+      required int duration, required int position, String genreValue = '',
+      String remoteGenreStatus = '', Uint8List? artwork,
       String remoteVideoId = '', bool remoteVideoPlaying = false,
       int remoteVideoPosition = 0}) {
     if (!_linkReceiverActive) return;
@@ -1557,8 +1577,15 @@ class NowPlayingModel extends ChangeNotifier {
       lyrics = null; _lyricsToken++;
     }
     title = titleValue; artist = artistValue; album = albumValue;
-    genre = genreValue;
-    genreSource = genreValue.isEmpty ? '' : 'VYBE Connect';
+    // A metadata refresh for the same song must not wipe a verified
+    // genre already received. Never carry it to a different track.
+    if (GenreFanart.normalize(genreValue).isNotEmpty) {
+      genre = genreValue;
+      genreSource = 'VYBE Connect';
+    } else if (changed || GenreFanart.normalize(genre).isEmpty) {
+      genre = '';
+      genreSource = remoteGenreStatus.isEmpty ? '' : 'Phone: $remoteGenreStatus';
+    }
     sourceVideoId = RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(remoteVideoId)
         ? remoteVideoId : '';
     linkVideoPlaying = remoteVideoPlaying;
@@ -1973,6 +2000,8 @@ class NowPlayingModel extends ChangeNotifier {
       _netTimer?.cancel();
       _netTimer = Timer(const Duration(milliseconds: 700), _runNetwork);
     }
+    // Resolve independently of widget notifications or the visible theme.
+    if (_linkGenreSourceEnabled) unawaited(resolveGenre());
     notifyListeners();
   }
 

@@ -234,9 +234,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final link = VybeLink.instance;
     // Genre metadata is independent of album-cover lookup and available
     // across themes; resolve once per track while Automatic genre is enabled.
-    final sendingGenre = !widget.driveHost && link.enabled && link.role == 'sender';
-    final autoGenre = sendingGenre || ((settings.genreFanartMode != 0 || _mixedFanart) &&
-        settings.genreFanartSelection == 0 && (enabled || !widget.driveHost));
+    // Connect's independent metadata demand is managed by its own model
+    // lifecycle, not by a theme's local display preferences.
+    final autoGenre = (settings.genreFanartMode != 0 || _mixedFanart) &&
+        settings.genreFanartSelection == 0 && (enabled || !widget.driveHost);
     model.setGenreLookupEnabled(autoGenre);
     if (autoGenre) unawaited(model.resolveGenre());
     model.scheduleGenrePrefetch();
