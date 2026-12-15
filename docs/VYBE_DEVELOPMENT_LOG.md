@@ -216,3 +216,10 @@ GitHub active-lineage snapshot: 1,209 unique reachable commits from October 5 th
 **RELEASE DIRECTION:** Prioritize visual refinement, remaining artwork, updated onboarding and optional guided tour, and focused regression testing rather than broad architectural changes. Preserve functioning auto-launch behavior. Investigate reproducible app-side regressions; document manufacturer/OS restrictions and practical setup guidance where applicable. Do not make universal head-unit compatibility a release gate, or promise that VYBE can bypass OS restrictions. AmbiSync remains optional Beta after release as previously agreed.
 
 **STATUS:** Documentation only. No runtime changes or APK build.
+
+
+## Dec 14 — Pro artwork entitlement
+
+**USER DECISION:** Artist fanart and genre artwork are VYBE Pro features. Include local and online artist fanart, genre artwork selection, automatic genre artwork lookup and genre-art fallback in the Pro artwork entitlement. Preserve standard album artwork for Free users. Do not unnecessarily disable unrelated metadata or features solely because artwork is gated. Finalize entitlement enforcement across settings, Quick Customize, background selection, automatic fallback and VYBE Connect consistently before release. Preserve saved Pro preferences across entitlement changes. Remaining Free/Pro allocations are not decided by this entry.
+
+**STATUS:** Product decision recorded; no runtime changes or APK build.
