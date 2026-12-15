@@ -231,7 +231,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _syncGenreAlbumRotation();
     final enabled = (settings.genreFanartMode != 0 || _mixedFanart) && (_isGenreTheme || settings.backgroundSource == 6 || (settings.backgroundSource == 0 && settings.fanartMode == 1)) && (!_isGenreTheme || !settings.fanartOverride);
     final genre = enabled && model.active ? _selectedGenre : '';
-    final link = VybeLink.instance;
     // Genre metadata is independent of album-cover lookup and available
     // across themes; resolve once per track while Automatic genre is enabled.
     // Connect's independent metadata demand is managed by its own model
@@ -505,6 +504,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           'launchOnMusic': settings.musicStart,
           'accessGranted': model.accessGranted,
           'genreFanart': _displayingGenre,
+          'genreValue': model.genre,
+          'genreSource': model.genreLookupStatus,
+          'genreSelection': _selectedGenre,
+          'genreTransfer': link.genreTransferStatus,
           'artworkLoading': _fanartLoadingArtist.isNotEmpty,
         };
       };

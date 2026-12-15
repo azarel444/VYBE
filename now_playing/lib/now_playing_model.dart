@@ -1617,6 +1617,20 @@ class NowPlayingModel extends ChangeNotifier {
     if (changed && _missingAlbumTag) _resolveMissingAlbum(key);
   }
 
+  /// Independent, acknowledged genre delivery. Reject stale packets and
+  /// notify every theme, including MVP, only when the value changes.
+  bool applyLinkGenre(String track, String value) {
+    if (_disposed || !_linkReceiverActive || !active || track != _trackKey) return false;
+    final normalized = GenreFanart.normalize(value);
+    if (normalized.isEmpty) return false;
+    if (GenreFanart.normalize(genre) != normalized || genreSource != 'VYBE Connect') {
+      genre = normalized;
+      genreSource = 'VYBE Connect';
+      notifyListeners();
+    }
+    return true;
+  }
+
   Future<void> _restoreLinkCachedAlbum(String track, String cacheKey) async {
     final token = _artToken;
     final bytes = _artCache[cacheKey] ?? await MediaCache.getArt(cacheKey);

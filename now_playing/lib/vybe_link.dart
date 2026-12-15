@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'native_preferences.dart';
 import 'now_playing_model.dart';
+import 'genre_fanart.dart';
 import 'lyrics.dart';
 import 'coverflow_queue.dart';
 import 'vybe_link_discovery.dart';
@@ -38,6 +39,12 @@ class VybeLink extends ChangeNotifier {
   Timer? _helloTimer;
   int _lastMetadataSentAt = 0;
   String _lastMetadataState = '';
+  Socket? _genreDeliverySocket;
+  String _genreDeliveryTrack = '';
+  String _genreDeliveryValue = '';
+  bool _genreAcknowledged = false;
+  int _genreSentAt = 0;
+  String genreTransferStatus = 'No genre transferred';
   bool enabled = false;
   String role = 'sender';
   String deviceType = 'phone';
@@ -1190,6 +1197,8 @@ class VybeLink extends ChangeNotifier {
           _receivePlaybackControl(data);
         } else if (data['kind'] == 'video_status') {
           _readVideoReport(data);
+        } else if (data['kind'] == 'genre_ack') {
+          _receiveGenreAck(peer, data);
         } else if (data['kind'] == 'clearlogo_ack' &&
             data['artist'] == _sentClearLogoArtist && data['hash'] == _sentClearLogoHash) {
           _clearLogoAckTimer?.cancel(); _clearLogoAckTimer = null;
@@ -2389,6 +2398,10 @@ class VybeLink extends ChangeNotifier {
           if (_senderReceiverIdentityVerified) _readVideoReport(data);
           return;
         }
+        if (data['kind'] == 'genre_ack') {
+          _receiveGenreAck(peer, data);
+          return;
+        }
         if (data['kind'] == 'clearlogo_ack') {
           if (data['artist'] == _sentClearLogoArtist &&
               data['hash'] == _sentClearLogoHash) {
@@ -2574,6 +2587,9 @@ class VybeLink extends ChangeNotifier {
         } catch (_) { _senderDisconnected(socket); return; }
       }
     }
+    // Deliver resolved genre before large artwork transfers. Confirm
+    // application to the correct song, not merely a successful write.
+    _sendGenre(socket, track, model, now);
     // Send the *whole* timed lyric sheet in a compact JSON message after
     // metadata, whenever the async lookup resolves. The receiver uses the
     // existing, interpolated playback position for line highlighting.
@@ -2923,6 +2939,41 @@ class VybeLink extends ChangeNotifier {
     }();
   }
 
+  void _sendGenre(Socket socket, String track, NowPlayingModel model, int now) {
+    final value = model.active ? GenreFanart.normalize(model.genre) : '';
+    if (!identical(_genreDeliverySocket, socket) ||
+        _genreDeliveryTrack != track || _genreDeliveryValue != value) {
+      _genreDeliverySocket = socket;
+      _genreDeliveryTrack = track;
+      _genreDeliveryValue = value;
+      _genreAcknowledged = false;
+      _genreSentAt = 0;
+      genreTransferStatus = value.isEmpty ? 'Phone: no resolved genre' : 'Sending $value';
+    }
+    if (value.isEmpty || _genreAcknowledged ||
+        now - _genreSentAt < 2000) return;
+    try {
+      socket.writeln(jsonEncode({
+        'v': 2, 'kind': 'genre', 'track': track, 'genre': value,
+      }));
+      _genreSentAt = now;
+      genreTransferStatus = 'Sent $value; awaiting receiver acknowledgement';
+      debugPrint('VYBE Connect genre TX: $value for $track');
+    } catch (error) {
+      genreTransferStatus = 'Genre send failed: $error';
+    }
+  }
+
+  void _receiveGenreAck(Socket socket, Map data) {
+    if (!_senderReceiverIdentityVerified || !identical(socket, _socket) ||
+        !identical(socket, _genreDeliverySocket) ||
+        data['track'] != _genreDeliveryTrack ||
+        data['genre'] != _genreDeliveryValue || _genreDeliveryValue.isEmpty) return;
+    _genreAcknowledged = true;
+    genreTransferStatus = 'Receiver confirmed $_genreDeliveryValue';
+    debugPrint('VYBE Connect genre ACK: $_genreDeliveryValue for $_genreDeliveryTrack');
+  }
+
   // Socket data is ordered, but asynchronous artwork decoding must not allow
   // an older cover to overwrite a newly selected track.
   void _receive(String line) {
@@ -2941,6 +2992,7 @@ class VybeLink extends ChangeNotifier {
         final changed = track != lastReceivedTrack;
         if (changed) {
           lastReceivedTrack = track;
+          genreTransferStatus = 'Waiting for phone genre for current track';
           artworkStatus = 'Checking local artwork';
           _rxGeneration++;
           _localCoverTrack = track;
@@ -3010,6 +3062,20 @@ class VybeLink extends ChangeNotifier {
           remoteVideoPosition: (data['videoPosition'] as num?)?.toInt() ?? 0,
         );
         if (changed) notifyListeners();
+      } else if (data['kind'] == 'genre' && track == lastReceivedTrack) {
+        final value = GenreFanart.normalize(data['genre'] is String ? data['genre'] as String : '');
+        if (value.isEmpty) return;
+        if (_model?.applyLinkGenre(track, value) != true) {
+          genreTransferStatus = 'Genre received; current track not ready';
+          return; // No acknowledgement: sender retries.
+        }
+        genreTransferStatus = 'Received and applied $value';
+        debugPrint('VYBE Connect genre RX: $value for $track');
+        try {
+          _socket?.writeln(jsonEncode({
+            'v': 2, 'kind': 'genre_ack', 'track': track, 'genre': value,
+          }));
+        } catch (_) {}
       } else if (data['kind'] == 'prefetch' && track == lastReceivedTrack) {
         unawaited(_receivePreparedAsset(data, track).catchError((Object error) {
           debugPrint('VYBE Connect prefetch decode: $error');
