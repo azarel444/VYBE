@@ -232,3 +232,10 @@ GitHub active-lineage snapshot: 1,209 unique reachable commits from October 5 th
 Before release, audit all selection surfaces, saved preferences, automatic fallback paths, caches, and VYBE Connect to enforce the same entitlement without resetting preferences or affecting standard album artwork. Update onboarding and the Pro feature description accordingly. Exact allocation of other features (themes, visualizers, effects, etc.) remains a separate decision. Planned one-time Pro price remains $9.99 unless changed by the user.
 
 **STATUS:** Product decision only; no runtime changes or APK build.
+
+
+## Dec 14 — VYBE Setter post-release roadmap
+
+**RELEASE DIRECTION:** User proposes deferring VYBE Setter (integrated local library scanner and bulk fanart/clearlogo acquisition) until after initial VYBE release, alongside the earlier proposal to defer AmbiSync. Treat these as post-launch feature updates rather than initial-release blockers. Preserve existing work; do not delete working code or interfere with the standard artwork pipeline. If deferred features are present in initial-release builds, gate their public entry points and omit them from initial-release onboarding and advertised available features. Recommended: include both in existing Pro entitlement when released; update order and timing not finalized. AmbiSync remains Beta when introduced. Focus initial-release work on visual polish, remaining artwork, onboarding, regression tests, entitlement and distribution. Pro pricing is under reconsideration; do not treat original $9.99 as finalized.
+
+**STATUS:** Roadmap documentation only; no runtime changes or APK build.
