@@ -179,3 +179,16 @@ GitHub active-lineage snapshot: 1,209 unique reachable commits from October 5 th
 **Source comparison:** #967 versus #1000: fx_adaptive.dart and the scene resolution selector are unchanged; #1000 still passes `_sceneRenderScale` to GoldenHourBackground. GoldenHourBackground differs from #967 only in pause/resume ticker lifecycle, not scale selection or texture production. Other changes include standby, model queue art checks, ambient lighting and FX changes. The source comparison does not identify the actual regression cause. Do not declare fixed or force full resolution, reduce FX quality, cap live frame rate, or change governor thresholds to guess at a solution. Compare runtime scale, actual delivered FPS and workload to #967's known hardware test before changing another rendering component. Preserve newer lighting, artwork, layout and connectivity fixes; no wholesale application rollback without approval.
 
 **DECISION — mandatory regression gate:** Before modifying any established subsystem, read this log, identify the hardware-confirmed build and compare exact source. Preserve unrelated features. Keep user test versus code/CI separate. Append new test outcomes including exact build when available; do not silently replace a confirmed implementation. The current development branch is `vybe/genre-fanart-signed-20261203`. This entry is a documentation-only correction; no runtime code changed.
+
+
+## Dec 14 — AmbiSync post-release beta
+
+**DECISION (user):** AmbiSync remains explicitly labeled Beta after VYBE's general release while controller compatibility and reliability mature. Incomplete lighting support is not a release blocker for the core app. The goal is broad Bluetooth lighting compatibility, not USB lighting and not Zengge exclusivity. Do not promise universal support: Bluetooth discovery is standardized, but light-control protocols and hardware capabilities vary.
+
+- Preserve the physically tested Zengge/IOTBT connection and solid-color/chase behavior; unresolved gradient and per-output mapping remain open.
+- Expand with independent protocol adapters, identification from advertised data and discovered GATT services/characteristics, capability-based controls, and a guided RGB verification test. Respect upstream code licenses; verify packet formats with software tests. Never send arbitrary commands to unidentified devices.
+- Distinguish hardware-verified, experimental, and unsupported controllers. Recruit beta users with other Bluetooth lighting hardware for optional diagnostic exports and physical verification; the owner need not buy every controller.
+- Present a clear Beta label and compatibility notice before setup: some controllers may not connect, render colors accurately, or support all effects. Make AmbiSync optional; failure must not affect core VYBE playback or Connect. Welcome compatibility reports without promising immediate fixes. Beta labeling does not remove consumer rights or excuse misleading claims.
+- Remove the Beta designation only after sufficient hardware testing, reliable reconnection and color delivery, and stable compatibility across supported controller families. No fixed completion date or universal guarantee.
+
+**STATUS:** Product/release decision only. No runtime implementation or APK build requested by this entry.
