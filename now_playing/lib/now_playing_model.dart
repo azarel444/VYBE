@@ -88,10 +88,12 @@ class NowPlayingModel extends ChangeNotifier {
     if (_genreLookupEnabled == enabled) return;
     _genreLookupEnabled = enabled;
     if (!enabled) _resetGenreLookup();
+    // Re-enabling Automatic starts with a fresh model-level retry state.
+    // Verified disk cache and actual server rate limits remain intact.
   }
 
   void _scheduleGenreRetry(String key, int generation) {
-    const delays = [30, 60, 120, 240, 300];
+    const delays = [5, 15, 30, 60, 120];
     final serviceWait = GenreFanart.cooldownRemaining;
     final waitingForService = serviceWait > Duration.zero;
     final serviceSeconds = (serviceWait.inMilliseconds / 1000).ceil() + 1;
@@ -124,7 +126,10 @@ class NowPlayingModel extends ChangeNotifier {
       jsonEncode([artistName.trim().toLowerCase(), titleName.trim().toLowerCase()]);
 
   bool get _canPrefetchGenre => !_disposed && _genreLookupEnabled &&
-      !_linkReceiverActive && active && playing && !isSpotifyAdvertisement;
+      !_linkReceiverActive && active && playing && !isSpotifyAdvertisement &&
+      GenreFanart.normalize(genre).isNotEmpty &&
+      (genreSource == 'Player tag' ||
+        (_genreLookupTrack == _trackKey && _genreLookupFinished));
 
   /// Separate lightweight lane from cover/fanart decoding. Start with the
   /// nearest real queue item, and leave the currently playing lookup first.
@@ -152,7 +157,7 @@ class NowPlayingModel extends ChangeNotifier {
     // Keep one timer, not one task per player position notification.
     if (_genrePrefetchTimer?.isActive == true) return;
     final queuedWait = earliest.difference(DateTime.now());
-    final serviceWait = GenreFanart.cooldownRemaining;
+    final serviceWait = GenreFanart.prefetchCooldownRemaining;
     final wait = serviceWait > queuedWait ? serviceWait : queuedWait;
     _genrePrefetchTimer = Timer(
         wait > const Duration(milliseconds: 750) ? wait : const Duration(milliseconds: 750),
@@ -193,7 +198,7 @@ class NowPlayingModel extends ChangeNotifier {
             _queueGenreRetryAfter.remove(oldest);
           }
           final attempt = _queueGenreAttempts[key] ?? 0;
-          final serviceWait = GenreFanart.cooldownRemaining;
+          final serviceWait = GenreFanart.prefetchCooldownRemaining;
           _queueGenreRetryAfter[key] = DateTime.now().add(serviceWait > Duration.zero
               ? serviceWait + const Duration(seconds: 1) : Duration(seconds: delays[attempt]));
           if (serviceWait <= Duration.zero) _queueGenreAttempts[key] = math.min(attempt + 1, delays.length - 1);
@@ -268,14 +273,11 @@ class NowPlayingModel extends ChangeNotifier {
       } else if (prepared != null) {
         result = prepared;
       } else {
-        final prefetched = pending == null ? null : await pending;
-        if (_disposed || _genreLookupGeneration != generation || _trackKey != key) return;
-        if (prefetched != null && prefetched.genre.isNotEmpty) {
-          result = prefetched;
-        } else {
-          result = await GenreFanart.lookupDetailed(trackTitle, trackArtist, trackAlbum,
-              force: bypassFailureCache);
-        }
+        // A speculative job may be waiting on background maxlag.
+        // Current-song requests must never await that job. A completed
+        // successful prefetch is already handled by the prepared cache.
+        result = await GenreFanart.lookupDetailed(trackTitle, trackArtist, trackAlbum,
+            force: bypassFailureCache || pending != null);
       }
     } catch (_) {
       result = const GenreLookupResult('', 'Lookup failed: unexpected error');

@@ -89,6 +89,7 @@ class GenreFanart {
   static final Map<String,Future<GenreLookupResult>> _artistPending={};
   static Future<void> _gate=Future<void>.value();
   static DateTime _cooldown=DateTime.fromMillisecondsSinceEpoch(0);
+  static DateTime _prefetchCooldown=DateTime.fromMillisecondsSinceEpoch(0);
   static DateTime _next=DateTime.fromMillisecondsSinceEpoch(0);
   static int _throttleCount=0;
 
@@ -97,19 +98,39 @@ class GenreFanart {
     final remaining=_cooldown.difference(DateTime.now());
     return remaining>Duration.zero?remaining:Duration.zero;
   }
+  // maxlag is requested only by background work. A replication-lag
+  // response must not place an interactive search in that lane's backoff.
+  static Duration get prefetchCooldownRemaining {
+    final local=_prefetchCooldown.difference(DateTime.now());
+    final global=cooldownRemaining;
+    return local>global?local:global;
+  }
+  static String get _prefetchCooldownStatus => cooldownRemaining>Duration.zero
+      ? _cooldownStatus : 'Waiting for Wikidata background prefetch cooldown (maxlag)';
   static String get _cooldownStatus =>
       'Waiting for Wikidata cooldown (previous: $_lastServiceFailure; no new request)';
-  static void _throttle(String reason,String? retryAfter) {
-    const delays=[30,60,120,240,300];
-    final now=DateTime.now();
-    var until=now.add(Duration(seconds:delays[_throttleCount]));
+  static DateTime? _serverRetryUntil(String? retryAfter,DateTime now) {
     final seconds=int.tryParse(retryAfter??'');
-    DateTime? serverUntil;
-    if(seconds!=null&&seconds>=0){
-      serverUntil=now.add(Duration(seconds:seconds));
-    }else if(retryAfter!=null){
-      try{serverUntil=HttpDate.parse(retryAfter);}catch(_){}
+    if(seconds!=null&&seconds>=0)return now.add(Duration(seconds:seconds));
+    if(retryAfter!=null){
+      try{return HttpDate.parse(retryAfter);}catch(_){}
     }
+    return null;
+  }
+  static void _throttle(String reason,String? retryAfter,{bool backgroundLag=false}) {
+    final now=DateTime.now();
+    final serverUntil=_serverRetryUntil(retryAfter,now);
+    if(backgroundLag){
+      // Respect the maxlag Retry-After for further background requests.
+      // It is not a rate-limit on interactive requests (which omit maxlag).
+      var until=now.add(const Duration(seconds:30));
+      if(serverUntil!=null&&serverUntil.isAfter(until))until=serverUntil;
+      if(until.isAfter(_prefetchCooldown))_prefetchCooldown=until;
+      return;
+    }
+    // Real HTTP failures and explicit rate limits remain shared.
+    const delays=[5,15,30,60,120];
+    var until=now.add(Duration(seconds:delays[_throttleCount]));
     if(serverUntil!=null&&serverUntil.isAfter(until))until=serverUntil;
     if(until.isAfter(_cooldown))_cooldown=until;
     _lastServiceFailure=reason;
@@ -122,6 +143,7 @@ class GenreFanart {
     try {
       await previous;
       if(cooldownRemaining>Duration.zero)throw _GenreLookupFailure(_cooldownStatus);
+      if(!interactive&&prefetchCooldownRemaining>Duration.zero)throw _GenreLookupFailure(_prefetchCooldownStatus);
       final wait=_next.difference(DateTime.now());
       if(wait>Duration.zero)await Future<void>.delayed(wait);
       var reason='Network unavailable';
@@ -140,11 +162,14 @@ class GenreFanart {
       if(data['error'] is Map){
         final code=data['error']['code']?.toString()??'unknown';
         if(['maxlag','ratelimited','readonly'].contains(code)){
-          _throttle('$code ($action)',retryAfter);
+          _throttle('$code ($action)',retryAfter,backgroundLag:!interactive&&code=='maxlag');
           throw _GenreLookupFailure('Waiting for Wikidata ($code; $action)');
         }
         throw _GenreLookupFailure('Lookup failed: Wikidata API $code ($action)');
       }
+      // Any successful API response ends the consecutive service-failure
+      // streak, even if the artist has no supported genre.
+      _throttleCount=0;
       return data;
     }finally{done.complete();}
   }
@@ -260,7 +285,8 @@ class GenreFanart {
     // Unique exact musical identity. Ignore unrelated non-musician homonyms.
     // If more search pages exist, require a recording/release confirmation.
     if(candidates.length==1&&!hitIds.contains('incomplete')){
-      final existing=_artistPending[ak];
+      final artistLane=(interactive?'current:':'prefetch:')+ak;
+      final existing=_artistPending[artistLane];
       if(existing!=null){final result=await existing;if(result.genre.isNotEmpty)return result;}
       else{
         final e=candidates.first;
@@ -268,9 +294,9 @@ class GenreFanart {
           final labels=await _genres(e.value,interactive:interactive);
           return _remember(p,ak,e.key,labels,'artist');
         }();
-        _artistPending[ak]=future;
+        _artistPending[artistLane]=future;
         try{final result=await future;if(result.genre.isNotEmpty)return result;}
-        finally{_artistPending.remove(ak);}
+        finally{_artistPending.remove(artistLane);}
       }
     }
     // Disambiguate by verified performer QID, not title alone.
@@ -295,15 +321,19 @@ class GenreFanart {
   }
   static Future<GenreLookupResult> _lookup(String name,String title,String album,{bool force=false,bool interactive=true}) async{
     final key=_trackKey(name,title,album);
-    final pending=_pending[key];if(pending!=null)return pending;
+    // Share verified cache entries, not failure state or in-flight work,
+    // between the interactive and speculative lookup lanes.
+    final laneKey=(interactive?'current:':'prefetch:')+key;
+    final pending=_pending[laneKey];if(pending!=null)return pending;
     final future=()async{
       SharedPreferences? p;
       try{p=await SharedPreferences.getInstance();}catch(_){}
       final cached=_cached(p,key)??_cached(p,_artistKey(name));
       if(cached!=null)return cached;
       if(cooldownRemaining>Duration.zero)return GenreLookupResult('',_cooldownStatus);
-      if(!force&&(_retryAfter[key]?.isAfter(DateTime.now())??false)){
-        final failure=_failures[key];
+      if(!interactive&&prefetchCooldownRemaining>Duration.zero)return GenreLookupResult('',_prefetchCooldownStatus);
+      if(!force&&(_retryAfter[laneKey]?.isAfter(DateTime.now())??false)){
+        final failure=_failures[laneKey];
         if(failure?.retryable==true)return GenreLookupResult('','Waiting to retry Wikidata (previous: ${failure!.status})');
         return failure??const GenreLookupResult('','Waiting to retry Wikidata');
       }
@@ -313,15 +343,15 @@ class GenreFanart {
       catch(_){result=const GenreLookupResult('','Lookup failed: unexpected Wikidata error');}
       if(result.genre.isEmpty){
         if(_retryAfter.length>=300){final oldest=_retryAfter.keys.first;_retryAfter.remove(oldest);_failures.remove(oldest);}
-        final pause=cooldownRemaining;
-        _retryAfter[key]=DateTime.now().add(result.retryable
-            ? (pause>Duration.zero?pause:const Duration(seconds:30))
-            : const Duration(minutes:10));_failures[key]=result;
-      }else{_retryAfter.remove(key);_failures.remove(key);_throttleCount=0;}
+        final pause=interactive?cooldownRemaining:prefetchCooldownRemaining;
+        _retryAfter[laneKey]=DateTime.now().add(result.retryable
+            ? (pause>Duration.zero?pause:const Duration(seconds:5))
+            : const Duration(minutes:10));_failures[laneKey]=result;
+      }else{_retryAfter.remove(laneKey);_failures.remove(laneKey);_throttleCount=0;}
       return result;
     }();
-    _pending[key]=future;
-    try{return await future;}finally{_pending.remove(key);}
+    _pending[laneKey]=future;
+    try{return await future;}finally{_pending.remove(laneKey);}
   }
   static Future<GenreLookupResult> lookupDetailed(String title,String artist,String album,{bool force=false}) async{
     final name=artist.trim();
