@@ -267,3 +267,10 @@ Before release, audit all selection surfaces, saved preferences, automatic fallb
 **USER REPORT:** Head unit in Connect mode can pause and change tracks but cannot resume from Play; phone Play works. Prism looks like a repeating diagonal grid rather than the approved optical-refraction concept.
 
 **CHANGE:** Receiver sends explicit play/pause rather than an ambiguous toggle, with legacy toggle reception retained. Sender targets its original source-package media session, preferring matching raw track metadata, and issues explicit transport control or a targeted media key when the action is not advertised. Remote commands no longer fall through to the receiver's local session. Leave next/previous/seek, video, and connection discovery paths unchanged. This addresses plausible stale-state/session-selection problems; actual player behavior requires testing, and a successful method dispatch does not guarantee playback resumed. Replace Prism's repeating tessellation with independently moving, finite glass facets, spectral dispersion and moving refracted light beams. No new videos until approval. CI and device verification pending.
+
+
+## Dec 16 — Prism optical redesign after #1051 rejection
+
+**USER TEST:** #1051 Prism still looks like colored triangle outlines, not the original reference with asymmetric bright optical intersections, transparent faces and directional spectral dispersion. No visual approval.
+
+**CHANGE:** Replace the entire triangle-edge renderer with three moving optical focal points, broad filled translucent light fans, wavelength-separated beams originating at each focus, white-hot diffraction stars, and a dimmer secondary light. No repeating or closed outline geometry. Existing uniform layout, animation speed/palette controls, all other shaders, transport and video-fallback policy unchanged. Compiled and rendered three 960x540 still frames at times 0, 1.3 and 2.6 seconds using local Mesa OpenGL/EGL with FlutterFragCoord mapped to gl_FragCoord. Inspected first frame; actual Android rendering and visual approval pending. No new fallback videos rendered.
