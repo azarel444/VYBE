@@ -19,14 +19,15 @@ vec3 scene(vec2 uv,vec2 p,float t){
   c+=stars(p+vec2(t*.004,0),95.,.94)*vec3(.52,.65,.92)*.68;
   c+=stars(p*1.13+vec2(17.,t*.003),162.,.975)*uA*.27;
   for(int i=0;i<4;i++){
-    float j=float(i),x=p.x*(1.1+j*.13);
-    float edge=.10-j*.125+.16*sin(x*3.5+t*.19+j*1.7)
-      +.085*sin(x*7.-t*.27+j*2.3)+.04*cos(x*13.+t*.12);
-    float d=edge-p.y,height=.23+.11*sin(x*3.+j+t*.17);
-    float folds=.38+.62*pow(.5+.5*sin(x*52.+4.*sin(x*9.+t*.26+j)),1.8);
+    float j=float(i),x=p.x*(1.1+j*.13)-t*(.12+j*.025);
+    float sway=.075*sin(t*.92+j*1.9);
+    float edge=.10-j*.125+sway+.20*sin(x*3.5+t*.68+j*1.7)
+      +.105*sin(x*7.-t*.81+j*2.3)+.048*cos(x*13.+t*.48);
+    float d=edge-p.y,height=.25+.13*sin(x*3.+j+t*.61);
+    float folds=.38+.62*pow(.5+.5*sin(x*52.+4.*sin(x*9.+t*.86+j)),1.8);
     float curtain=smoothstep(-.025,.013,d)*exp(-max(d,0.)/max(height,.09));
     float rim=exp(-abs(d)*92.),upper=smoothstep(.03,.27,d);
-    float fade=.45+.55*noise2(vec2(x*3.+j*8.,t*.10+j));
+    float fade=.45+.55*noise2(vec2(x*3.+j*8.,t*.36+j));
     vec3 base=mix(uA,uC,.45+.36*sin(x*2.+j));
     c+=(mix(base,uB,upper)*curtain*folds*.63+base*rim*.94)*fade/(1.+j*.38);
     c+=uB*exp(-abs(d)*11.)*.035;

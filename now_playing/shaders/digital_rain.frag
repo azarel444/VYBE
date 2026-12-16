@@ -20,12 +20,13 @@ vec3 scene(vec2 uv,vec2 p,float t){
     float j=float(i),scale=32.+j*25.;
     float x=p.x*scale+j*17.13,id=floor(x),f=fract(x)-.5;
     float h=hash(vec2(id,j+3.));
-    float v=uv.y*(1.6+j*.25)-t*(.14+.23*h+j*.08);
+    // Sustained downward travel with separate layer velocities.
+    float v=uv.y*(1.6+j*.25)-t*(.32+.36*h+j*.15);
     float segment=fract(-v+hash(vec2(id,j+8.)));
-    float head=1.-smoothstep(0.,.023,segment),tail=exp(-segment*(4.+3.*h));
+    float head=1.-smoothstep(0.,.038,segment),tail=exp(-segment*(3.2+2.8*h));
     float d=fract(v*(18.+j*9.)),dash=smoothstep(.06,.23,d)*(1.-smoothstep(.69,.94,d));
     float width=.08+.065*h,line=exp(-sq(f/width)),halo=exp(-sq(f/(width*2.7)));
-    float flicker=.32+.68*hash(vec2(id,floor(v*(18.+j*9.))+j));
+    float flicker=.52+.48*hash(vec2(id,floor(v*(18.+j*9.))+j));
     vec3 tint=mix(uA,uB,h*.7);
     c+=(tint*line*dash*tail*flicker*.77+uC*line*head*1.22
        +tint*halo*(tail*.052+head*.17))*(1.-j*.20);

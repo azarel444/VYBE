@@ -17,20 +17,20 @@ float stars(vec2 p,float scale,float threshold){vec2 g=p*scale,id=floor(g),f=fra
 vec3 scene(vec2 uv,vec2 p,float t){
   float depth=uv.y;
   vec3 c=mix(vec3(.003,.009,.026),uB*.22,exp(-depth*4.5));
-  float surface=.13+.025*sin(p.x*6.+t*.36)+.018*sin(p.x*13.-t*.27);
+  float surface=.13+.042*sin(p.x*6.+t*1.05)+.026*sin(p.x*13.-t*.82);
   float sd=uv.y-surface;vec2 q=vec2(p.x*7.,sd*28.);
-  float wave=fbm(q+vec2(t*.12,t*.04)),crest=exp(-abs(wave-.5)*25.);
+  float wave=fbm(q+vec2(t*.75,t*.38)),crest=exp(-abs(wave-.5)*25.);
   c+=uA*crest*exp(-abs(sd)*18.)*.84+uC*crest*exp(-abs(sd)*37.)*.42;
   float waterline=smoothstep(-.01,.04,sd);
   for(int i=0;i<8;i++){
-    float j=float(i),origin=(j-3.5)*.20+.08*sin(t*.19+j*2.1);
-    float slope=.20*sin(j*2.7+t*.12),d=abs(p.x-origin-sd*slope);
+    float j=float(i),origin=(j-3.5)*.20+.17*sin(t*.72+j*2.1);
+    float slope=.34*sin(j*2.7+t*.48),d=abs(p.x-origin-sd*slope);
     float width=.026+max(sd,0.)*(.07+.019*j);
     float beam=exp(-pow(d/max(width,.01),1.7));
-    float flutter=.36+.64*sq(.5+.5*sin(p.x*17.+j+t*.42));
+    float flutter=.36+.64*sq(.5+.5*sin(p.x*17.+j+t*1.28));
     c+=mix(uA,uC,j/9.)*beam*waterline*exp(-max(sd,0.)*3.1)*flutter*.33;
   }
-  return c+stars(p+vec2(t*.008,-t*.014),67.,.91)*uA*.27;
+  return c+stars(p+vec2(t*.055,-t*.067),67.,.91)*uA*.27;
 }
 void main(){
   vec2 uv=FlutterFragCoord().xy/uSize;

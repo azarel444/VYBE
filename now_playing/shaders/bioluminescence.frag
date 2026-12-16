@@ -15,19 +15,20 @@ float fbm(vec2 p){float v=0.,a=.52;for(int i=0;i<5;i++){v+=noise2(p)*a;p=rot(.53
 float stars(vec2 p,float scale,float threshold){vec2 g=p*scale,id=floor(g),f=fract(g)-.5;float h=hash(id+13.);vec2 o=(vec2(hash(id+5.),hash(id+9.))-.5)*.72;float d=length(f-o);return step(threshold,h)*(exp(-d*d*190.)+.12*exp(-d*d*23.));}
 
 vec3 scene(vec2 uv,vec2 p,float t){
-  vec2 q=p+vec2(.10*sin(p.y*5.+t*.29),.08*cos(p.x*5.-t*.23));
+  // Transport the luminous current through a changing organic flow field.
+  vec2 q=p+vec2(.18*sin(p.y*5.+t*.86)-t*.11,.15*cos(p.x*5.-t*.79));
   float x=q.x;
   vec3 c=vec3(.002,.009,.023)+uB*.035*fbm(q*4.+t*.04);
   for(int i=0;i<9;i++){
     float j=float(i);
-    float line=.20*sin(x*3.8-t*.36)+.10*sin(x*8.5+t*.23+j*.35)
-      +.085*sin(x*13.-t*.16+j*.62)+(j-4.)*.022;
+    float line=.24*sin(x*3.8-t*1.05)+.12*sin(x*8.5+t*.83+j*.35)
+      +.095*sin(x*13.-t*.67+j*.62)+(j-4.)*.022;
     float d=abs(q.y-line),soft=exp(-d*(13.+j*.8)),fiber=exp(-d*(105.+j*7.));
-    float node=pow(.5+.5*sin(x*20.-t*1.7+j*1.9),4.);
+    float node=pow(.5+.5*sin(x*20.-t*4.6+j*1.9),4.);
     vec3 tint=mix(uB,uA,.5+.5*sin(x*2.+j*.4));
     c+=tint*(soft*.065+fiber*(.12+.48*node))+uC*fiber*node*.24;
   }
-  vec2 dust=q+vec2(t*.012,-t*.020);
+  vec2 dust=q+vec2(t*.085,-t*.11);
   return c+stars(dust,56.,.87)*uA*.60+stars(dust*1.16+vec2(5.,9.),115.,.95)*uB*.5;
 }
 void main(){

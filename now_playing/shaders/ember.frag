@@ -15,8 +15,10 @@ float fbm(vec2 p){float v=0.,a=.52;for(int i=0;i<5;i++){v+=noise2(p)*a;p=rot(.53
 float stars(vec2 p,float scale,float threshold){vec2 g=p*scale,id=floor(g),f=fract(g)-.5;float h=hash(id+13.);vec2 o=(vec2(hash(id+5.),hash(id+9.))-.5)*.72;float d=length(f-o);return step(threshold,h)*(exp(-d*d*190.)+.12*exp(-d*d*23.));}
 
 vec3 scene(vec2 uv,vec2 p,float t){
-  vec2 q=p*3.7+vec2(.32*sin(t*.11),t*.18);
-  vec2 w=vec2(fbm(q+vec2(3.7,2.)),fbm(q+vec2(9.,7.)));
+  // Buoyant smoke and hot filaments rise independently of sparks.
+  vec2 q=p*3.7+vec2(.42*sin(t*.58),t*.92);
+  q.x+=.32*sin(q.y*1.8+t*.74);
+  vec2 w=vec2(fbm(q+vec2(3.7+t*.19,2.)),fbm(q+vec2(9.,7.+t*.24)));
   float smoke=fbm(q+(w-.5)*2.2),lower=smoothstep(.26,1.,uv.y);
   float heat=smoothstep(.40,.76,smoke)*lower;
   float curl=exp(-abs(smoke-.53)*32.)*sq(lower);
@@ -24,8 +26,8 @@ vec3 scene(vec2 uv,vec2 p,float t){
   c+=uB*heat*.85+uA*curl*.64+uC*pow(curl,3.)*.38;
   for(int i=0;i<3;i++){
     float j=float(i),scale=19.+j*19.;
-    vec2 g=p*scale+vec2(0.,t*(2.2+j*1.9));
-    g.x+=.42*sin(g.y*.16+j+t*.6);
+    vec2 g=p*scale+vec2(0.,t*(4.8+j*2.4));
+    g.x+=.72*sin(g.y*.16+j+t*1.15);
     vec2 id=floor(g),f=fract(g)-.5;
     vec2 v=f-(vec2(hash(id+j+3.),hash(id+j+9.))-.5)*.75;
     v.y*=.48+j*.13;float d=dot(v,v);

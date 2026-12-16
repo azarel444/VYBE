@@ -253,3 +253,10 @@ Before release, audit all selection surfaces, saved preferences, automatic fallb
 **USER DIRECTION:** Implement all ten planned scenes before expanding genre artwork; user wants to see them running in VYBE. Do not render any new fallback videos until all ten have been approved.
 
 **IMPLEMENTATION:** Add Liquid Chrome, Aurora, Deep Space, Electric Storm, Prism, Ember, Hyperspace, Bioluminescence, Ocean Abyss and Digital Rain as original procedural shaders (stable IDs 20–29), registered in the existing animated scene picker, profile settings and shared renderer. Preserve the five existing shader/video scenes, their IDs, signing and decoder. New scenes are live only, with existing adaptive resolution, motion and palette controls; no new video files or changes to the existing CI render matrix. Initial visual design and runtime performance remain subject to user approval and device tests. Build includes the previous MVP FX correction.
+
+
+## Dec 16 — New scene movement refinement
+
+**USER TEST (#1049):** Most of the ten new backgrounds appear almost static. Visual approval not granted; no new video fallbacks may be generated.
+
+**SOURCE FINDING / CHANGE:** All ten shaders consume the existing live scene clock, but several initial spatial motion rates are extremely slow at the default 65% speed. Increase and differentiate motion inside the ten new shaders: advect chrome folds, sweep and deform aurora curtains, transport nebula clouds with star parallax, move storm clouds and deform lightning branches with restrained illumination, continuously rotate and translate prism facets, lift smoke and sparks, accelerate hyperspace travel, transport luminous currents and particles, sway underwater rays and caustics, and strengthen downward rain travel. Keep existing shader clock, speed slider, palettes, quality governor, five approved backgrounds and their video fallbacks unchanged. Do not render new videos. Build/visual validation pending; exact on-device cause of the near-static appearance has not been verified.

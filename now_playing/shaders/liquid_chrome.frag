@@ -21,14 +21,18 @@ float metalHeight(vec2 p,float t){
     +.16*sin(q.x*10.3+q.y*7.2+t*.29)+.07*cos(q.y*19.-q.x*9.-t*.51);
 }
 vec3 scene(vec2 uv,vec2 p,float t){
-  vec2 q=p*1.15;float e=.004;
+  // Advect the entire metal surface through rolling folds, not just reflections.
+  vec2 q=p*1.15+vec2(t*.16,-t*.095);
+  q+=vec2(.16*sin(p.y*4.5-t*.75),.12*cos(p.x*3.8+t*.61));
+  t*=1.8;
+  float e=.004;
   float a=metalHeight(q+vec2(e,0),t)-metalHeight(q-vec2(e,0),t);
   float b=metalHeight(q+vec2(0,e),t)-metalHeight(q-vec2(0,e),t);
   vec3 n=normalize(vec3(-a/(2.*e)*.33,-b/(2.*e)*.33,1.));
   vec3 r=reflect(vec3(0,0,-1),n);
   float f=dot(r,normalize(vec3(.4,-.65,.7)));
   float g=dot(r,normalize(vec3(-.65,.35,.5)));
-  float stripe=sin(r.x*5.5+r.y*3.8+.8*r.z);
+  float stripe=sin(r.x*5.5+r.y*3.8+.8*r.z+.32*sin(t*.51));
   float soft=pow(max(0.,stripe),3.);
   float rim=pow(max(0.,stripe),32.);
   float spec=pow(max(0.,f),28.)+pow(max(0.,g),22.);
