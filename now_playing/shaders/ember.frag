@@ -6,42 +6,43 @@ uniform vec3 uB;
 uniform vec3 uC;
 uniform float uBass;
 out vec4 fragColor;
-const float PI=3.14159265359;
-float sq(float x){return x*x;}
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
-float noise2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
-mat2 rot(float a){float s=sin(a),c=cos(a);return mat2(c,s,-s,c);}
-float fbm(vec2 p){float v=0.,a=.52;for(int i=0;i<5;i++){v+=noise2(p)*a;p=rot(.53)*p*2.03+vec2(7.2,3.6);a*=.49;}return v;}
-float stars(vec2 p,float scale,float threshold){vec2 g=p*scale,id=floor(g),f=fract(g)-.5;float h=hash(id+13.);vec2 o=(vec2(hash(id+5.),hash(id+9.))-.5)*.72;float d=length(f-o);return step(threshold,h)*(exp(-d*d*190.)+.12*exp(-d*d*23.));}
-
-vec3 scene(vec2 uv,vec2 p,float t){
-  // Buoyant smoke and hot filaments rise independently of sparks.
-  vec2 q=p*3.7+vec2(.42*sin(t*.58),t*.92);
-  q.x+=.32*sin(q.y*1.8+t*.74);
-  vec2 w=vec2(fbm(q+vec2(3.7+t*.19,2.)),fbm(q+vec2(9.,7.+t*.24)));
-  float smoke=fbm(q+(w-.5)*2.2),lower=smoothstep(.26,1.,uv.y);
-  float heat=smoothstep(.40,.76,smoke)*lower;
-  float curl=exp(-abs(smoke-.53)*32.)*sq(lower);
-  vec3 c=vec3(.008,.005,.009)+vec3(.085,.068,.071)*smoothstep(.22,.76,smoke);
-  c+=uB*heat*.85+uA*curl*.64+uC*pow(curl,3.)*.38;
-  for(int i=0;i<3;i++){
-    float j=float(i),scale=19.+j*19.;
-    vec2 g=p*scale+vec2(0.,t*(4.8+j*2.4));
-    g.x+=.72*sin(g.y*.16+j+t*1.15);
-    vec2 id=floor(g),f=fract(g)-.5;
-    vec2 v=f-(vec2(hash(id+j+3.),hash(id+j+9.))-.5)*.75;
-    v.y*=.48+j*.13;float d=dot(v,v);
-    float spark=exp(-d*(145.+j*35.))+.16*exp(-d*28.);
-    float alive=step(.87-j*.035,hash(id+19.))*sq(.5+.5*sin(hash(id+4.)*19.+t*.9));
-    c+=mix(uA,uC,j*.30)*spark*alive*(1.2-j*.2);
-  }return c;
+// Ember: ground-level radiant heat, upward ballistic cinders,
+// individual glowing tails and drifting ash. No nebula or cloud contours.
+vec3 sparks(vec2 p,float t,float layer){
+  float scale=12.+layer*11.;
+  // Continuous upward advection; staggered trajectories and curved wind.
+  vec2 g=vec2(p.x*scale,p.y*scale+t*(2.7+layer*1.55));
+  g.x+=.60*sin(g.y*.47+t*.72+layer*3.)+.25*sin(g.y*.91-t*.37);
+  vec2 id=floor(g), f=fract(g)-.5;
+  float h=hash(id+vec2(9.,layer*17.));
+  vec2 o=(vec2(hash(id+3.),hash(id+7.))-.5)*.56;
+  vec2 d=f-o;
+  float flicker=.55+.45*sin(t*(2.1+hash(id+15.)*4.)+h*43.);
+  float head=exp(-dot(d,d)*160.);
+  float tail=exp(-d.x*d.x*230.)*exp(-max(d.y,0.)*10.)*smoothstep(-.035,.025,d.y)*(1.-smoothstep(.23,.39,d.y));
+  float halo=exp(-dot(d,d)*24.)*.18;
+  float alive=step(.80+layer*.025,h);
+  vec3 tint=mix(uA,uC,hash(id+18.)*.65);
+  float brightness=(1.35-layer*.24)*flicker;
+  return (tint*(head+tail*.58+halo)+mix(tint,vec3(1.),.72)*head*.55)*alive*brightness;
 }
 void main(){
-  vec2 uv=FlutterFragCoord().xy/uSize;
-  vec2 p=vec2((uv.x-.5)*uSize.x/uSize.y,uv.y-.5);
-  vec3 col=scene(uv,p,uTime);
-  float vignette=1.-.25*smoothstep(.28,.73,length((uv-.5)*vec2(1.,.83)));
-  col=max(col,vec3(0.))*vignette*(1.+.16*clamp(uBass,0.,1.));
-  col=1.-exp(-col*1.35);
-  fragColor=vec4(pow(clamp(col,0.,1.),vec3(.94)),1.);
+  vec2 uv=FlutterFragCoord().xy/max(uSize,vec2(1.));
+  vec2 p=(uv-.5)*vec2(uSize.x/max(uSize.y,1.),1.);
+  float t=uTime;
+  float ground=exp(-(1.-uv.y)*9.);
+  float heat=.72+.15*sin(t*1.4+p.x*6.)+.13*sin(t*2.2-p.x*13.);
+  vec3 c=vec3(.007,.005,.009)+mix(uB,uA,.55)*ground*heat*.46;
+  // Warm diffuse heat at the base only; upper field stays clear and dark.
+  c+=uB*exp(-(1.-uv.y)*19.)*(.18+.12*sin(p.x*18.+t*1.1));
+  vec2 warped=p;
+  warped.x+=.008*sin(p.y*29.+t*3.1)*ground;
+  float density=.20+.80*smoothstep(.02,.64,uv.y);
+  c+=(sparks(warped,t,0.)+sparks(warped,t,1.)+sparks(warped,t,2.))*density;
+  vec2 ash=vec2(p.x*39.+.34*sin(t*.67+p.y*13.),p.y*39.+t*2.4);
+  vec2 id=floor(ash), d=fract(ash)-.5;
+  c+=vec3(.28,.26,.25)*step(.91,hash(id+39.))*exp(-dot(d,d)*55.)*.40;
+  c*=1.+.18*clamp(uBass,0.,1.);
+  fragColor=vec4(1.-exp(-max(c,vec3(0.))*1.45),1.);
 }
