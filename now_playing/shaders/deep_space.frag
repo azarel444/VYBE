@@ -6,55 +6,66 @@ uniform vec3 uB;
 uniform vec3 uC;
 uniform float uBass;
 out vec4 fragColor;
+
+// A flight through a luminous stellar nursery. Clouds occupy several
+// independently moving depth layers; stars are accents, not the animation.
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
-// Deep Space: spiral galaxy, distant star clusters, perspective star travel.
-// No glowing cloud contours. Three independently advancing depth planes.
-mat2 rot(float a){float s=sin(a),c=cos(a);return mat2(c,s,-s,c);}
-vec3 starPlane(vec2 p,float t,float layer){
-  float phase=fract(t*(.058+layer*.017)+layer*.333333);
-  float depth=mix(1.45,.24,phase);
-  vec2 g=p*44.*depth+vec2(layer*83.7,layer*31.9);
-  vec2 id=floor(g), f=fract(g)-.5;
-  float h=hash(id+19.);
-  vec2 o=(vec2(hash(id+5.),hash(id+9.))-.5)*.68;
-  vec2 d=f-o;
-  float r=length(d);
-  float presence=step(.87,h);
-  float fade=smoothstep(0.,.14,phase)*(1.-smoothstep(.82,1.,phase));
-  float size=mix(.045,.115,hash(id+4.));
-  float core=1.-smoothstep(size*.25,size,r);
-  float halo=exp(-r*r*55.)*.13;
-  vec3 tint=mix(vec3(.78,.85,1.),mix(uA,uC,hash(id+27.)),.28);
-  return tint*(core+halo)*presence*fade*(.52+phase*.95);
+float noise2(vec2 p){
+  vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);
 }
-vec3 galaxy(vec2 p,float t){
-  // Broad inclined galactic disk, stellar arms and luminous nucleus.
-  vec2 q=rot(-.34)*(p-vec2(.12,-.10));
-  q.y*=2.65;
-  float r=length(q), a=atan(q.y,q.x+.00001);
-  float arms=.5+.5*cos(2.*a-8.5*log(1.+r*5.)+t*.10);
-  float arm=pow(arms,4.)*exp(-r*3.8)*smoothstep(.025,.13,r);
-  float disk=exp(-r*6.5);
-  vec2 g=q*170.; vec2 id=floor(g);
-  vec2 f=fract(g)-.5;
-  float grain=step(.70,hash(id))*exp(-dot(f,f)*44.);
-  float dust=1.-.30*pow(.5+.5*cos(2.*a-8.5*log(1.+r*5.)+1.1+t*.10),5.);
-  vec3 tint=mix(uB,uA,smoothstep(.04,.48,r));
-  vec3 c=tint*(arm*.75+disk*.17)*dust;
-  c+=mix(uC,vec3(1.),.65)*exp(-r*r*175.)*.58;
-  c+=mix(tint,vec3(.9,.91,1.),.55)*grain*(arm*2.4+disk*.58);
-  return c;
+mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,s,-s,c);}
+float fbm(vec2 p){
+  float v=0.,a=.52;
+  for(int i=0;i<4;i++){v+=a*noise2(p);p=rot(.46)*p*2.09+vec2(7.1,3.3);a*=.49;}
+  return v;
+}
+vec3 hue(vec3 color,vec3 neutral,float strength){return mix(neutral,color,strength);}
+vec3 starfield(vec2 p,float t,float scale,float speed,float seed,float brightness){
+  vec2 g=(p+vec2(t*speed,-t*speed*.37))*scale+seed;
+  vec2 id=floor(g),f=fract(g)-.5;
+  float h=hash(id+seed),present=step(.925,h);
+  vec2 d=f-(vec2(hash(id+4.),hash(id+13.))-.5)*.65;
+  float r=dot(d,d);
+  float core=exp(-r*mix(85.,310.,hash(id+9.)));
+  float halo=exp(-r*21.)*.12;
+  float twinkle=.75+.25*sin(t*.89+h*54.);
+  vec3 tint=mix(vec3(.82,.90,1.),uC,hash(id+31.)*.42);
+  return tint*(core+halo)*present*twinkle*brightness;
 }
 void main(){
   vec2 uv=FlutterFragCoord().xy/max(uSize,vec2(1.));
-  vec2 p=(uv-.5)*vec2(uSize.x/max(uSize.y,1.),1.);
+  float aspect=uSize.x/max(uSize.y,1.);
+  vec2 p=(uv-.5)*vec2(aspect,1.);
   float t=uTime;
-  vec3 c=vec3(.003,.004,.011);
-  vec2 drift=vec2(.025*sin(t*.19),.018*cos(t*.16));
-  c+=galaxy(p+drift,t);
-  c+=starPlane(p+drift,t,0.);
-  c+=starPlane(p+drift,t,1.);
-  c+=starPlane(p+drift,t,2.);
-  c*=1.+.10*clamp(uBass,0.,1.);
-  fragColor=vec4(1.-exp(-max(c,vec3(0.))*1.3),1.);
+  // Slow camera translation through a large diagonal nebula. The nearer
+  // structures move faster and rotate around the view, independently.
+  vec2 far=rot(.18*sin(t*.14))*p*2.5+vec2(-t*.085,t*.042);
+  vec2 mid=rot(-.20-.17*sin(t*.18))*p*3.5+vec2(-t*.16,t*.072);
+  vec2 near=rot(.13*cos(t*.23))*p*4.8+vec2(-t*.23,t*.12);
+  float lane=exp(-pow((p.y+.37*p.x+.13*sin(p.x*3.-t*.23))/.47,2.));
+  float farD=fbm(far);
+  vec2 warp=vec2(fbm(mid*.89+vec2(4.3,2.)),fbm(mid*.89+vec2(11.6,7.)));
+  vec2 q=mid+(warp-.5)*2.8;
+  float gas=fbm(q),detail=fbm(q*2.5+vec2(8.,2.));
+  float dust=fbm(near+vec2(1.2,6.));
+  // Diffuse emissive gas, soft absorption and granular knots instead of
+  // luminous contour lines. Neutral highlights hold up with dark album colors.
+  float outer=smoothstep(.27,.66,farD)*(.42+.58*lane);
+  float body=smoothstep(.24,.71,gas+detail*.12)*lane;
+  float absorption=1.-.72*smoothstep(.43,.72,dust);
+  float knots=pow(smoothstep(.39,.79,gas*.72+detail*.43),2.7)*lane;
+  float pockets=exp(-dot(p-vec2(.25,-.09),p-vec2(.25,-.09))*4.2);
+  vec3 dark=hue(uB,vec3(.026,.035,.085),.65);
+  vec3 gasColor=mix(hue(uA,vec3(.16,.24,.38),.76),hue(uB,vec3(.16,.10,.30),.76),smoothstep(.25,.72,warp.x));
+  vec3 c=vec3(.006,.007,.019)+dark*outer*.20;
+  c+=gasColor*body*absorption*.78;
+  c+=hue(uC,vec3(.65,.75,.91),.62)*knots*(.74+.40*pockets)*absorption;
+  c+=mix(uC,vec3(.94,.91,.86),.62)*pow(knots,2.5)*.8;
+  c+=starfield(far*.37,t,58.,.003,17.,.60)*(1.-body*.60);
+  c+=starfield(p,t,88.,.021,42.,.85)*(1.-body*.22);
+  c+=starfield(p,t,26.,.054,81.,1.1);
+  c*=1.+.11*clamp(uBass,0.,1.);
+  c*=1.-.20*smoothstep(.30,.83,length(uv-.5));
+  fragColor=vec4(1.-exp(-max(c,vec3(0.))*1.36),1.);
 }
