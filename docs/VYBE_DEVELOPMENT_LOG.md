@@ -246,3 +246,10 @@ Before release, audit all selection surfaces, saved preferences, automatic fallb
 **USER REPORT:** FX do not render in MVP with album, fanart, genre art or animated fallback backgrounds; artwork-centered emitters must originate from album art.
 
 **SOURCE FINDING / CHANGE:** Root shared FX deliberately excluded MVP, and MVP owns a separate backdrop stack above the root. Reuse the shared shader, Canvas and particle FX within MVP's actual fallback stack only (including startup artwork), retain its independent VHS overlay and existing video playback/fades/transport, and add a visible-sleeve rectangle anchor for GPU and Canvas emitters in both orientations. Reuse localized Cover Bloom behind the sleeve, separate from MVP's existing halo. A verified video, even paused, retains the existing no-background-FX behavior. Preserve existing adaptive quality and standby rules. No unrelated feature changes. CI and physical verification pending.
+
+
+## Dec 15 — Ten new animated backgrounds, live approval only
+
+**USER DIRECTION:** Implement all ten planned scenes before expanding genre artwork; user wants to see them running in VYBE. Do not render any new fallback videos until all ten have been approved.
+
+**IMPLEMENTATION:** Add Liquid Chrome, Aurora, Deep Space, Electric Storm, Prism, Ember, Hyperspace, Bioluminescence, Ocean Abyss and Digital Rain as original procedural shaders (stable IDs 20–29), registered in the existing animated scene picker, profile settings and shared renderer. Preserve the five existing shader/video scenes, their IDs, signing and decoder. New scenes are live only, with existing adaptive resolution, motion and palette controls; no new video files or changes to the existing CI render matrix. Initial visual design and runtime performance remain subject to user approval and device tests. Build includes the previous MVP FX correction.

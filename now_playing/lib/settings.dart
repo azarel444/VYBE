@@ -150,9 +150,22 @@ class AppSettings extends ChangeNotifier {
   bool animationUseAlbumColors = false; // false: scene default, true: artwork palette
   // Stable stored IDs: the retired Rave scene (18) stays unused so removing
   // it does not renumber existing users' saved animated backgrounds.
-  static const premiumSceneIds = <int>[14, 15, 16, 17, 19];
+  static const premiumSceneIds = <int>[14, 15, 16, 17, 19,
+    20, 21, 22, 23, 24, 25, 26, 27, 28, 29];
+  // Only the five original scenes currently have approved video assets.
+  static const premiumVideoSceneIds = <int>[14, 15, 16, 17, 19];
   static const premiumSceneNames = <String>[
     'Golden Hour', 'Neon Ribbons', 'Club Stage', 'Lightstorm', 'Neon Club',
+    'Liquid Chrome',
+    'Aurora',
+    'Deep Space',
+    'Electric Storm',
+    'Prism',
+    'Ember',
+    'Hyperspace',
+    'Bioluminescence',
+    'Ocean Abyss',
+    'Digital Rain',
   ];
   int cinematicPalette = 15;
   double cinematicDarkness = 0.0;
@@ -436,7 +449,7 @@ class AppSettings extends ChangeNotifier {
     layoutSwap = flag('layoutSwap', false);
     cinematicFallback = integer('cinematicFallback', 1, 0, 2);
     animationUseAlbumColors = flag('animationUseAlbumColors', false);
-    cinematicPalette = integer('cinematicPalette', 15, 14, 19);
+    cinematicPalette = integer('cinematicPalette', 15, 14, premiumSceneIds.last);
     if (cinematicPalette == 18) cinematicPalette = 16;
     if (!premiumSceneIds.contains(cinematicPalette)) cinematicPalette = 15;
     cinematicDarkness = number('cinematicDarkness', 0.0, 0.0, 1.0);
@@ -703,7 +716,7 @@ class AppSettings extends ChangeNotifier {
         .clamp(0.0, 2.0).toDouble();
     artistLogoBeat = p.getBool('artistLogoBeat') ?? true;
     animationUseAlbumColors = p.getBool('animationUseAlbumColors') ?? false;
-    cinematicPalette = _int(p, 'cinematicPalette', 15, 1, 19);
+    cinematicPalette = _int(p, 'cinematicPalette', 15, 1, premiumSceneIds.last);
     // Users who previously selected Rave land on Club Stage rather than
     // silently showing an unrelated scene or retaining a hidden option.
     if (cinematicPalette == 18) cinematicPalette = 16;

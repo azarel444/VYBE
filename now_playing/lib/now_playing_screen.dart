@@ -2188,6 +2188,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       'shaders/club_stage.frag',
       'shaders/lightstorm.frag',
       'shaders/neon_club.frag',
+      'shaders/liquid_chrome.frag',
+      'shaders/aurora.frag',
+      'shaders/deep_space.frag',
+      'shaders/electric_storm.frag',
+      'shaders/prism.frag',
+      'shaders/ember.frag',
+      'shaders/hyperspace.frag',
+      'shaders/bioluminescence.frag',
+      'shaders/ocean_abyss.frag',
+      'shaders/digital_rain.frag',
     ];
     final selected = AppSettings.premiumSceneIds.indexOf(settings.cinematicPalette);
     final sceneIndex = selected < 0 ? 2 : selected;
@@ -2198,13 +2208,26 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       ArtPalette(Color(0xFF00AFFF), Color(0xFFFF2B70), Color(0xFF83E9FF)),
       ArtPalette(Color(0xFF436BFF), Color(0xFFFF214F), Color(0xFFAD4CFF)),
       ArtPalette(Color(0xFFFFB836), Color(0xFFE843EE), Color(0xFF18DEFF)),
+      ArtPalette(Color(0xFFE6F1FF), Color(0xFF6D8CAC), Color(0xFF26394E)),
+      ArtPalette(Color(0xFF22F6A0), Color(0xFF8955F6), Color(0xFF39B9FF)),
+      ArtPalette(Color(0xFFFF3DA7), Color(0xFF3766FF), Color(0xFF9A4DFF)),
+      ArtPalette(Color(0xFF80C5FF), Color(0xFF3858DB), Color(0xFFD7E8FF)),
+      ArtPalette(Color(0xFF45CFFF), Color(0xFFB768FF), Color(0xFFFFB34C)),
+      ArtPalette(Color(0xFFFF7926), Color(0xFFD23416), Color(0xFFFFD07A)),
+      ArtPalette(Color(0xFF39BFFF), Color(0xFF3845FF), Color(0xFFA664FF)),
+      ArtPalette(Color(0xFF00E7C6), Color(0xFF247BFF), Color(0xFF8CEFFF)),
+      ArtPalette(Color(0xFF35DFFF), Color(0xFF126EB9), Color(0xFF9CF5FF)),
+      ArtPalette(Color(0xFF21F5A0), Color(0xFF008F9B), Color(0xFF8CFFE6)),
     ];
     // Use the decoded artwork's palette, regardless of the UI accent palette.
     // Hold the last successful colors briefly across MediaSession track swaps.
     final albumPalette = model.art?.palette ?? _lastArtPalette ?? ArtPalette.fallback;
     final shader = sceneAssets[sceneIndex];
     final scene = shader.split('/').last.replaceAll('.frag', '');
-    final canUseVideo = !widget.driveHost;
+    // New scenes are live-only until their visual design is approved.
+    // Never ask the decoder for an asset that has not been generated.
+    final canUseVideo = !widget.driveHost &&
+        AppSettings.premiumVideoSceneIds.contains(AppSettings.premiumSceneIds[sceneIndex]);
     final preferVideo = canUseVideo && (_headUnitControls || settings.headUnitDevice ||
         settings.performance || settings.fxPerformanceMode == 1 ||
         _sceneVideoFallbacks.containsKey(scene));

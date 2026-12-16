@@ -247,6 +247,16 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
         programAssetUsesBass: const [
           'shaders/club_stage.frag', 'shaders/lightstorm.frag',
           'shaders/rave.frag', 'shaders/neon_club.frag',
+          'shaders/liquid_chrome.frag',
+          'shaders/aurora.frag',
+          'shaders/deep_space.frag',
+          'shaders/electric_storm.frag',
+          'shaders/prism.frag',
+          'shaders/ember.frag',
+          'shaders/hyperspace.frag',
+          'shaders/bioluminescence.frag',
+          'shaders/ocean_abyss.frag',
+          'shaders/digital_rain.frag',
         ].contains(widget.shaderAsset),
       );
 
