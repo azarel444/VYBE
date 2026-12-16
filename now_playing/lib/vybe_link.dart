@@ -104,7 +104,7 @@ class VybeLink extends ChangeNotifier {
     final socket = _socket;
     if (!enabled || role != 'receiver' || socket == null ||
         _model?.isLinkReceiver != true ||
-        !const ['playPause','next','previous','seekTo'].contains(method)) return false;
+        !const ['play','pause','playPause','next','previous','seekTo'].contains(method)) return false;
     try {
       socket.writeln(jsonEncode({'v': 2, 'kind': 'playback_control', 'method': method, 'args': args}));
       return true;
@@ -113,7 +113,7 @@ class VybeLink extends ChangeNotifier {
   void _receivePlaybackControl(Map data) {
     if (!enabled || role != 'sender' || !_senderReceiverIdentityVerified) return;
     final method = data['method'];
-    if (method is! String || !const ['playPause','next','previous','seekTo'].contains(method)) return;
+    if (method is! String || !const ['play','pause','playPause','next','previous','seekTo'].contains(method)) return;
     final args = data['args'];
     if (method == 'seekTo' && (args is! int || args < 0 || args > 86400000)) return;
     final model = _model;

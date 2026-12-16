@@ -894,6 +894,13 @@ open class MainActivity : FlutterActivity() {
                         c.transportControls.pause() else c?.transportControls?.play()
                     result.success(null)
                 }
+                "linkPlaybackState" -> {
+                    result.success(linkPlaybackState(
+                        call.argument<String>("action") ?: "",
+                        call.argument<String>("sourcePackage") ?: "",
+                        call.argument<String>("title") ?: "",
+                        call.argument<String>("artist") ?: ""))
+                }
                 "next" -> { controller?.transportControls?.skipToNext(); result.success(null) }
                 "previous" -> { controller?.transportControls?.skipToPrevious(); result.success(null) }
                 "refresh" -> { refresh(); result.success(null) }
@@ -1304,6 +1311,53 @@ open class MainActivity : FlutterActivity() {
      * starts producing audio. Never dispatch global media keys: they can
      * pause the iframe or an entirely unrelated music player.
      */
+    // Explicit, idempotent remote playback command. Prefer the exact
+    // sender-side music session even if Android reordered paused sessions.
+    private fun linkPlaybackState(action: String, sourcePackage: String, title: String, artist: String): Map<String, Any?> {
+        if (action != "play" && action != "pause")
+            return mapOf("sent" to false, "reason" to "Unknown playback action")
+        if (!hasAccess() || sourcePackage.isBlank() || sourcePackage == packageName)
+            return mapOf("sent" to false, "reason" to "No original music source")
+        return try {
+            val mgr = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+            val component = ComponentName(this, MediaListenerService::class.java)
+            val matches = mgr.getActiveSessions(component).filter { it.packageName == sourcePackage }
+            fun matchesTrack(c: MediaController): Boolean {
+                val md = c.metadata ?: return false
+                return title.isNotBlank() &&
+                    title.equals(md.getString(MediaMetadata.METADATA_KEY_TITLE), ignoreCase = true) &&
+                    (artist.isBlank() || artist.equals(md.getString(MediaMetadata.METADATA_KEY_ARTIST), ignoreCase = true))
+            }
+            val target = matches.firstOrNull { matchesTrack(it) }
+                ?: matches.firstOrNull { it.sessionToken == controller?.sessionToken }
+                ?: matches.singleOrNull()
+                ?: return mapOf("sent" to false, "reason" to "Original music session unavailable", "package" to sourcePackage)
+            val state = target.playbackState
+            val wantsPlay = action == "play"
+            val already = if (wantsPlay) state?.state == PlaybackState.STATE_PLAYING
+                else state?.state == PlaybackState.STATE_PAUSED
+            if (already) return mapOf("sent" to false, "already" to true, "package" to sourcePackage)
+            val required = if (wantsPlay) PlaybackState.ACTION_PLAY else PlaybackState.ACTION_PAUSE
+            val actions = state?.actions ?: 0L
+            // Some players advertise only a combined media-button action.
+            // Deliver an explicit media key to THIS session, never a global key.
+            val key = if (wantsPlay) android.view.KeyEvent.KEYCODE_MEDIA_PLAY else android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
+            fun mediaKey(): Boolean {
+                val down = target.dispatchMediaButtonEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, key))
+                target.dispatchMediaButtonEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, key))
+                return down
+            }
+            val usedKey = actions and required == 0L && mediaKey()
+            if (!usedKey) {
+                if (wantsPlay) target.transportControls.play() else target.transportControls.pause()
+            }
+            android.util.Log.i("VYBE", "Connect $action target=$sourcePackage state=${state?.state} actions=$actions key=$usedKey")
+            mapOf("sent" to true, "package" to sourcePackage, "action" to action, "mediaKey" to usedKey, "priorState" to state?.state)
+        } catch (error: Exception) {
+            mapOf("sent" to false, "reason" to (error.message ?: "Media session control failed"))
+        }
+    }
+
     private fun musicVideoSession(target: String): MediaController? {
         if (target.isBlank() || target == packageName || !hasAccess()) return null
         return try {

@@ -2498,12 +2498,28 @@ class NowPlayingModel extends ChangeNotifier {
 
   bool Function(String method, dynamic args)? linkTransport;
   Future<void> _transport(String method, [dynamic args]) async {
-    if (_linkReceiverActive && linkTransport?.call(method, args) == true) return;
+    if (_linkReceiverActive) {
+      // Never fall through to the head unit's local Bluetooth/media session.
+      final remoteMethod = method == 'playPause' ? (playing ? 'pause' : 'play') : method;
+      linkTransport?.call(remoteMethod, args);
+      return;
+    }
     await _call(method, args);
   }
   Future<void> applyRemoteTransport(String method, dynamic args) async {
     if (_linkReceiverActive) return;
-    if (const ['playPause','next','previous','seekTo'].contains(method)) {
+    if (method == 'play' || method == 'pause' || method == 'playPause') {
+      final desired = method == 'playPause' ? (playing ? 'pause' : 'play') : method;
+      final result = await _control.invokeMethod<dynamic>('linkPlaybackState', {
+        'action': desired,
+        'sourcePackage': _sessionPlayerPackage,
+        'title': sourceTrackTitle,
+        'artist': sourceTrackArtist,
+      });
+      debugPrint('VYBE Connect $desired: $result');
+      return;
+    }
+    if (const ['next','previous','seekTo'].contains(method)) {
       await _control.invokeMethod('refreshTransportController');
       await _call(method, args);
     }
