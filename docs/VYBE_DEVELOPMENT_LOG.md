@@ -239,3 +239,10 @@ Before release, audit all selection surfaces, saved preferences, automatic fallb
 **RELEASE DIRECTION:** User proposes deferring VYBE Setter (integrated local library scanner and bulk fanart/clearlogo acquisition) until after initial VYBE release, alongside the earlier proposal to defer AmbiSync. Treat these as post-launch feature updates rather than initial-release blockers. Preserve existing work; do not delete working code or interfere with the standard artwork pipeline. If deferred features are present in initial-release builds, gate their public entry points and omit them from initial-release onboarding and advertised available features. Recommended: include both in existing Pro entitlement when released; update order and timing not finalized. AmbiSync remains Beta when introduced. Focus initial-release work on visual polish, remaining artwork, onboarding, regression tests, entitlement and distribution. Pro pricing is under reconsideration; do not treat original $9.99 as finalized.
 
 **STATUS:** Roadmap documentation only; no runtime changes or APK build.
+
+
+## Dec 15 — MVP fallback FX restoration
+
+**USER REPORT:** FX do not render in MVP with album, fanart, genre art or animated fallback backgrounds; artwork-centered emitters must originate from album art.
+
+**SOURCE FINDING / CHANGE:** Root shared FX deliberately excluded MVP, and MVP owns a separate backdrop stack above the root. Reuse the shared shader, Canvas and particle FX within MVP's actual fallback stack only (including startup artwork), retain its independent VHS overlay and existing video playback/fades/transport, and add a visible-sleeve rectangle anchor for GPU and Canvas emitters in both orientations. Reuse localized Cover Bloom behind the sleeve, separate from MVP's existing halo. A verified video, even paused, retains the existing no-background-FX behavior. Preserve existing adaptive quality and standby rules. No unrelated feature changes. CI and physical verification pending.

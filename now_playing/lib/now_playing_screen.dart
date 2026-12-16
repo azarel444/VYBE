@@ -1483,6 +1483,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     buildTitle: (a) => _metadataText(_VybeTextRole.title, a),
                     buildAlbum: (a) => _metadataText(_VybeTextRole.album, a),
                     buildFallbackBackground: _musicVideoFallbackBackground,
+                    buildFallbackFx: _musicVideoFallbackFx,
+                    fallbackArtAnchorKey: _artKey,
+                    buildFallbackCoverBloom: _musicVideoFallbackCoverBloom,
                     backgroundDarkness: _displayFanart != null && !settings.fanartOverride
                         ? settings.bgOverlay.clamp(0.0, .70).toDouble()
                         : settings.bgOverlay,
@@ -2307,6 +2310,37 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       ]);
     }
     return background;
+  }
+
+  // MVP paints its own fallback above the root backdrop. The shared FX
+  // must be siblings INSIDE that stack to sample and light the actual photo
+  // or animated scene, not the hidden root background or YouTube WebView.
+  List<Widget> _musicVideoFallbackFx() {
+    if (_standby) return const <Widget>[];
+    return <Widget>[
+      ..._shaderFxLayers(),
+      ..._extraFx(),
+      if (settings.bgEffects && settings.particles && !_gpuFxActive)
+        _floatingParticleLayer(),
+    ];
+  }
+
+  Widget _musicVideoFallbackCoverBloom(double side) {
+    if (_standby || !settings.fxBloom || settings.kBloom <= 0) {
+      return const SizedBox.shrink();
+    }
+    // Same local cover bloom as the other themes; its position is supplied
+    // by MVP's sleeve layout. Keep the existing MVP design halo separate.
+    return IgnorePointer(child: Stack(clipBehavior: Clip.none, children: [
+      if (settings.fxPerformanceMode == 2)
+        Positioned.fill(child: FxComposite(
+          mode: settings.fxBlendMode['Cover Bloom'] ?? 0,
+          opacity: settings.fxBlendOpacity['Cover Bloom'] ?? 1.0,
+          child: _bloom(side),
+        ))
+      else
+        _adaptiveCoverBloom(side),
+    ]));
   }
 
   Widget _background() {

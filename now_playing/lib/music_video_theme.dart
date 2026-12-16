@@ -42,6 +42,9 @@ class MusicVideoTheme extends StatefulWidget {
   final Widget Function(double diameter) buildVinyl;
   /// Reuse the shared VYBE appearance and typography renderers.
   final Widget Function() buildFallbackBackground;
+  final List<Widget> Function() buildFallbackFx;
+  final GlobalKey fallbackArtAnchorKey;
+  final Widget Function(double side) buildFallbackCoverBloom;
   final Widget Function(Alignment alignment) buildArtist;
   final Widget Function(Alignment alignment) buildTitle;
   final Widget Function(Alignment alignment) buildAlbum;
@@ -79,6 +82,9 @@ class MusicVideoTheme extends StatefulWidget {
     required this.accent,
     required this.buildVinyl,
     required this.buildFallbackBackground,
+    required this.buildFallbackFx,
+    required this.fallbackArtAnchorKey,
+    required this.buildFallbackCoverBloom,
     required this.buildArtist,
     required this.buildTitle,
     required this.buildAlbum,
@@ -1548,6 +1554,16 @@ document.head.appendChild(tag);
       final canSeek = !_inCall && (_embedded
           ? _ready && _duration > 0 : widget.sourceDurationMs > 0);
       final isPlaying = _embedded ? _videoPlaying : widget.sourcePlaying;
+      // Match the actual visible backdrop, not just the player's Playing
+      // flag: a paused verified video is still a video, while startup art
+      // and audio-only playback both use the artwork FX pipeline.
+      final showingFallback = !_embedded || !_videoStartupVerified;
+      // Both MVP layouts intentionally crop the sleeve at the screen edge.
+      // Use the visible sleeve rectangle so rays/particles/ripples originate
+      // on-screen, including after rotation. Keep its layout anchor even
+      // when the optional sleeve overlay is hidden.
+      final visibleArt = Rect.fromLTWH(artLeft, artTop, artSide, artSide)
+          .intersect(Rect.fromLTWH(0, 0, w, h));
 
       return ClipRect(child: Stack(fit: StackFit.expand, children: [
         // Keep existing artist imagery as a safe fallback while a verified
@@ -1631,6 +1647,15 @@ document.head.appendChild(tag);
           Positioned(left: 0, right: 0, top: bottomFadeEnd, bottom: 0,
             child: const IgnorePointer(child: ColoredBox(color: Colors.black))),
         ],
+        // Render the ordinary GPU and Canvas FX only over visible fallback
+        // artwork, after backdrop shading and before the sleeve and UI.
+        // The transparent anchor participates in layout, not hit testing.
+        if (showingFallback) ...[
+          ...widget.buildFallbackFx(),
+          if (!visibleArt.isEmpty)
+            Positioned.fromRect(rect: visibleArt, child: IgnorePointer(
+              child: SizedBox.expand(key: widget.fallbackArtAnchorKey))),
+        ],
         // One consistent gesture surface across the ENTIRE video/fanart
         // area, not an impossible-to-discover invisible hotspot at the top.
         // The sleeve and transport controls are painted AFTER this surface,
@@ -1644,6 +1669,10 @@ document.head.appendChild(tag);
             child: const SizedBox.expand(),
           )),
         if (_showVinyl) ...[
+          if (showingFallback)
+            Positioned(left: artLeft, top: artTop,
+              width: artSide, height: artSide,
+              child: widget.buildFallbackCoverBloom(artSide)),
           // True feathered halo with ZERO alpha at every drawing edge.
           // The previous rectangle began abruptly ~20% above the sleeve,
           // creating the clearly visible horizontal band in the screenshots.
