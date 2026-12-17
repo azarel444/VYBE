@@ -7,8 +7,8 @@ uniform vec3 uC;
 uniform float uBass;
 out vec4 fragColor;
 
-// A turbulent thunderhead bank, lit by recurring branching discharges.
-// No rain, stars or particle field. Lightning is the dominant structure.
+// Roiling thunderclouds and brief, complete branching discharges. No stroke
+// reveal, progressive reach, constant rain-like lines, or screen-wide flashes.
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float noise2(vec2 p){
   vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -20,78 +20,106 @@ float cloud(vec2 p){
   v+=.27*noise2(p);
   p=mat2(.83,-.56,.56,.83)*p*2.13+vec2(5.2,2.4);
   v+=.13*noise2(p);
-  v+=.055*noise2(p*2.03+8.4);
-  return v;
+  return v+.055*noise2(p*2.03+8.4);
 }
-float jag(float f,float seed,float len){
-  // Linear interpolation between randomly displaced vertices yields actual
-  // angular lightning segments, with smaller jagged subsegments.
-  float segments=clamp(len*19.,4.,15.);
-  float x=f*segments, y=f*segments*3.;
-  float h=mix(hash(vec2(floor(x),seed)),hash(vec2(floor(x)+1.,seed)),fract(x))-.5;
-  float h2=mix(hash(vec2(floor(y),seed+8.)),hash(vec2(floor(y)+1.,seed+8.)),fract(y))-.5;
-  return (h*.22+h2*.065)*clamp(len*1.8,.28,1.)*sin(3.141593*clamp(f,0.,1.));
+vec2 jag(float f,float seed,float len){
+  float segments=clamp(len*21.,4.,17.);
+  float x=f*segments,y=f*segments*3.;
+  float h0=hash(vec2(floor(x),seed)),h1=hash(vec2(floor(x)+1.,seed));
+  float j0=hash(vec2(floor(y),seed+8.)),j1=hash(vec2(floor(y)+1.,seed+8.));
+  float h=mix(h0,h1,fract(x))-.5;
+  float h2=mix(j0,j1,fract(y))-.5;
+  float a=clamp(len*1.8,.28,1.);
+  float window=sin(3.141593*clamp(f,0.,1.));
+  float slope=((h1-h0)*segments*.18+(j1-j0)*segments*3.*.040)*a*window/max(len,.01);
+  return vec2((h*.18+h2*.040)*a*window,slope);
 }
-vec2 bolt(vec2 p,vec2 a,vec2 b,float seed,float reach,float width){
+// Return sharp channel and local scattered light. Both endpoints always
+// exist, so the whole forked channel appears simultaneously.
+vec3 bolt(vec2 p,vec2 a,vec2 b,float seed,float width){
   vec2 d=b-a;
   float f=dot(p-a,d)/max(dot(d,d),.0001);
   vec2 n=normalize(vec2(-d.y,d.x));
-  float r=abs(dot(p-a,n)-jag(f,seed,length(d)));
-  float mask=smoothstep(-.012,.018,f)*(1.-smoothstep(reach-.05,reach,f));
-  return vec2(exp(-r/width),exp(-r/.042))*mask;
+  vec2 channel=jag(f,seed,length(d));
+  float r=abs(dot(p-a,n)-channel.x)/sqrt(1.+channel.y*channel.y);
+  float mask=smoothstep(-.014,.014,f)*(1.-smoothstep(.985,1.018,f));
+  return vec3(exp(-r/max(width,.0008)),exp(-r/.014),exp(-r/.084))*mask;
 }
-float envelope(float age,float end){
-  return smoothstep(0.,.22,age)*(1.-smoothstep(end-.65,end,age));
+vec2 pulse(float age,float seed){
+  // Two rapid return strokes, separated by a dim interval. Clouds retain
+  // diffuse illumination after the core has vanished. Nothing is drawn.
+  float core=exp(-age*20.)*smoothstep(0.,.018,age);
+  float echo=exp(-pow((age-.14)/.035,2.))*(.25+.35*hash(vec2(seed,51.)));
+  float cloudLight=exp(-age*4.5)*smoothstep(0.,.025,age);
+  return vec2(core+echo,cloudLight);
 }
 void main(){
   vec2 uv=FlutterFragCoord().xy/max(uSize,vec2(1.));
   float aspect=uSize.x/max(uSize.y,1.);
   vec2 p=(uv-.5)*vec2(aspect,1.);
   float t=uTime;
-  // The bank travels sideways with changing roiling structures.
-  vec2 q=vec2(p.x*3.0-t*.31,p.y*3.7+t*.09);
-  vec2 warp=vec2(cloud(q*.82+vec2(7.,2.)),cloud(q*.82+vec2(11.,8.)));
-  q+=(warp-.5)*1.5;
-  float n=cloud(q);
-  float shade=cloud(q+vec2(-.17,-.21));
-  float texture=cloud(q*2.1+vec2(5.,7.));
-  float bank=smoothstep(.22,.74,n+.13*(.52-uv.y));
-  float relief=clamp(.50+2.6*(n-shade),0.,1.);
-  float back=cloud(vec2(p.x*2.1+t*.12,p.y*2.8-t*.04)+8.);
-  float cycle=floor(t/3.65),age=mod(t,3.65);
-  float seed=cycle+33.;
-  float flip=step(.5,hash(vec2(seed,1.)))*2.-1.;
-  float x0=(hash(vec2(seed,2.))-.5)*aspect*.75;
-  vec2 a=vec2(x0,-.52);
-  vec2 b=vec2(x0+flip*.29*min(1.,aspect),-.09);
-  vec2 e=vec2(x0-flip*.11*min(1.,aspect),.52);
-  float strike=envelope(age,2.10);
-  float reach=clamp(age*1.85,0.,1.02);
-  vec2 l=bolt(p,a,b,seed,min(reach*2.,1.02),.0045);
-  l+=bolt(p,b,e,seed+4.,clamp(reach*2.-1.,0.,1.02),.0040);
-  // Branches originate exactly at the endpoints of the main trunk.
-  vec2 k=b+vec2(flip*.26*min(1.,aspect),.16);
-  l+=bolt(p,b,k,seed+9.,clamp(reach*2.-.86,0.,1.02),.0030)*.82;
-  l+=bolt(p,k,k+vec2(flip*.17*min(1.,aspect),.18),seed+11.,clamp(reach*2.-1.1,0.,1.02),.0025)*.61;
-  l+=bolt(p,b,b+vec2(-flip*.44*min(1.,aspect),.23),seed+19.,clamp(reach*2.-.75,0.,1.02),.0027)*.71;
-  // A second lateral cloud-to-cloud bolt echoes the primary discharge.
-  float age2=mod(t+1.8,3.65);
-  float strike2=envelope(age2,1.55)*.58;
-  vec2 aa=vec2(-aspect*.50,-.20+.09*sin(cycle));
-  vec2 bb=vec2(aspect*.06,-.10);
-  vec2 cc=vec2(aspect*.50,-.32);
-  float reach2=clamp(age2*1.6,0.,1.02);
-  vec2 l2=bolt(p,aa,bb,seed+41.,min(reach2*2.,1.02),.0033);
-  l2+=bolt(p,bb,cc,seed+43.,clamp(reach2*2.-1.,0.,1.02),.0031);
-  l2+=bolt(p,bb,bb+vec2(.11,.31),seed+47.,clamp(reach2*2.-.7,0.,1.02),.0026)*.7;
-  vec2 energy=l*strike+l2*strike2;
-  float diffuse=(exp(-dot(p-b,p-b)*5.5)*strike+exp(-dot(p-bb,p-bb)*4.5)*strike2);
-  vec3 c=vec3(.012,.016,.026)+mix(vec3(.13,.15,.22),uB,.40)*back*.38;
-  c+=mix(vec3(.16,.18,.22),uA,.43)*bank*(.20+.50*relief)*(.62+.38*texture);
-  c=mix(c,c*.32,smoothstep(.56,.89,n)*(.44-.25*relief));
-  c+=mix(uB,vec3(.45,.57,.80),.48)*diffuse*bank*(.28+.45*relief);
-  c+=mix(uC,vec3(.80,.88,1.),.50)*energy.y*.45;
-  c+=mix(uC,vec3(1.),.82)*energy.x*1.85;
-  c*=1.+.10*clamp(uBass,0.,1.);
-  fragColor=vec4(1.-exp(-max(c,vec3(0.))*1.25),1.);
+  // Independently advect the distant bank and closer billowing structures.
+  vec2 backQ=p*vec2(2.2,3.6)+vec2(-t*.13,t*.045);
+  float back=cloud(backQ+8.);
+  vec2 q=p*vec2(3.8,4.9)+vec2(-t*.36,t*.10);
+  vec2 warp=vec2(cloud(q*.77+vec2(7.,2.)+vec2(t*.07,0.)),
+                 cloud(q*.81+vec2(11.,8.)-vec2(0.,t*.06)));
+  q+=(warp-.5)*1.9;
+  float n=cloud(q), shade=cloud(q+vec2(-.21,-.16));
+  float texture=cloud(q*2.0+vec2(5.,7.));
+  float bank=smoothstep(.25,.76,n+.12*(.55-uv.y));
+  float relief=clamp(.46+3.2*(n-shade),0.,1.);
+  vec2 frontQ=p*vec2(5.2,6.0)+vec2(-t*.48,-t*.065)+vec2(3.,11.);
+  float front=smoothstep(.43,.78,cloud(frontQ))*
+              (.40+.60*smoothstep(.18,.86,uv.y));
+  vec3 neutral=vec3(.012,.018,.030);
+  vec3 cloudTint=mix(vec3(.18,.23,.31),uA,.30);
+  vec3 c=neutral+mix(vec3(.10,.14,.22),uB,.33)*back*.50;
+  c+=cloudTint*bank*(.14+.64*relief)*(.70+.30*texture);
+  c=mix(c,c*.31,front*.70);
+
+  // Every event is isolated and its geometry remains coherent through the
+  // return strokes. Vary the start, orientation, and fork topology.
+  float cycle=floor(t/2.65), phase=mod(t,2.65);
+  float seed=cycle+63.;
+  float age=phase-(.30+.72*hash(vec2(seed,71.)));
+  if(age>=0. && age<1.35){
+    vec2 e=pulse(age,seed);
+    float span=min(1.,aspect);
+    float x=(hash(vec2(seed,2.))-.5)*aspect*.86;
+    float side=2.*step(.5,hash(vec2(seed,3.)))-1.;
+    float lateral=step(.54,hash(vec2(seed,4.)));
+    vec2 a=vec2(x-side*.18*span,-.34-.18*hash(vec2(seed,5.)));
+    vec2 b=vec2(x+side*.10*span,-.18+.13*hash(vec2(seed,6.)));
+    vec2 k=vec2(x-side*.16*span,.04+.12*hash(vec2(seed,7.)));
+    vec2 end=vec2(x+side*.08*span,.31+.17*hash(vec2(seed,8.)));
+    // Sometimes a discharge stays within the cloud bank instead of extending
+    // toward the bottom of the scene.
+    a=mix(a,vec2(-side*aspect*.47,-.26),lateral);
+    b=mix(b,vec2(-side*aspect*.09,-.16),lateral);
+    k=mix(k,vec2(side*aspect*.17,-.25),lateral);
+    end=mix(end,vec2(side*aspect*.48,-.05),lateral);
+    float pixel=1./max(uSize.y,1.);
+    float width=max(.0019,pixel*.88);
+    vec3 l=bolt(p,a,b,seed,width);
+    l+=bolt(p,b,k,seed+4.,width*.90);
+    l+=bolt(p,k,end,seed+9.,width*.72);
+    vec2 fork=b+vec2(side*(.13+.20*hash(vec2(seed,11.)))*span,.19);
+    vec2 fork2=k+vec2(-side*(.16+.16*hash(vec2(seed,12.)))*span,.08);
+    l+=bolt(p,b,fork,seed+13.,width*.63)*.80;
+    l+=bolt(p,fork,fork+vec2(side*.13*span,.12),seed+17.,width*.39)*.65;
+    l+=bolt(p,k,fork2,seed+19.,width*.55)*.68;
+    l+=bolt(p,fork2,fork2+vec2(-side*.11*span,.15),seed+23.,width*.35)*.48;
+    l+=bolt(p,b,b+vec2(-side*.10*span,.075),seed+29.,width*.35)*.48;
+    l+=bolt(p,k,k+vec2(side*.09*span,-.12),seed+31.,width*.36)*.50;
+    // Cloud illumination follows the actual discharge path and surfaces,
+    // with foreground shadowing. Core stays narrow and nearly white.
+    float throughCloud=(.13+.87*bank)*(.35+.65*relief);
+    vec3 scatter=mix(vec3(.48,.62,.89),uB,.33);
+    c+=scatter*min(l.z,1.5)*e.y*throughCloud*.87*(1.-front*.49);
+    c+=mix(vec3(.78,.87,1.),uC,.28)*min(l.y,1.)*e.x*.42;
+    c+=mix(vec3(1.),uC,.13)*min(l.x,1.)*e.x*2.8*(1.-front*.64);
+  }
+  c*=1.+.06*clamp(uBass,0.,1.);
+  fragColor=vec4(1.-exp(-max(c,vec3(0.))*1.38),1.);
 }
