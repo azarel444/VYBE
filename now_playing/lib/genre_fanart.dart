@@ -16,7 +16,9 @@ class GenreLookupResult {
       status.startsWith('Lookup failed: HTTP 408') ||
       status.startsWith('Lookup failed: network') ||
       status.startsWith('Lookup failed: Network') ||
-      status.startsWith('Lookup failed: request timed out'));
+      status.startsWith('Lookup failed: request timed out') ||
+      status.startsWith('Lookup failed: invalid Wikidata') ||
+      status.startsWith('Lookup failed: unexpected'));
 }
 
 class _GenreLookupFailure implements Exception {
@@ -84,8 +86,9 @@ class GenreFanart {
   static final Map<String,Future<GenreLookupResult>> _pending={};
   static final Map<String,DateTime> _retryAfter={};
   static final Map<String,GenreLookupResult> _failures={};
-  static final Map<String,Map> _entitiesMemory={};
-  static final Map<String,List<String>> _searchMemory={};
+  // Do not cache raw search pages or entity claims across lookups.
+  // Incomplete searches and empty genre claims previously became permanent
+  // session-wide negative results, including after pressing Retry.
   static final Map<String,Future<GenreLookupResult>> _artistPending={};
   static Future<void> _gate=Future<void>.value();
   static DateTime _cooldown=DateTime.fromMillisecondsSinceEpoch(0);
@@ -174,16 +177,24 @@ class GenreFanart {
     }finally{done.complete();}
   }
 
+  static String _term(Map e,String field,String language){
+    final terms=e[field];
+    final term=terms is Map?terms[language]:null;
+    return term is Map?term['value']?.toString()??'':'';
+  }
   static String _label(Map e){
-    final labels=e['labels'];
-    return labels is Map&&labels['en'] is Map?labels['en']['value']?.toString()??'':'';
+    final en=_term(e,'labels','en');
+    return en.isNotEmpty?en:_term(e,'labels','mul');
   }
   static bool _matches(Map e,String name){
     final wanted=_key(name);
-    if(_key(_label(e))==wanted)return true;
-    final aliases=e['aliases'];
-    final en=aliases is Map?aliases['en']:null;
-    return en is List&&en.whereType<Map>().any((a)=>_key(a['value']?.toString()??'')==wanted);
+    for(final language in ['en','mul']){
+      if(_key(_term(e,'labels',language))==wanted)return true;
+      final aliases=e['aliases'];
+      final values=aliases is Map?aliases[language]:null;
+      if(values is List&&values.whereType<Map>().any((a)=>_key(a['value']?.toString()??'')==wanted))return true;
+    }
+    return false;
   }
   static List<dynamic> _values(Map e,String p){
     final claims=e['claims'];
@@ -205,49 +216,85 @@ class GenreFanart {
   static bool _artist(Map e){
     if(['P434','P1953','P1902','P1728','P2850','P2722'].any((p)=>_values(e,p).any((v)=>v is String)))return true;
     if(_items(e,'P31').any((id)=>const ['Q215380','Q2088357','Q5741069','Q216337','Q13474373'].contains(id)))return true;
-    return _items(e,'P106').any((id)=>const ['Q639669','Q177220','Q488205','Q753110','Q183945','Q486748','Q2405480','Q130857','Q36834','Q2252262','Q158852','Q855091','Q713200','Q2643890'].contains(id));
+    if(_items(e,'P106').any((id)=>const ['Q639669','Q177220','Q488205','Q753110','Q183945','Q486748','Q2405480','Q130857','Q36834','Q2252262','Q158852','Q855091','Q713200','Q2643890'].contains(id)))return true;
+    // Wikidata has many music-specific occupations and group subclasses.
+    // A catalog genre claim plus an explicit musical identity description
+    // is also evidence; a genre claim alone could belong to a film or album.
+    final description=_term(e,'descriptions','en').toLowerCase();
+    final musicRole=RegExp(r'\b(?:band|musical group|music group|musical duo|music duo|musical ensemble|music ensemble|orchestra|choir|singer|songwriter|rapper|musician|music producer|record producer|disc jockey|dj|composer|vocalist|guitarist|pianist|recording artist|music artist)\b');
+    final workDescription=RegExp(r'\b(?:album|song|single|soundtrack|music video|film|episode|novel|compilation)\b');
+    return _items(e,'P136').isNotEmpty&&musicRole.hasMatch(description)&&!workDescription.hasMatch(description);
+  }
+  static bool _exactSearchHit(Map h,String key){
+    final match=h['match'];
+    final display=h['display'];
+    final label=display is Map?display['label']:null;
+    final aliases=h['aliases'];
+    return _key(h['label']?.toString()??'')==key||
+        (label is Map&&_key(label['value']?.toString()??'')==key)||
+        (match is Map&&_key(match['text']?.toString()??'')==key)||
+        (aliases is List&&aliases.whereType<String>().any((value)=>_key(value)==key));
   }
   static Future<List<String>> _search(String name,{required bool interactive}) async{
     final key=_key(name);
-    if(_searchMemory.containsKey(key))return _searchMemory[key]!;
-    final data=await _api({'action':'wbsearchentities','search':name,'language':'en','uselang':'en','type':'item','limit':'30'},interactive:interactive);
-    final hits=data['search'];
-    if(hits is! List)throw const _GenreLookupFailure('Lookup failed: invalid Wikidata search');
     final ids=<String>{};
-    for(final h in hits.whereType<Map>()){
-      final match=h['match'];
-      if(_key(h['label']?.toString()??'')==key||(match is Map&&_key(match['text']?.toString()??'')==key)){
+    int? offset;
+    bool incomplete=false;
+    // The endpoint is a prefix search, not an exact-name query. Additional
+    // partial matches do not make a single exact musical identity ambiguous.
+    // If exact names fill the page, inspect another page before accepting.
+    for(var page=0;page<2;page++){
+      final data=await _api({'action':'wbsearchentities','search':name,'language':'en','uselang':'en','type':'item','limit':'30',if(offset!=null)'continue':offset.toString()},interactive:interactive);
+      final hits=data['search'];
+      if(hits is! List)throw const _GenreLookupFailure('Lookup failed: invalid Wikidata search');
+      final rows=hits.whereType<Map>().toList();
+      final exact=rows.where((h)=>_exactSearchHit(h,key)).toList();
+      for(final h in exact){
         final id=h['id']?.toString()??'';
         if(_qid(id))ids.add(id);
       }
+      final next=int.tryParse(data['search-continue']?.toString()??'');
+      incomplete=next!=null&&next>0&&rows.isNotEmpty&&
+          (exact.length>=15||_exactSearchHit(rows.last,key));
+      if(!incomplete||next==offset)break;
+      offset=next;
     }
-    // If exact search is incomplete, do not establish a name-only identity.
-    final result=ids.toList();
-    if(data.containsKey('search-continue'))result.add('incomplete');
-    if(_searchMemory.length>=200)_searchMemory.remove(_searchMemory.keys.first);
-    _searchMemory[key]=result;
-    return result;
+    return [...ids,if(incomplete)'incomplete'];
   }
   static Future<Map<String,Map>> _entities(Iterable<String> ids,{required bool interactive}) async{
     final wanted=ids.where(_qid).toSet().toList();
-    final missing=wanted.where((id)=>!_entitiesMemory.containsKey(id)).toList();
-    for(var i=0;i<missing.length;i+=20){
-      final data=await _api({'action':'wbgetentities','ids':missing.skip(i).take(20).join('|'),'props':'labels|aliases|claims','languages':'en','languagefallback':'1'},interactive:interactive);
+    final result=<String,Map>{};
+    for(var i=0;i<wanted.length;i+=20){
+      final data=await _api({'action':'wbgetentities','ids':wanted.skip(i).take(20).join('|'),'props':'labels|aliases|descriptions|claims','languages':'en|mul','languagefallback':'1'},interactive:interactive);
       final entities=data['entities'];
       if(entities is! Map)throw const _GenreLookupFailure('Lookup failed: invalid Wikidata entities');
       for(final e in entities.entries){
         if(e.value is Map&&!(e.value as Map).containsKey('missing')){
-          if(_entitiesMemory.length>=400)_entitiesMemory.remove(_entitiesMemory.keys.first);
-          _entitiesMemory[e.key.toString()]=e.value as Map;
+          result[e.key.toString()]=e.value as Map;
         }
       }
     }
-    return {for(final id in wanted)if(_entitiesMemory.containsKey(id))id:_entitiesMemory[id]!};
+    return result;
   }
   static Future<List<String>> _genres(Map e,{required bool interactive}) async{
     final ids=_items(e,'P136');
     final entities=await _entities(ids,interactive:interactive);
-    return ids.map((id)=>_label(entities[id]??{})).where((s)=>normalize(s).isNotEmpty).toSet().toList();
+    final labels=ids.map((id)=>_label(entities[id]??{})).where((s)=>normalize(s).isNotEmpty).toSet();
+    if(labels.isNotEmpty)return labels.toList();
+    // Some subgenres use specialized labels. Resolve only explicitly
+    // declared parent genres (P279), never infer from unrelated text.
+    var frontier=entities.values.expand((e)=>_items(e,'P279')).toSet();
+    final seen=ids.toSet();
+    for(var depth=0;depth<2&&frontier.isNotEmpty;depth++){
+      final next=frontier.where((id)=>!seen.contains(id)).take(20).toList();
+      if(next.isEmpty)break;
+      seen.addAll(next);
+      final parents=await _entities(next,interactive:interactive);
+      labels.addAll(parents.values.map(_label).where((s)=>normalize(s).isNotEmpty));
+      if(labels.isNotEmpty)break;
+      frontier=parents.values.expand((e)=>_items(e,'P279')).toSet();
+    }
+    return labels.toList();
   }
   static String _category(List<String> labels){
     final votes=<String,int>{};
@@ -281,9 +328,14 @@ class GenreFanart {
     if(cached!=null)return cached;
     final hitIds=await _search(name,interactive:interactive);
     final entities=await _entities(hitIds,interactive:interactive);
-    final candidates=entities.entries.where((e)=>_matches(e.value,name)&&_artist(e.value)).toList();
+    // Search IDs already matched the exact requested label/alias. A match
+    // may be an alias in a language not included in the fetched en/mul
+    // terms. Keep those IDs, and verify their musical identity separately.
+    final exactIdentities=entities.entries.where((e)=>
+        hitIds.contains(e.key)||_matches(e.value,name)).toList();
+    final candidates=exactIdentities.where((e)=>_artist(e.value)).toList();
     // Unique exact musical identity. Ignore unrelated non-musician homonyms.
-    // If more search pages exist, require a recording/release confirmation.
+    // Crowded exact-name searches still require a recording confirmation.
     if(candidates.length==1&&!hitIds.contains('incomplete')){
       final artistLane=(interactive?'current:':'prefetch:')+ak;
       final existing=_artistPending[artistLane];
@@ -300,16 +352,16 @@ class GenreFanart {
       }
     }
     // Disambiguate by verified performer QID, not title alone.
-    if(candidates.isNotEmpty){
+    if(exactIdentities.isNotEmpty){
       final works=<String>{_clean(title),album.trim()}..removeWhere((s)=>s.isEmpty);
       for(final work in works){
         final hits=await _search(work,interactive:interactive);
         final items=await _entities(hits,interactive:interactive);
-        final verified=items.entries.where((e)=>_matches(e.value,work)&&
-            candidates.any((a)=>_items(e.value,'P175').contains(a.key))).toList();
+        final verified=items.entries.where((e)=>(hits.contains(e.key)||_matches(e.value,work))&&
+            exactIdentities.any((a)=>_items(e.value,'P175').contains(a.key))).toList();
         if(verified.length!=1)continue;
         final workEntity=verified.first.value;
-        final performers=candidates.where((a)=>_items(workEntity,'P175').contains(a.key)).toList();
+        final performers=exactIdentities.where((a)=>_items(workEntity,'P175').contains(a.key)).toList();
         if(performers.length!=1)continue;
         final labels=await _genres(workEntity,interactive:interactive);
         final artistLabels=labels.isEmpty?await _genres(performers.first.value,interactive:interactive):labels;
@@ -317,7 +369,9 @@ class GenreFanart {
             labels.isEmpty?'verified performer':'recording/release');
       }
     }
-    return GenreLookupResult('',candidates.length>1?'Ambiguous artist in Wikidata':'No verified supported genre in Wikidata');
+    if(exactIdentities.isEmpty)return const GenreLookupResult('','Wikidata searched: no exact artist match');
+    if(candidates.length>1||hitIds.contains('incomplete'))return const GenreLookupResult('','Wikidata searched: ambiguous artist');
+    return const GenreLookupResult('','Wikidata searched: no verified supported genre');
   }
   static Future<GenreLookupResult> _lookup(String name,String title,String album,{bool force=false,bool interactive=true}) async{
     final key=_trackKey(name,title,album);
@@ -335,19 +389,23 @@ class GenreFanart {
       if(!force&&(_retryAfter[laneKey]?.isAfter(DateTime.now())??false)){
         final failure=_failures[laneKey];
         if(failure?.retryable==true)return GenreLookupResult('','Waiting to retry Wikidata (previous: ${failure!.status})');
-        return failure??const GenreLookupResult('','Waiting to retry Wikidata');
       }
       GenreLookupResult result;
       try{result=await _resolve(name,title,album,p,interactive:interactive);}
       on _GenreLookupFailure catch(e){result=GenreLookupResult('',e.status);}
       catch(_){result=const GenreLookupResult('','Lookup failed: unexpected Wikidata error');}
-      if(result.genre.isEmpty){
+      // Only a transient service failure may be held for retry. Unverified
+      // results are never cached; revisiting the track makes a fresh request.
+      if(result.retryable){
         if(_retryAfter.length>=300){final oldest=_retryAfter.keys.first;_retryAfter.remove(oldest);_failures.remove(oldest);}
         final pause=interactive?cooldownRemaining:prefetchCooldownRemaining;
-        _retryAfter[laneKey]=DateTime.now().add(result.retryable
-            ? (pause>Duration.zero?pause:const Duration(seconds:5))
-            : const Duration(minutes:10));_failures[laneKey]=result;
-      }else{_retryAfter.remove(laneKey);_failures.remove(laneKey);_throttleCount=0;}
+        _retryAfter[laneKey]=DateTime.now().add(pause>Duration.zero?pause:const Duration(seconds:5));
+        _failures[laneKey]=result;
+      }else{
+        _retryAfter.remove(laneKey);
+        _failures.remove(laneKey);
+        if(result.genre.isNotEmpty)_throttleCount=0;
+      }
       return result;
     }();
     _pending[laneKey]=future;

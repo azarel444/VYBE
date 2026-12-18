@@ -90,6 +90,7 @@ class NowPlayingModel extends ChangeNotifier {
     if (_localGenreLookupEnabled == enabled) return;
     _localGenreLookupEnabled = enabled;
     if (!_genreLookupEnabled) _resetGenreLookup();
+    if (enabled) unawaited(resolveGenre());
   }
 
   // Connect is an independent consumer of verified genre metadata, just
@@ -2015,7 +2016,7 @@ class NowPlayingModel extends ChangeNotifier {
       _netTimer = Timer(const Duration(milliseconds: 700), _runNetwork);
     }
     // Resolve independently of widget notifications or the visible theme.
-    if (_linkGenreSourceEnabled) unawaited(resolveGenre());
+    if (_genreLookupEnabled) unawaited(resolveGenre());
     notifyListeners();
   }
 
