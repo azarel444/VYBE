@@ -214,7 +214,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   bool get _isGenreTheme => settings.theme == AppSettings.tCinematic || settings.theme == AppSettings.tEditorial || settings.theme == AppSettings.tCoverflow || settings.theme == AppSettings.tMusicVideo;
-  String get _selectedGenre => settings.genreFanartSelection == 0 ? GenreFanart.normalize(model.genre) : GenreFanart.ids[settings.genreFanartSelection - 1];
+  String get _manualGenreSelection {
+    final index = settings.genreFanartSelection - 1;
+    return index >= 0 && index < GenreFanart.ids.length ? GenreFanart.ids[index] : '';
+  }
+  String get _selectedGenre {
+    // A connected phone's explicit selection takes precedence temporarily;
+    // never overwrite the receiver's saved per-theme genre preference.
+    final received = GenreFanart.normalize(model.genre);
+    if (model.linkGenreIsManual && received.isNotEmpty) return received;
+    final manual = _manualGenreSelection;
+    return manual.isNotEmpty ? manual : received;
+  }
   Uint8List? get _displayFanart {
     final artist = _fanartArtist == model.artist.trim() ? _fanartBytes : null;
     final allowArtist = !_isGenreTheme || !settings.fanartOverride;
@@ -961,6 +972,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   void _onSettings() {
     if (!mounted) return;
+    if (!widget.driveHost) VybeLink.instance.setManualGenreSelection(_manualGenreSelection);
     if (settings.theme != AppSettings.tMusicVideo) _musicVideoIsPlaying = false;
     PerformanceDiagnostics.event('settings notifications');
     _syncAmbient();

@@ -42,6 +42,8 @@ class VybeLink extends ChangeNotifier {
   Socket? _genreDeliverySocket;
   String _genreDeliveryTrack = '';
   String _genreDeliveryValue = '';
+  bool _genreDeliveryManual = false;
+  String _manualGenreSelection = '';
   bool _genreAcknowledged = false;
   int _genreSentAt = 0;
   String genreTransferStatus = 'No genre transferred';
@@ -1553,7 +1555,7 @@ class VybeLink extends ChangeNotifier {
         _model = model;
         model.addListener(_onModel);
         model.setLinkLyricsSourceEnabled(enabled && role == 'sender');
-        model.setLinkGenreSourceEnabled(enabled && role == 'sender');
+        model.setLinkGenreSourceEnabled(enabled && role == 'sender' && _manualGenreSelection.isEmpty);
       }
       onResumed();
       return;
@@ -1573,7 +1575,7 @@ class VybeLink extends ChangeNotifier {
         (savedRole == 'receiver' ? 'head_unit' : 'phone');
     role = deviceType == 'head_unit' ? 'receiver' : 'sender';
     model.setLinkLyricsSourceEnabled(enabled && role == 'sender');
-    model.setLinkGenreSourceEnabled(enabled && role == 'sender');
+    model.setLinkGenreSourceEnabled(enabled && role == 'sender' && _manualGenreSelection.isEmpty);
     _autoPreferenceExplicit = p.getBool('link_auto') != null;
     autoConnect = p.getBool('link_auto') ?? (role == 'receiver');
     bluetoothSourcePackage = p.getString('link_bluetooth_source') ?? '';
@@ -1937,7 +1939,7 @@ class VybeLink extends ChangeNotifier {
     if (isEnabled != null) enabled = isEnabled;
     if (deviceRole != null && (deviceRole == 'sender' || deviceRole == 'receiver')) role = deviceRole;
     _model?.setLinkLyricsSourceEnabled(enabled && role == 'sender');
-    _model?.setLinkGenreSourceEnabled(enabled && role == 'sender');
+    _model?.setLinkGenreSourceEnabled(enabled && role == 'sender' && _manualGenreSelection.isEmpty);
     if (automatic != null) {
       autoConnect = automatic;
       _autoPreferenceExplicit = true;
@@ -2527,6 +2529,16 @@ class VybeLink extends ChangeNotifier {
       if (generation == _generation) connect();
     });
   }
+  /// This is a display selection, not a verified artist classification.
+  /// Apply it immediately to Connect without modifying model.genre or caches.
+  void setManualGenreSelection(String selection) {
+    final normalized = GenreFanart.normalize(selection);
+    if (_manualGenreSelection == normalized) return;
+    _manualGenreSelection = normalized;
+    _model?.setLinkGenreSourceEnabled(enabled && role == 'sender' && normalized.isEmpty);
+    if (enabled && role == 'sender') _send();
+  }
+
   void _onModel() { if (enabled && role == 'sender') _send(); }
 
   // Metadata is never blocked by artwork encoding or a network artwork lookup.
@@ -2536,10 +2548,14 @@ class VybeLink extends ChangeNotifier {
     final socket = _socket, model = _model;
     if (socket == null || model == null || !enabled || role != 'sender' ||
         !_senderReceiverIdentityVerified) return;
-    // A verified connection should resolve the current song even if the
-    // phone uses MVP, a manual genre selection, or no genre fanart at all.
-    model.setLinkGenreSourceEnabled(true);
-    unawaited(model.resolveGenre());
+    // Automatic genre metadata is independent of the visible theme.
+    // A manual phone selection overrides it only for this Connect session.
+    final manualGenre = _manualGenreSelection.isNotEmpty &&
+        model.active && !model.isSpotifyAdvertisement;
+    model.setLinkGenreSourceEnabled(_manualGenreSelection.isEmpty);
+    if (_manualGenreSelection.isEmpty) unawaited(model.resolveGenre());
+    final genreValue = !model.active || model.isSpotifyAdvertisement ? '' :
+        manualGenre ? _manualGenreSelection : GenreFanart.normalize(model.genre);
     final track = '${model.title}|${model.artist}|${model.album}';
     final changed = track != _lastTrack;
     if (changed) {
@@ -2565,14 +2581,14 @@ class VybeLink extends ChangeNotifier {
         : 'Sending $videoId (${hasEmbed ? "VYBE player" : "Android media session"})';
     final videoPlaying = hasEmbed ? _embedPlaying : model.playing;
     final videoPosition = hasEmbed ? _embedPosition : model.positionMs;
-    final genreStatus = model.genreLinkStatus;
-    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying|${model.genre}|$genreStatus';
+    final genreStatus = manualGenre ? 'Manual phone selection' : model.genreLinkStatus;
+    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying|$genreValue|$manualGenre|$genreStatus';
     if (changed || state != _lastMetadataState ||
         now - _lastMetadataSentAt >= 2000) {
       final payload = jsonEncode({
         'v': 2, 'kind': 'meta', 'track': track,
         'title': model.title, 'artist': model.artist, 'album': model.album,
-        'genre': model.genre, 'genreStatus': genreStatus,
+        'genre': genreValue, 'genreStatus': genreStatus, 'genreManual': manualGenre,
         'playing': model.playing, 'active': model.active,
         'duration': model.durationMs, 'position': model.positionMs,
         'videoId': videoId, 'videoPlaying': videoPlaying,
@@ -2589,7 +2605,7 @@ class VybeLink extends ChangeNotifier {
     }
     // Deliver resolved genre before large artwork transfers. Confirm
     // application to the correct song, not merely a successful write.
-    _sendGenre(socket, track, model, now);
+    _sendGenre(socket, track, genreValue, manualGenre, now);
     // Send the *whole* timed lyric sheet in a compact JSON message after
     // metadata, whenever the async lookup resolves. The receiver uses the
     // existing, interpolated playback position for line highlighting.
@@ -2939,13 +2955,14 @@ class VybeLink extends ChangeNotifier {
     }();
   }
 
-  void _sendGenre(Socket socket, String track, NowPlayingModel model, int now) {
-    final value = model.active ? GenreFanart.normalize(model.genre) : '';
+  void _sendGenre(Socket socket, String track, String value, bool manual, int now) {
     if (!identical(_genreDeliverySocket, socket) ||
-        _genreDeliveryTrack != track || _genreDeliveryValue != value) {
+        _genreDeliveryTrack != track || _genreDeliveryValue != value ||
+        _genreDeliveryManual != manual) {
       _genreDeliverySocket = socket;
       _genreDeliveryTrack = track;
       _genreDeliveryValue = value;
+      _genreDeliveryManual = manual;
       _genreAcknowledged = false;
       _genreSentAt = 0;
       genreTransferStatus = value.isEmpty ? 'Phone: no resolved genre' : 'Sending $value';
@@ -2954,7 +2971,7 @@ class VybeLink extends ChangeNotifier {
         now - _genreSentAt < 2000) return;
     try {
       socket.writeln(jsonEncode({
-        'v': 2, 'kind': 'genre', 'track': track, 'genre': value,
+        'v': 2, 'kind': 'genre', 'track': track, 'genre': value, 'genreManual': manual,
       }));
       _genreSentAt = now;
       genreTransferStatus = 'Sent $value; awaiting receiver acknowledgement';
@@ -2968,7 +2985,8 @@ class VybeLink extends ChangeNotifier {
     if (!_senderReceiverIdentityVerified || !identical(socket, _socket) ||
         !identical(socket, _genreDeliverySocket) ||
         data['track'] != _genreDeliveryTrack ||
-        data['genre'] != _genreDeliveryValue || _genreDeliveryValue.isEmpty) return;
+        data['genre'] != _genreDeliveryValue || _genreDeliveryValue.isEmpty ||
+        (data.containsKey('genreManual') && data['genreManual'] != _genreDeliveryManual)) return;
     _genreAcknowledged = true;
     genreTransferStatus = 'Receiver confirmed $_genreDeliveryValue';
     debugPrint('VYBE Connect genre ACK: $_genreDeliveryValue for $_genreDeliveryTrack');
@@ -3053,6 +3071,7 @@ class VybeLink extends ChangeNotifier {
           albumValue: data['album'] is String ? data['album'] : '',
           genreValue: data['genre'] is String ? data['genre'] : '',
           remoteGenreStatus: data['genreStatus'] is String ? data['genreStatus'] : '',
+           remoteGenreManual: data['genreManual'] == true,
           isPlaying: data['playing'] == true,
           isActive: data['active'] == true,
           duration: (data['duration'] as num?)?.toInt() ?? 0,
@@ -3065,7 +3084,8 @@ class VybeLink extends ChangeNotifier {
       } else if (data['kind'] == 'genre' && track == lastReceivedTrack) {
         final value = GenreFanart.normalize(data['genre'] is String ? data['genre'] as String : '');
         if (value.isEmpty) return;
-        if (_model?.applyLinkGenre(track, value) != true) {
+        final manual = data['genreManual'] == true;
+        if (_model?.applyLinkGenre(track, value, manual: manual) != true) {
           genreTransferStatus = 'Genre received; current track not ready';
           return; // No acknowledgement: sender retries.
         }
@@ -3074,6 +3094,7 @@ class VybeLink extends ChangeNotifier {
         try {
           _socket?.writeln(jsonEncode({
             'v': 2, 'kind': 'genre_ack', 'track': track, 'genre': value,
+             'genreManual': manual,
           }));
         } catch (_) {}
       } else if (data['kind'] == 'prefetch' && track == lastReceivedTrack) {

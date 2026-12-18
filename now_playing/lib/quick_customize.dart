@@ -207,6 +207,49 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
       ]));
   }
 
+  Widget _genrePicker() {
+    final model = widget.model;
+    final id = GenreFanart.normalize(model?.genre ?? '');
+    final index = GenreFanart.ids.indexOf(id);
+    final phoneManual = model?.linkGenreIsManual == true && index >= 0;
+    final status = model?.genreLookupStatus ?? '';
+    final canRetry = model != null && !model.isLinkReceiver && index < 0 &&
+        (status.startsWith('Lookup failed') || status.startsWith('Wikidata searched:') ||
+         status.startsWith('Ambiguous') || status.startsWith('No ') ||
+         status.startsWith('Artist identity'));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        const SizedBox(width: 110, child: Text('Genre', style: TextStyle(fontSize: 13))),
+        Expanded(child: DropdownButton<int>(
+          value: phoneManual ? index + 1 : s.genreFanartSelection,
+          isExpanded: true,
+          itemHeight: widget.headUnit ? 58 : 48,
+          dropdownColor: const Color(0xFF242833),
+          items: [
+            const DropdownMenuItem(value: 0, child: Text('Automatic')),
+            for (var i = 0; i < GenreFanart.labels.length; i++)
+              DropdownMenuItem(value: i + 1, child: Text(GenreFanart.labels[i])),
+          ],
+          onChanged: phoneManual ? null : (i) {
+            if (i != null) s.update(() => s.genreFanartSelection = i);
+          },
+        )),
+      ]),
+      if (phoneManual)
+        const Text('Selected on the connected phone. Change it there, or set the phone to Automatic.',
+          style: TextStyle(fontSize: 12, color: Colors.white60))
+      else if (s.genreFanartSelection == 0 && model != null)
+        Row(children: [
+          Expanded(child: Text(index < 0 ? 'Genre: ' + status :
+            'Detected genre: ' + GenreFanart.labels[index] + ' • ' + status,
+            style: const TextStyle(fontSize: 12, color: Colors.white60))),
+          if (canRetry) TextButton(
+            onPressed: () { model.resolveGenre(force: true); },
+            child: const Text('Retry')),
+        ]),
+    ]);
+  }
+
   Widget _genreControls() {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (!s.fanartGenreMix)
@@ -216,38 +259,10 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
         const Text('Alternates artist and genre artwork using the fanart rotation interval.',
           style: TextStyle(fontSize: 12, color: Colors.white60)),
       if (s.fanartGenreMix || s.genreFanartMode != 0) ...[
-        Row(children: [
-          const SizedBox(width: 110, child: Text('Genre', style: TextStyle(fontSize: 13))),
-          Expanded(child: DropdownButton<int>(
-            value: s.genreFanartSelection,
-            isExpanded: true,
-            itemHeight: widget.headUnit ? 58 : 48,
-            dropdownColor: const Color(0xFF242833),
-            items: [
-              const DropdownMenuItem(value: 0, child: Text('Automatic')),
-              for (var i = 0; i < GenreFanart.labels.length; i++)
-                DropdownMenuItem(value: i + 1, child: Text(GenreFanart.labels[i])),
-            ],
-            onChanged: (i) { if (i != null) s.update(() => s.genreFanartSelection = i); },
-          )),
-        ]),
-        if (s.genreFanartSelection == 0 && widget.model != null)
-          AnimatedBuilder(animation: widget.model!, builder: (context, _) {
-            final id = GenreFanart.normalize(widget.model!.genre);
-            final index = GenreFanart.ids.indexOf(id);
-            final status = widget.model!.genreLookupStatus;
-            final canRetry = index < 0 && (status.startsWith('Lookup failed') ||
-                status.startsWith('Ambiguous') || status.startsWith('No ') ||
-                status.startsWith('Artist identity'));
-            return Row(children: [
-              Expanded(child: Text(index < 0 ? 'Genre: ' + status :
-                'Detected genre: ' + GenreFanart.labels[index] + ' • ' + status,
-                style: const TextStyle(fontSize: 12, color: Colors.white60))),
-              if (canRetry) TextButton(
-                onPressed: () { widget.model!.resolveGenre(force: true); },
-                child: const Text('Retry')),
-            ]);
-          }),
+        if (widget.model == null)
+          _genrePicker()
+        else
+          AnimatedBuilder(animation: widget.model!, builder: (context, _) => _genrePicker()),
         if (GenreFanart.ids.any((id) => GenreFanart.count(id) > 1))
         SwitchListTile(contentPadding: EdgeInsets.zero,
           title: const Text('Rotate genre artwork'),

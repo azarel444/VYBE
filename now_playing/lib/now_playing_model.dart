@@ -63,6 +63,8 @@ class NowPlayingModel extends ChangeNotifier {
   String album = '';
   String genre = '';
   String genreSource = '';
+  static const _linkManualGenreSource = 'VYBE Connect • phone selection';
+  bool get linkGenreIsManual => _linkReceiverActive && genreSource == _linkManualGenreSource;
   String get genreLookupStatus {
     if (genreSource == 'Player tag') return genreSource;
     if (!active || title.trim().isEmpty || artist.trim().isEmpty) return 'Waiting for track metadata';
@@ -1542,7 +1544,7 @@ class NowPlayingModel extends ChangeNotifier {
   void applyLinkMetadata({required String titleValue, required String artistValue,
       required String albumValue, required bool isPlaying, required bool isActive,
       required int duration, required int position, String genreValue = '',
-      String remoteGenreStatus = '', Uint8List? artwork,
+      String remoteGenreStatus = '', bool remoteGenreManual = false, Uint8List? artwork,
       String remoteVideoId = '', bool remoteVideoPlaying = false,
       int remoteVideoPosition = 0}) {
     if (!_linkReceiverActive) return;
@@ -1578,12 +1580,15 @@ class NowPlayingModel extends ChangeNotifier {
       lyrics = null; _lyricsToken++;
     }
     title = titleValue; artist = artistValue; album = albumValue;
-    // A metadata refresh for the same song must not wipe a verified
-    // genre already received. Never carry it to a different track.
-    if (GenreFanart.normalize(genreValue).isNotEmpty) {
-      genre = genreValue;
-      genreSource = 'VYBE Connect';
-    } else if (changed || GenreFanart.normalize(genre).isEmpty) {
+    // Never carry a genre to a different track. When the phone switches
+    // from Manual to Automatic, clear the old override even if the new
+    // automatic lookup has not finished yet. Ordinary metadata refreshes
+    // still preserve a verified automatically received genre.
+    final normalizedGenre = GenreFanart.normalize(genreValue);
+    if (normalizedGenre.isNotEmpty) {
+      genre = normalizedGenre;
+      genreSource = remoteGenreManual ? _linkManualGenreSource : 'VYBE Connect';
+    } else if (changed || linkGenreIsManual || GenreFanart.normalize(genre).isEmpty) {
       genre = '';
       genreSource = remoteGenreStatus.isEmpty ? '' : 'Phone: $remoteGenreStatus';
     }
@@ -1620,13 +1625,14 @@ class NowPlayingModel extends ChangeNotifier {
 
   /// Independent, acknowledged genre delivery. Reject stale packets and
   /// notify every theme, including MVP, only when the value changes.
-  bool applyLinkGenre(String track, String value) {
+  bool applyLinkGenre(String track, String value, {bool manual = false}) {
     if (_disposed || !_linkReceiverActive || !active || track != _trackKey) return false;
     final normalized = GenreFanart.normalize(value);
     if (normalized.isEmpty) return false;
-    if (GenreFanart.normalize(genre) != normalized || genreSource != 'VYBE Connect') {
+    final source = manual ? _linkManualGenreSource : 'VYBE Connect';
+    if (GenreFanart.normalize(genre) != normalized || genreSource != source) {
       genre = normalized;
-      genreSource = 'VYBE Connect';
+      genreSource = source;
       notifyListeners();
     }
     return true;
