@@ -130,6 +130,7 @@ class AppSettings extends ChangeNotifier {
   bool fanartGenreMix = false;
   int genreFanartSelection = 0;
   bool genreFanartRotate = true;
+  bool genreAllAssociated = true;
   bool genreMatchAlbumColors = false;
   double genreMatchIntensity = .65;
   bool useArtistClearLogo = true; // Per-theme artist-name replacement.
@@ -576,6 +577,7 @@ class AppSettings extends ChangeNotifier {
     'fanartGenreMix': fanartGenreMix,
     'genreFanartSelection': genreFanartSelection,
     'genreFanartRotate': genreFanartRotate,
+    'genreAllAssociated': genreAllAssociated,
     'genreMatchAlbumColors': genreMatchAlbumColors,
     'genreMatchIntensity': genreMatchIntensity,
     'useArtistClearLogo': useArtistClearLogo,
@@ -678,6 +680,7 @@ class AppSettings extends ChangeNotifier {
     fanartGenreMix = flag('fanartGenreMix', false);
     genreFanartSelection = integer('genreFanartSelection', 0, 0, GenreFanart.ids.length);
     genreFanartRotate = flag('genreFanartRotate', true);
+    genreAllAssociated = flag('genreAllAssociated', true);
     genreMatchAlbumColors = flag('genreMatchAlbumColors', false);
     genreMatchIntensity = number('genreMatchIntensity', .65, 0.0, 1.0);
     useArtistClearLogo = flag('useArtistClearLogo', true);
@@ -949,6 +952,7 @@ class AppSettings extends ChangeNotifier {
     fanartGenreMix = p.getBool('fanartGenreMix') ?? false;
     genreFanartSelection = _int(p, 'genreFanartSelection', 0, 0, GenreFanart.ids.length);
     genreFanartRotate = p.getBool('genreFanartRotate') ?? true;
+    genreAllAssociated = p.getBool('genreAllAssociated') ?? true;
     genreMatchAlbumColors = p.getBool('genreMatchAlbumColors') ?? false;
     genreMatchIntensity = (p.getDouble('genreMatchIntensity') ?? .65).clamp(0.0, 1.0).toDouble();
     useArtistClearLogo = p.getBool('useArtistClearLogo') ?? true;
@@ -1199,6 +1203,7 @@ class AppSettings extends ChangeNotifier {
     await p.setBool('fanartGenreMix', fanartGenreMix);
     await p.setInt('genreFanartSelection', genreFanartSelection);
     await p.setBool('genreFanartRotate', genreFanartRotate);
+    await p.setBool('genreAllAssociated', genreAllAssociated);
     await p.setBool('genreMatchAlbumColors', genreMatchAlbumColors);
     await p.setDouble('genreMatchIntensity', genreMatchIntensity);
     await p.setBool('useArtistClearLogo', useArtistClearLogo);

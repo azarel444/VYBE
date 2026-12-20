@@ -55,5 +55,68 @@
   ],
   "orchestral": [
     "assets/genre_fanart/orchestral_01.webp"
+  ],
+  "house": [
+    "assets/genre_fanart/house_01.webp"
+  ],
+  "deep_house": [
+    "assets/genre_fanart/deep_house_01.webp"
+  ],
+  "progressive_house": [
+    "assets/genre_fanart/progressive_house_01.webp"
+  ],
+  "tech_house": [
+    "assets/genre_fanart/tech_house_01.webp"
+  ],
+  "techno": [
+    "assets/genre_fanart/techno_01.webp"
+  ],
+  "melodic_techno": [
+    "assets/genre_fanart/melodic_techno_01.webp"
+  ],
+  "trance": [
+    "assets/genre_fanart/trance_01.webp"
+  ],
+  "psytrance": [
+    "assets/genre_fanart/psytrance_01.webp"
+  ],
+  "drum_bass": [
+    "assets/genre_fanart/drum_bass_01.webp"
+  ],
+  "dubstep": [
+    "assets/genre_fanart/dubstep_01.webp"
+  ],
+  "breakbeat": [
+    "assets/genre_fanart/breakbeat_01.webp"
+  ],
+  "downtempo": [
+    "assets/genre_fanart/downtempo_01.webp"
+  ],
+  "synthwave": [
+    "assets/genre_fanart/synthwave_01.webp"
+  ],
+  "darksynth": [
+    "assets/genre_fanart/darksynth_01.webp"
+  ],
+  "vaporwave": [
+    "assets/genre_fanart/vaporwave_01.webp"
+  ],
+  "chillwave": [
+    "assets/genre_fanart/chillwave_01.webp"
+  ],
+  "synthpop": [
+    "assets/genre_fanart/synthpop_01.webp"
+  ],
+  "nu_disco": [
+    "assets/genre_fanart/nu_disco_01.webp"
+  ],
+  "festival_edm": [
+    "assets/genre_fanart/festival_edm_01.webp"
+  ],
+  "future_bass": [
+    "assets/genre_fanart/future_bass_01.webp"
+  ],
+  "hard_dance": [
+    "assets/genre_fanart/hard_dance_01.webp"
   ]
 }

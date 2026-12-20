@@ -101,12 +101,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   Uint8List? _fanartBytes;
   Uint8List? _genreBytes;
   String _genreAsset = '';
+  String _genreRequestedPool = '';
   String _loadedGenre = '';
   int _genreRequest = 0;
   Timer? _genreCycleTimer;
   Timer? _mixedArtTimer;
   int _mixedArtSeconds = 0;
-  int _mixedGenreIndex = 0;
   bool _mixedShowGenre = false;
   String _mixedTrack = '';
   String _mixedGenre = '';
@@ -121,10 +121,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       (_isGenreTheme ? !settings.fanartOverride : settings.backgroundSource == 6 ||
           (settings.backgroundSource == 0 && settings.fanartMode == 1)) &&
       (_fanartArtist != model.artist.trim() || _fanartBytes == null) &&
-      _genreBytes != null && _loadedGenre == _selectedGenre &&
+      _genreBytes != null && _loadedGenre == _genrePoolKey &&
       model.art != null && !model.art!.flat;
   bool get _showGenreAlbum => _genreAlbumPhase && _canRotateGenreAlbum;
-  String get _genreAlbumKey => '${model.artist}|${model.title}|${model.album}|$_selectedGenre';
+  String get _genreAlbumKey => '${model.artist}|${model.title}|${model.album}|$_genrePoolKey';
 
   void _syncGenreAlbumRotation() {
     final track = _genreAlbumKey;
@@ -173,9 +173,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       _mixedArtTimer?.cancel();
       _mixedArtTimer = null;
     }
-    if (_mixedGenre != _selectedGenre) {
-      _mixedGenre = _selectedGenre;
-      _mixedGenreIndex = 0;
+    if (_mixedGenre != _genrePoolKey) {
+      _mixedGenre = _genrePoolKey;
       _mixedShowGenre = false;
     }
     _fanartCycleTimer?.cancel();
@@ -186,20 +185,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _mixedArtTimer = Timer.periodic(Duration(seconds: seconds), (_) {
       if (!mounted || !_mixedFanart || !model.active || model.isSpotifyAdvertisement) return;
       final artistReady = _fanartArtist == model.artist.trim() && _fanartBytes != null;
-      final genreReady = _genreBytes != null && _loadedGenre == _selectedGenre;
+      final genreReady = _genreBytes != null && _loadedGenre == _genrePoolKey;
       final wasGenre = _mixedShowGenre && genreReady;
       if (!artistReady && !genreReady) return;
       final nextGenre = genreReady && (!artistReady || !wasGenre);
       setState(() {
         _mixedShowGenre = nextGenre;
-        if (nextGenre) {
-          final count = GenreFanart.count(_selectedGenre);
-          if (count > 1 && settings.genreFanartRotate) {
-            var next = _fanartRandom.nextInt(count - 1);
-            if (next >= _mixedGenreIndex) next++;
-            _mixedGenreIndex = next;
-          }
-        } else if (artistReady && _fanartGallery.length > 1) {
+        if (!nextGenre && artistReady && _fanartGallery.length > 1) {
           var next = _fanartRandom.nextInt(_fanartGallery.length - 1);
           if (next >= _fanartGalleryIndex) next++;
           _fanartGalleryIndex = next;
@@ -219,19 +211,31 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final index = settings.genreFanartSelection - 1;
     return index >= 0 && index < GenreFanart.ids.length ? GenreFanart.ids[index] : '';
   }
-  String get _selectedGenre {
-    // A connected phone's explicit selection takes precedence temporarily;
-    // never overwrite the receiver's saved per-theme genre preference.
-    final received = GenreFanart.normalize(model.genre);
-    if (model.linkGenreIsManual && received.isNotEmpty) return received;
+  // Phone manual selection overrides only the current Connect session.
+  // Otherwise local explicit choices remain independent of the phone.
+  bool get _usesPhoneGenreRotation => model.isLinkReceiver &&
+      (model.linkGenreIsManual || _manualGenreSelection.isEmpty);
+  bool get _allAssociatedGenres => _usesPhoneGenreRotation
+      ? model.linkGenreAllAssociated ?? settings.genreAllAssociated : settings.genreAllAssociated;
+  bool get _rotateGenreImages => _usesPhoneGenreRotation
+      ? model.linkGenreRotate ?? settings.genreFanartRotate : settings.genreFanartRotate;
+  int get _genreIntervalSeconds => _usesPhoneGenreRotation
+      ? model.linkGenreRotationSeconds ?? settings.fanartCycleSeconds : settings.fanartCycleSeconds;
+  List<String> get _selectedGenreFamilies {
+    final received = model.genreFamilies;
+    if (model.linkGenreIsManual && received.isNotEmpty) return [received.first];
     final manual = _manualGenreSelection;
-    return manual.isNotEmpty ? manual : received;
+    if (manual.isNotEmpty) return [manual];
+    if (received.isEmpty) return const [];
+    return _allAssociatedGenres ? received : [received.first];
   }
+  String get _selectedGenre => _selectedGenreFamilies.isEmpty ? '' : _selectedGenreFamilies.first;
+  String get _genrePoolKey => _selectedGenreFamilies.join('|');
   Uint8List? get _displayFanart {
     final artist = _fanartArtist == model.artist.trim() ? _fanartBytes : null;
     final allowArtist = !_isGenreTheme || !settings.fanartOverride;
     final genre = (settings.genreFanartMode != 0 || _mixedFanart) &&
-        _loadedGenre == _selectedGenre ? _genreBytes : null;
+        _loadedGenre == _genrePoolKey ? _genreBytes : null;
     if (!allowArtist || _showGenreAlbum) return null;
     if (_mixedFanart) return _mixedShowGenre ? genre ?? artist : artist ?? genre;
     if (settings.genreFanartMode == 2 && genre != null) return genre;
@@ -242,7 +246,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _syncMixedArtRotation();
     _syncGenreAlbumRotation();
     final enabled = (settings.genreFanartMode != 0 || _mixedFanart) && (_isGenreTheme || settings.backgroundSource == 6 || (settings.backgroundSource == 0 && settings.fanartMode == 1)) && (!_isGenreTheme || !settings.fanartOverride);
-    final genre = enabled && model.active ? _selectedGenre : '';
+    final families = enabled && model.active ? _selectedGenreFamilies : const <String>[];
+    final poolKey = families.join('|');
     // Genre metadata is independent of album-cover lookup and available
     // across themes; resolve once per track while Automatic genre is enabled.
     // Connect's independent metadata demand is managed by its own model
@@ -252,21 +257,29 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     model.setGenreLookupEnabled(autoGenre);
     if (autoGenre) unawaited(model.resolveGenre());
     model.scheduleGenrePrefetch();
-    if (!_mixedFanart && genre.isNotEmpty && settings.genreFanartRotate && GenreFanart.count(genre) > 1) {
+    if (families.isNotEmpty && _rotateGenreImages && GenreFanart.imageCount(families) > 1) {
       _genreCycleTimer ??= Timer.periodic(const Duration(seconds: 1), (_) { if (mounted) _loadGenreFanart(); });
     } else { _genreCycleTimer?.cancel(); _genreCycleTimer = null; }
-    final path = _mixedFanart && GenreFanart.ids.contains(genre)
-        ? 'assets/genre_fanart/${genre}_0${_mixedGenreIndex % GenreFanart.count(genre) + 1}.webp'
-        : GenreFanart.asset(genre, '${model.title}|${model.artist}|${model.album}', model.positionMs, settings.fanartCycleSeconds, settings.genreFanartRotate);
-    if (path == _genreAsset) return;
+    // When another source alternates with genre art, advance the genre
+    // family only on its own turn. This avoids skipping every other family
+    // when the catalogue contains an even number of them.
+    final artistReady = _fanartArtist == model.artist.trim() && _fanartBytes != null;
+    final albumAlternates = (_mixedFanart || settings.genreFanartMode == 1) &&
+        !artistReady && model.art != null && !model.art!.flat;
+    final stride = (_mixedFanart && artistReady) || albumAlternates ? 2 : 1;
+    final path = GenreFanart.assetForFamilies(families,
+        '${model.title}|${model.artist}|${model.album}', model.positionMs,
+        _genreIntervalSeconds, _rotateGenreImages, stride: stride);
+    if (path == _genreAsset && poolKey == _genreRequestedPool) return;
     _genreAsset = path;
+    _genreRequestedPool = poolKey;
     final request = ++_genreRequest;
-    if (genre != _loadedGenre) _genreBytes = null;
-    if (path.isEmpty) return;
+    if (poolKey != _loadedGenre) _genreBytes = null;
+    if (path.isEmpty) { _loadedGenre = ''; _genreBytes = null; return; }
     rootBundle.load(path).then<void>((data) {
       if (!mounted || request != _genreRequest) return;
       setState(() {
-        _loadedGenre = genre;
+        _loadedGenre = poolKey;
         _genreBytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
         _syncGenreAlbumRotation();
       });
@@ -563,6 +576,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (!widget.driveHost) {
       VybeLink.instance.addListener(_onLinkFanart);
       VybeLink.instance.initialize(model);
+      VybeLink.instance.setManualGenreSelection(_manualGenreSelection,
+          allAssociated: settings.genreAllAssociated, rotate: settings.genreFanartRotate,
+          rotationSeconds: settings.fanartCycleSeconds);
       unawaited(AmbientSync.instance.load().then((_) {
         if (mounted) _syncAmbient();
       }));
@@ -973,7 +989,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   void _onSettings() {
     if (!mounted) return;
-    if (!widget.driveHost) VybeLink.instance.setManualGenreSelection(_manualGenreSelection);
+    if (!widget.driveHost) VybeLink.instance.setManualGenreSelection(_manualGenreSelection,
+        allAssociated: settings.genreAllAssociated, rotate: settings.genreFanartRotate,
+        rotationSeconds: settings.fanartCycleSeconds);
     if (settings.theme != AppSettings.tMusicVideo) _musicVideoIsPlaying = false;
     PerformanceDiagnostics.event('settings notifications');
     _syncAmbient();

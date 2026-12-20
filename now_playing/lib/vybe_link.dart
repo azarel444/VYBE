@@ -42,8 +42,12 @@ class VybeLink extends ChangeNotifier {
   Socket? _genreDeliverySocket;
   String _genreDeliveryTrack = '';
   String _genreDeliveryValue = '';
+  String _genreDeliveryFamilies = '';
   bool _genreDeliveryManual = false;
   String _manualGenreSelection = '';
+  bool _genreAllAssociated = true;
+  bool _genreRotate = true;
+  int _genreRotationSeconds = 10;
   bool _genreAcknowledged = false;
   int _genreSentAt = 0;
   String genreTransferStatus = 'No genre transferred';
@@ -2531,10 +2535,16 @@ class VybeLink extends ChangeNotifier {
   }
   /// This is a display selection, not a verified artist classification.
   /// Apply it immediately to Connect without modifying model.genre or caches.
-  void setManualGenreSelection(String selection) {
+  void setManualGenreSelection(String selection, {bool allAssociated = true,
+      bool rotate = true, int rotationSeconds = 10}) {
     final normalized = GenreFanart.normalize(selection);
-    if (_manualGenreSelection == normalized) return;
+    final seconds = rotationSeconds.clamp(5, 300).toInt();
+    if (_manualGenreSelection == normalized && _genreAllAssociated == allAssociated &&
+        _genreRotate == rotate && _genreRotationSeconds == seconds) return;
     _manualGenreSelection = normalized;
+    _genreAllAssociated = allAssociated;
+    _genreRotate = rotate;
+    _genreRotationSeconds = seconds;
     _model?.setLinkGenreSourceEnabled(enabled && role == 'sender' && normalized.isEmpty);
     if (enabled && role == 'sender') _send();
   }
@@ -2554,8 +2564,13 @@ class VybeLink extends ChangeNotifier {
         model.active && !model.isSpotifyAdvertisement;
     model.setLinkGenreSourceEnabled(_manualGenreSelection.isEmpty);
     if (_manualGenreSelection.isEmpty) unawaited(model.resolveGenre());
-    final genreValue = !model.active || model.isSpotifyAdvertisement ? '' :
-        manualGenre ? _manualGenreSelection : GenreFanart.normalize(model.genre);
+    final genreFamilies = !model.active || model.isSpotifyAdvertisement
+        ? const <String>[]
+        : manualGenre ? <String>[_manualGenreSelection] : model.genreFamilies;
+    // Legacy peers understand the original 19 parent IDs. New peers
+    // receive the ordered verified family IDs alongside the parent.
+    final genreValue = genreFamilies.isEmpty ? '' : GenreFanart.parentOf(genreFamilies.first);
+    final genreFamilyKey = genreFamilies.join('|');
     final track = '${model.title}|${model.artist}|${model.album}';
     final changed = track != _lastTrack;
     if (changed) {
@@ -2582,13 +2597,15 @@ class VybeLink extends ChangeNotifier {
     final videoPlaying = hasEmbed ? _embedPlaying : model.playing;
     final videoPosition = hasEmbed ? _embedPosition : model.positionMs;
     final genreStatus = manualGenre ? 'Manual phone selection' : model.genreLinkStatus;
-    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying|$genreValue|$manualGenre|$genreStatus';
+    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying|$genreValue|$manualGenre|$genreStatus|$genreFamilyKey|$_genreAllAssociated|$_genreRotate|$_genreRotationSeconds';
     if (changed || state != _lastMetadataState ||
         now - _lastMetadataSentAt >= 2000) {
       final payload = jsonEncode({
         'v': 2, 'kind': 'meta', 'track': track,
         'title': model.title, 'artist': model.artist, 'album': model.album,
         'genre': genreValue, 'genreStatus': genreStatus, 'genreManual': manualGenre,
+        'genreFamilies': genreFamilies, 'genreAllAssociated': _genreAllAssociated,
+        'genreRotate': _genreRotate, 'genreRotationSeconds': _genreRotationSeconds,
         'playing': model.playing, 'active': model.active,
         'duration': model.durationMs, 'position': model.positionMs,
         'videoId': videoId, 'videoPlaying': videoPlaying,
@@ -2605,7 +2622,7 @@ class VybeLink extends ChangeNotifier {
     }
     // Deliver resolved genre before large artwork transfers. Confirm
     // application to the correct song, not merely a successful write.
-    _sendGenre(socket, track, genreValue, manualGenre, now);
+    _sendGenre(socket, track, genreValue, genreFamilies, manualGenre, now);
     // Send the *whole* timed lyric sheet in a compact JSON message after
     // metadata, whenever the async lookup resolves. The receiver uses the
     // existing, interpolated playback position for line highlighting.
@@ -2955,13 +2972,15 @@ class VybeLink extends ChangeNotifier {
     }();
   }
 
-  void _sendGenre(Socket socket, String track, String value, bool manual, int now) {
+  void _sendGenre(Socket socket, String track, String value, List<String> families, bool manual, int now) {
+    final familyKey = families.join('|');
     if (!identical(_genreDeliverySocket, socket) ||
         _genreDeliveryTrack != track || _genreDeliveryValue != value ||
-        _genreDeliveryManual != manual) {
+        _genreDeliveryFamilies != familyKey || _genreDeliveryManual != manual) {
       _genreDeliverySocket = socket;
       _genreDeliveryTrack = track;
       _genreDeliveryValue = value;
+      _genreDeliveryFamilies = familyKey;
       _genreDeliveryManual = manual;
       _genreAcknowledged = false;
       _genreSentAt = 0;
@@ -2972,6 +2991,7 @@ class VybeLink extends ChangeNotifier {
     try {
       socket.writeln(jsonEncode({
         'v': 2, 'kind': 'genre', 'track': track, 'genre': value, 'genreManual': manual,
+        'genreFamilies': families,
       }));
       _genreSentAt = now;
       genreTransferStatus = 'Sent $value; awaiting receiver acknowledgement';
@@ -2986,7 +3006,8 @@ class VybeLink extends ChangeNotifier {
         !identical(socket, _genreDeliverySocket) ||
         data['track'] != _genreDeliveryTrack ||
         data['genre'] != _genreDeliveryValue || _genreDeliveryValue.isEmpty ||
-        (data.containsKey('genreManual') && data['genreManual'] != _genreDeliveryManual)) return;
+        (data.containsKey('genreManual') && data['genreManual'] != _genreDeliveryManual) ||
+        (data['genreFamilies'] is List && (data['genreFamilies'] as List).whereType<String>().join('|') != _genreDeliveryFamilies)) return;
     _genreAcknowledged = true;
     genreTransferStatus = 'Receiver confirmed $_genreDeliveryValue';
     debugPrint('VYBE Connect genre ACK: $_genreDeliveryValue for $_genreDeliveryTrack');
@@ -3070,6 +3091,11 @@ class VybeLink extends ChangeNotifier {
           artistValue: data['artist'] is String ? data['artist'] : '',
           albumValue: data['album'] is String ? data['album'] : '',
           genreValue: data['genre'] is String ? data['genre'] : '',
+          genreFamilyValues: data['genreFamilies'] is List
+              ? (data['genreFamilies'] as List).whereType<String>().take(GenreFanart.ids.length).toList() : const [],
+          remoteGenreAllAssociated: data['genreAllAssociated'] is bool ? data['genreAllAssociated'] as bool : null,
+          remoteGenreRotate: data['genreRotate'] is bool ? data['genreRotate'] as bool : null,
+          remoteGenreRotationSeconds: data['genreRotationSeconds'] is num ? (data['genreRotationSeconds'] as num).toInt() : null,
           remoteGenreStatus: data['genreStatus'] is String ? data['genreStatus'] : '',
            remoteGenreManual: data['genreManual'] == true,
           isPlaying: data['playing'] == true,
@@ -3085,7 +3111,10 @@ class VybeLink extends ChangeNotifier {
         final value = GenreFanart.normalize(data['genre'] is String ? data['genre'] as String : '');
         if (value.isEmpty) return;
         final manual = data['genreManual'] == true;
-        if (_model?.applyLinkGenre(track, value, manual: manual) != true) {
+        final families = data['genreFamilies'] is List
+            ? GenreFanart.familiesForLabels((data['genreFamilies'] as List).whereType<String>().take(GenreFanart.ids.length))
+            : const <String>[];
+        if (_model?.applyLinkGenre(track, value, manual: manual, families: families) != true) {
           genreTransferStatus = 'Genre received; current track not ready';
           return; // No acknowledgement: sender retries.
         }
@@ -3095,6 +3124,7 @@ class VybeLink extends ChangeNotifier {
           _socket?.writeln(jsonEncode({
             'v': 2, 'kind': 'genre_ack', 'track': track, 'genre': value,
              'genreManual': manual,
+             if (data['genreFamilies'] is List) 'genreFamilies': families,
           }));
         } catch (_) {}
       } else if (data['kind'] == 'prefetch' && track == lastReceivedTrack) {

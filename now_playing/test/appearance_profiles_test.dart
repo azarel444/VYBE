@@ -40,6 +40,7 @@ void main() {
     final s = AppSettings();
     await s.load();
     expect(s.activeUserProfileName, 'Default');
+    expect(s.genreAllAssociated, true);
     expect(s.theme, 10);
     expect(s.cinematicAnimationSpeed, 2.25);
     expect(s.genreFanartSelection, 11);
@@ -64,10 +65,12 @@ void main() {
       s.bgBlur = 2;
       s.focusedLandscapeStyle = 0;
       s.cinematicPalette = 23;
+      s.genreAllAssociated = false;
     });
     await s.save();
 
     await s.selectUserProfile(original);
+    expect(s.genreAllAssociated, true);
     expect(s.theme, 10);
     expect(s.genreFanartSelection, 11);
     expect(s.cinematicAnimationSpeed, 2.25);
@@ -78,6 +81,7 @@ void main() {
     await s.save();
 
     await s.selectUserProfile(partner);
+    expect(s.genreAllAssociated, false);
     expect(s.bgBlur, 2);
     expect(s.cinematicPalette, 23);
     expect(s.focusedLandscapeStyle, 0);

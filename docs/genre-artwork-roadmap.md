@@ -1,6 +1,6 @@
 # VYBE genre artwork — proposed production roadmap
 
-19 existing parent genres and 126 proposed visual subgenre branches (one new image each, 145 categories including parents). This is a curated artwork taxonomy, not an exhaustive musicological genre list. A branch can group closely related tags when their visual identities overlap. Review the list before production.
+19 existing parent genres and a revised roadmap of 132 visual subgenre branches (151 categories including parents), including the 21 approved Electronic artwork families. The remaining branches are proposed. This is a curated artwork taxonomy, not an exhaustive musicological genre list. A branch can group closely related tags when their visual identities overlap. Review the list before production.
 
 ## Production rules
 
@@ -65,23 +65,31 @@
 - [ ] Quiet Storm
 - [ ] New Jack Swing
 
-### Electronic (15)
+### Electronic (21 — approved initial Pro artwork)
 
-- [ ] House
-- [ ] Deep House
-- [ ] Progressive House
-- [ ] Tech House
-- [ ] Techno
-- [ ] Trance
-- [ ] Psytrance
-- [ ] Drum & Bass
-- [ ] Dubstep
-- [ ] UK Garage
-- [ ] Breakbeat
-- [ ] Downtempo/Trip Hop
-- [ ] Synthwave
-- [ ] Festival EDM
-- [ ] Future Bass
+- [x] House
+- [x] Deep House
+- [x] Progressive House
+- [x] Tech House
+- [x] Techno
+- [x] Melodic Techno
+- [x] Trance
+- [x] Psytrance
+- [x] Drum & Bass
+- [x] Dubstep
+- [x] Breakbeat
+- [x] Downtempo
+- [x] Synthwave
+- [x] Darksynth
+- [x] Vaporwave
+- [x] Chillwave
+- [x] Synthpop
+- [x] Nu-Disco
+- [x] Festival EDM
+- [x] Future Bass
+- [x] Hard Dance
+
+UK Garage has no separately approved image in this pass and continues to use General Electronic fallback. The 21 base images are included with Pro; only additional variations are intended for separate artwork packs.
 
 ### Lofi (3)
 

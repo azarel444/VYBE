@@ -209,9 +209,14 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
 
   Widget _genrePicker() {
     final model = widget.model;
-    final id = GenreFanart.normalize(model?.genre ?? '');
+    final families = model?.genreFamilies ?? const <String>[];
+    final id = families.isEmpty ? '' : families.first;
     final index = GenreFanart.ids.indexOf(id);
     final phoneManual = model?.linkGenreIsManual == true && index >= 0;
+    final selected = phoneManual ? id : s.genreFanartSelection > 0 && s.genreFanartSelection <= GenreFanart.ids.length
+        ? GenreFanart.ids[s.genreFanartSelection - 1] : '';
+    final parent = GenreFanart.parentOf(selected);
+    final parentIndex = GenreFanart.parentIds.indexOf(parent) + 1;
     final status = model?.genreLookupStatus ?? '';
     final canRetry = model != null && !model.isLinkReceiver && index < 0 &&
         (status.startsWith('Lookup failed') || status.startsWith('Wikidata searched:') ||
@@ -221,17 +226,34 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
       Row(children: [
         const SizedBox(width: 110, child: Text('Genre', style: TextStyle(fontSize: 13))),
         Expanded(child: DropdownButton<int>(
-          value: phoneManual ? index + 1 : s.genreFanartSelection,
+          value: parentIndex,
           isExpanded: true,
           itemHeight: widget.headUnit ? 58 : 48,
           dropdownColor: const Color(0xFF242833),
           items: [
             const DropdownMenuItem(value: 0, child: Text('Automatic')),
-            for (var i = 0; i < GenreFanart.labels.length; i++)
-              DropdownMenuItem(value: i + 1, child: Text(GenreFanart.labels[i])),
+            for (var i = 0; i < GenreFanart.parentIds.length; i++)
+              DropdownMenuItem(value: i + 1, child: Text(GenreFanart.label(GenreFanart.parentIds[i]))),
           ],
           onChanged: phoneManual ? null : (i) {
             if (i != null) s.update(() => s.genreFanartSelection = i);
+          },
+        )),
+      ]),
+      if (parent == 'electronic') Row(children: [
+        const SizedBox(width: 110, child: Text('Electronic style', style: TextStyle(fontSize: 13))),
+        Expanded(child: DropdownButton<String>(
+          value: selected,
+          isExpanded: true,
+          itemHeight: widget.headUnit ? 58 : 48,
+          dropdownColor: const Color(0xFF242833),
+          items: [
+            const DropdownMenuItem(value: 'electronic', child: Text('General Electronic')),
+            for (final id in GenreFanart.electronicIds)
+              DropdownMenuItem(value: id, child: Text(GenreFanart.label(id))),
+          ],
+          onChanged: phoneManual ? null : (value) {
+            if (value != null) s.update(() => s.genreFanartSelection = GenreFanart.ids.indexOf(value) + 1);
           },
         )),
       ]),
@@ -241,7 +263,7 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
       else if (s.genreFanartSelection == 0 && model != null)
         Row(children: [
           Expanded(child: Text(index < 0 ? 'Genre: ' + status :
-            'Detected genre: ' + GenreFanart.labels[index] + ' • ' + status,
+            'Detected genres: ' + families.map(GenreFanart.label).join(' • ') + ' • ' + status,
             style: const TextStyle(fontSize: 12, color: Colors.white60))),
           if (canRetry) TextButton(
             onPressed: () { model.resolveGenre(force: true); },
@@ -263,11 +285,20 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
           _genrePicker()
         else
           AnimatedBuilder(animation: widget.model!, builder: (context, _) => _genrePicker()),
+        if (s.genreFanartSelection == 0) ...[
+          if (widget.model?.isLinkReceiver == true && widget.model?.linkGenreAllAssociated != null)
+            const Text('Automatic genre rotation follows the connected phone.',
+              style: TextStyle(fontSize: 12, color: Colors.white60))
+          else
+            _optionRow('Genre artwork rotation', const ['All associated genres', 'Primary genre only'],
+              s.genreAllAssociated ? 0 : 1,
+              (i) => s.update(() { s.genreAllAssociated = i == 0; if (i == 0) s.genreFanartRotate = true; })),
+        ],
         if (GenreFanart.ids.any((id) => GenreFanart.count(id) > 1))
-        SwitchListTile(contentPadding: EdgeInsets.zero,
-          title: const Text('Rotate genre artwork'),
-          value: s.genreFanartRotate,
-          onChanged: (v) => s.update(() => s.genreFanartRotate = v)),
+          SwitchListTile(contentPadding: EdgeInsets.zero,
+            title: const Text('Rotate genre artwork'),
+            value: s.genreFanartRotate,
+            onChanged: (v) => s.update(() => s.genreFanartRotate = v)),
         SwitchListTile(contentPadding: EdgeInsets.zero,
           title: const Text('Match album colors'),
           subtitle: const Text('Tint genre artwork only'),

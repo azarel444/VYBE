@@ -62,11 +62,29 @@ class NowPlayingModel extends ChangeNotifier {
   String artist = '';
   String album = '';
   String genre = '';
+  List<String> _matchedGenreFamilies = const [];
+  List<String> _playerGenreFamilies = const [];
+  List<String> get genreFamilies => _matchedGenreFamilies.isNotEmpty
+      ? _matchedGenreFamilies : GenreFanart.familiesForLabels([genre]);
+  void _setGenre(String value, [Iterable<String> families = const []]) {
+    _matchedGenreFamilies = GenreFanart.familiesForLabels(
+        families.isEmpty ? [value] : families);
+    genre = _matchedGenreFamilies.isEmpty ? value : _matchedGenreFamilies.first;
+  }
+  void _applyGenreResult(GenreLookupResult result, {String? status}) {
+    final combined = GenreFanart.familiesForLabels([..._playerGenreFamilies, ...result.familyIds]);
+    if (combined.isNotEmpty) _setGenre(combined.first, combined);
+    final detail = status ?? result.status;
+    genreSource = _playerGenreFamilies.isEmpty ? detail :
+        result.genre.isEmpty ? 'Player tag • $detail' : 'Player tag + $detail';
+  }
+  bool? linkGenreAllAssociated;
+  bool? linkGenreRotate;
+  int? linkGenreRotationSeconds;
   String genreSource = '';
   static const _linkManualGenreSource = 'VYBE Connect • phone selection';
   bool get linkGenreIsManual => _linkReceiverActive && genreSource == _linkManualGenreSource;
   String get genreLookupStatus {
-    if (genreSource == 'Player tag') return genreSource;
     if (!active || title.trim().isEmpty || artist.trim().isEmpty) return 'Waiting for track metadata';
     if (isSpotifyAdvertisement) return 'Not available for advertisements';
     if (_linkReceiverActive) return genreSource.isEmpty ? 'Waiting for genre from VYBE Connect' : genreSource;
@@ -130,13 +148,13 @@ class NowPlayingModel extends ChangeNotifier {
       _genreRetryTimer = null;
       if (_disposed || !_genreLookupEnabled || _linkReceiverActive ||
           !active || _trackKey != key ||
-          _genreLookupGeneration != generation || genreSource == 'Player tag') return;
+          _genreLookupGeneration != generation) return;
       debugPrint('VYBE genre: automatic retry for $key');
       unawaited(resolveGenre(force: true));
     });
   }
   int _genreLookupGeneration = 0;
-  final Map<String, String> _genreCache = {};
+  final Map<String, GenreLookupResult> _genreCache = {};
   final Map<String, GenreLookupResult> _preparedQueueGenres = {};
   final Map<String, Future<GenreLookupResult>> _queueGenreInFlight = {};
   final Map<String, DateTime> _queueGenreRetryAfter = {};
@@ -258,11 +276,17 @@ class NowPlayingModel extends ChangeNotifier {
 
   Future<void> resolveGenre({bool force = false}) async {
     if (_disposed || !_genreLookupEnabled || _linkReceiverActive || !active || isSpotifyAdvertisement ||
-        genreSource == 'Player tag' || title.trim().isEmpty ||
+        title.trim().isEmpty ||
         artist.trim().isEmpty || _trackKey.isEmpty) return;
-    if (GenreFanart.normalize(genre).isNotEmpty &&
+    // A player tag is useful immediately but should not prevent discovering
+    // verified additional artwork families. Only a completed catalogue
+    // result (including prepared cache hits) suppresses a redundant request.
+    if (!force && GenreFanart.normalize(genre).isNotEmpty &&
         (genreSource == 'Artist catalog' || genreSource == 'Cached artist catalog' ||
-         genreSource == 'Prefetched artist catalog' || genreSource.contains('Wikidata'))) return;
+         genreSource == 'Prefetched artist catalog' || genreSource.startsWith('Cached Wikidata ') ||
+         genreSource.startsWith('Wikidata artist •') || genreSource.startsWith('Wikidata recording/release •') ||
+         genreSource.startsWith('Wikidata verified performer •') ||
+         genreSource.startsWith('Player tag + '))) return;
     if (_genreLookupTrack == _trackKey &&
         (_genreLookupRunning || (!force && (_genreLookupFinished ||
             (_genreLookupRetry?.isAfter(DateTime.now()) ?? false))))) return;
@@ -291,7 +315,7 @@ class NowPlayingModel extends ChangeNotifier {
       final prepared = _preparedQueueGenres[queueKey];
       final pending = _queueGenreInFlight[queueKey];
       if (cached != null) {
-        result = GenreLookupResult(cached, 'Cached artist catalog');
+        result = GenreLookupResult(cached.genre, 'Cached artist catalog', cached.familyIds);
       } else if (prepared != null) {
         result = prepared;
       } else {
@@ -306,15 +330,14 @@ class NowPlayingModel extends ChangeNotifier {
     }
     if (_disposed || _genreLookupGeneration != generation || _trackKey != key) return;
     _genreLookupRunning = false;
-    if (!_genreLookupEnabled || _linkReceiverActive || genreSource == 'Player tag') return;
+    if (!_genreLookupEnabled || _linkReceiverActive) return;
     _genreLookupFinished = !result.retryable;
     _genreLookupRetry = null;
     if (result.genre.isNotEmpty) {
-      _genreCache[key] = result.genre;
+      _genreCache[key] = result;
       if (_genreCache.length > 200) _genreCache.remove(_genreCache.keys.first);
-      genre = result.genre;
     }
-    genreSource = result.status;
+    _applyGenreResult(result);
     debugPrint('VYBE genre: $key — ${result.status}');
     if (result.retryable && result.genre.isEmpty && active) {
       _scheduleGenreRetry(key, generation);
@@ -1544,6 +1567,9 @@ class NowPlayingModel extends ChangeNotifier {
   void applyLinkMetadata({required String titleValue, required String artistValue,
       required String albumValue, required bool isPlaying, required bool isActive,
       required int duration, required int position, String genreValue = '',
+      List<String> genreFamilyValues = const [],
+      bool? remoteGenreAllAssociated, bool? remoteGenreRotate,
+      int? remoteGenreRotationSeconds,
       String remoteGenreStatus = '', bool remoteGenreManual = false, Uint8List? artwork,
       String remoteVideoId = '', bool remoteVideoPlaying = false,
       int remoteVideoPosition = 0}) {
@@ -1584,12 +1610,17 @@ class NowPlayingModel extends ChangeNotifier {
     // from Manual to Automatic, clear the old override even if the new
     // automatic lookup has not finished yet. Ordinary metadata refreshes
     // still preserve a verified automatically received genre.
-    final normalizedGenre = GenreFanart.normalize(genreValue);
-    if (normalizedGenre.isNotEmpty) {
-      genre = normalizedGenre;
+    linkGenreAllAssociated = remoteGenreAllAssociated;
+    linkGenreRotate = remoteGenreRotate;
+    linkGenreRotationSeconds = remoteGenreRotationSeconds?.clamp(5, 300).toInt();
+    final receivedFamilies = GenreFanart.familiesForLabels(
+        genreFamilyValues.isEmpty ? [genreValue] : genreFamilyValues);
+    if (receivedFamilies.isNotEmpty) {
+      _setGenre(receivedFamilies.first, remoteGenreManual
+          ? [receivedFamilies.first] : receivedFamilies);
       genreSource = remoteGenreManual ? _linkManualGenreSource : 'VYBE Connect';
     } else if (changed || linkGenreIsManual || GenreFanart.normalize(genre).isEmpty) {
-      genre = '';
+      _setGenre('');
       genreSource = remoteGenreStatus.isEmpty ? '' : 'Phone: $remoteGenreStatus';
     }
     sourceVideoId = RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(remoteVideoId)
@@ -1625,13 +1656,15 @@ class NowPlayingModel extends ChangeNotifier {
 
   /// Independent, acknowledged genre delivery. Reject stale packets and
   /// notify every theme, including MVP, only when the value changes.
-  bool applyLinkGenre(String track, String value, {bool manual = false}) {
+  bool applyLinkGenre(String track, String value, {bool manual = false,
+      List<String> families = const []}) {
     if (_disposed || !_linkReceiverActive || !active || track != _trackKey) return false;
-    final normalized = GenreFanart.normalize(value);
-    if (normalized.isEmpty) return false;
+    final received = GenreFanart.familiesForLabels(families.isEmpty ? [value] : families);
+    if (received.isEmpty) return false;
+    final normalized = manual ? [received.first] : received;
     final source = manual ? _linkManualGenreSource : 'VYBE Connect';
-    if (GenreFanart.normalize(genre) != normalized || genreSource != source) {
-      genre = normalized;
+    if (!listEquals(genreFamilies, normalized) || genreSource != source) {
+      _setGenre(normalized.first, normalized);
       genreSource = source;
       notifyListeners();
     }
@@ -1804,25 +1837,36 @@ class NowPlayingModel extends ChangeNotifier {
     final suppliedGenre = (m['genre'] as String?) ?? '';
     if (changed) {
       _resetGenreLookup();
-      genre = suppliedGenre;
-      genreSource = GenreFanart.normalize(suppliedGenre).isNotEmpty ? 'Player tag' : '';
+      _playerGenreFamilies = GenreFanart.familiesForLabels([suppliedGenre]);
+      _setGenre(suppliedGenre, _playerGenreFamilies);
+      genreSource = genreFamilies.isNotEmpty ? 'Player tag' : '';
       // Consume an exact, uniquely verified Up Next result immediately,
       // before this track is published to the screen or VYBE Connect.
-      if (_genreLookupEnabled && genreSource.isEmpty) {
+      if (_genreLookupEnabled) {
         final prepared = _preparedQueueGenres[_queueGenreKey(artist, title)];
         final cached = _genreCache[key];
         if (cached != null) {
-          genre = cached;
-          genreSource = 'Cached artist catalog';
+          _applyGenreResult(cached, status: 'Cached artist catalog');
+          _genreLookupTrack = key;
+          _genreLookupFinished = !cached.retryable;
         } else if (prepared != null) {
-          genre = prepared.genre;
-          genreSource = prepared.status;
+          _applyGenreResult(prepared);
+          _genreLookupTrack = key;
+          _genreLookupFinished = !prepared.retryable;
         }
       }
-    } else if (GenreFanart.normalize(suppliedGenre).isNotEmpty) {
-      if (genreSource != 'Player tag') _resetGenreLookup();
-      genre = suppliedGenre;
-      genreSource = 'Player tag';
+    } else {
+      final tags = GenreFanart.familiesForLabels([suppliedGenre]);
+      // Metadata notifications repeat the same tag every few seconds.
+      // Do not reset a completed Wikidata family set on every notification.
+      if (tags.isNotEmpty && !listEquals(tags, _playerGenreFamilies)) {
+        _playerGenreFamilies = tags;
+        _resetGenreLookup();
+        _setGenre(tags.first, tags);
+        genreSource = 'Player tag';
+        final cached = _genreCache[key];
+        if (cached != null) _applyGenreResult(cached, status: 'Cached artist catalog');
+      }
     }
     final albumKey = '${artist.toLowerCase()}|${album.toLowerCase()}';
     final cacheAlbumKey = _albumArtKey(artist, album);
@@ -2055,7 +2099,7 @@ class NowPlayingModel extends ChangeNotifier {
     title = '';
     artist = '';
     album = '';
-    genre = ''; genreSource = ''; _resetGenreLookup();
+    _playerGenreFamilies = const []; _setGenre(''); genreSource = ''; _resetGenreLookup();
     _catalogReleaseTitle = '';
     _releaseLookupTrack = '';
     durationMs = 0;
