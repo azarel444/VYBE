@@ -1,228 +1,172 @@
 #include <flutter/runtime_effect.glsl>
 
-// Club Stage — front-row view. Distinct from Rave, Neon Club and Golden Hour.
+// Club Stage: a photographic festival venue with live, fixture-anchored
+// lasers, animated LED chases and moving atmospheric illumination.
 uniform vec2 uSize;
 uniform float uTime;
 uniform vec3 uA;
 uniform vec3 uB;
 uniform vec3 uC;
 uniform float uBass;
+uniform sampler2D uStagePlate;
 out vec4 fragColor;
 
-float hash21(vec2 p) {
-  return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
+const float ASPECT = 1.777;
+const float TAU = 6.2831853;
+
+vec2 metric(vec2 p) { return vec2(p.x * ASPECT, p.y); }
+float glow(float d, float w) {
+    float x = d / max(w, .0001);
+    return exp(-x*x);
 }
-float noise2(vec2 p) {
-  vec2 i=floor(p), f=fract(p);
-  f=f*f*(3.-2.*f);
-  return mix(mix(hash21(i),hash21(i+vec2(1.,0.)),f.x),
-             mix(hash21(i+vec2(0.,1.)),hash21(i+vec2(1.,1.)),f.x),f.y);
+vec3 lightColor(vec3 c) {
+    // Preserve the album hue but give every light a usable highlight level.
+    float peak = max(c.r, max(c.g,c.b));
+    return peak > .045 ? c / max(peak,.30) : vec3(.48);
 }
-float gauss(float x,float width) {
-  return exp(-pow(x/max(width,.0001),2.));
-}
-vec3 stageColor(float seed) {
-  float n=fract(seed);
-  vec3 c=n<.333 ? mix(uA,uB,n*3.)
-     : n<.666 ? mix(uB,uC,(n-.333)*3.)
-              : mix(uC,uA,(n-.666)*3.);
-  // Saturate the actual chosen stage/album palette, not a milky white wash.
-  float low=min(c.r,min(c.g,c.b));
-  return clamp(vec3(low)+(c-vec3(low))*1.60,0.,1.);
-}
-vec3 tonemap(vec3 c) {
-  // A quieter highlight shoulder preserves separation between colored
-  // fixtures even when multiple beams cross on a strong bass hit.
-  return pow(vec3(1.)-exp(-max(c,vec3(0.))*.91),vec3(.97));
+vec3 luminous(vec3 c) {
+    return mix(c,vec3(1.),.37);
 }
 
-// A tapering spotlight in camera space. Distinct core and smoky outer cone;
-// angled moving beams keep their fixture position while their targets sweep.
-float lightCone(vec2 p,vec2 origin,vec2 target,
-                float startWidth,float widening,float reach) {
-  vec2 ray=target-origin;
-  float len=max(length(ray),.001);
-  vec2 dir=ray/len;
-  vec2 v=p-origin;
-  float along=dot(v,dir);
-  float sideways=abs(v.x*dir.y-v.y*dir.x);
-  float width=startWidth+max(along,0.)*widening;
-  float cone=gauss(sideways,width);
-  return cone*smoothstep(-.025,.065,along)*
-      (1.-smoothstep(len*.82,len*reach,along));
+// Distance AND cumulative path coordinate along a physical LED truss.
+vec2 segment(vec2 p, vec2 a, vec2 b, float offset) {
+    vec2 v=b-a;
+    float q=clamp(dot(p-a,v)/dot(v,v),0.,1.);
+    return vec2(length(p-a-q*v),offset+q*length(v));
 }
-vec3 neonBackdrop(vec2 p,float aspect,float time,float bass) {
-  // LED wall: consecutive nested X / chevron frames move OUT from a true
-  // central vanishing point. Their projected size and line width accelerate
-  // toward the audience, unlike uniformly sliding diagonal lines.
-  vec2 q=vec2(p.x/max(aspect*.79,.25),(p.y+.015)*1.55);
-  float radial=length(q);
-  float chevron=abs(abs(q.x)-abs(q.y));
-  float wallMask=(1.-smoothstep(.085,.21,p.y))*
-                 (1.-.62*smoothstep(.82,1.48,radial));
-  vec3 bg=vec3(0.);
-  for(int i=0;i<10;i++) {
-    float fi=float(i);
-    float depth=fract(fi/10.+time*.105);
-    float projected=.025+1.70*depth*depth;
-    float width=.0028+.010*depth;
-    // The paired outward-opening chevrons form successive moving X frames.
-    float d=abs(chevron-projected);
-    float line=gauss(d,width);
-    float glow=gauss(d,width*3.8);
-    // Each receding ring has a different saturated hue and a restrained halo.
-    vec3 tint=stageColor(fi*.295+.07);
-    float visibility=smoothstep(.02,.14,depth)*
-                     (1.-smoothstep(.86,1.0,depth));
-    float distanceGain=.20+.78*depth;
-    bg+=tint*(line*.47+glow*.085)*visibility*distanceGain;
-  }
-  // Keep the LED wall's black negative space. Bass changes individual
-  // highlights slightly, never the entire wall's brightness.
-  return bg*wallMask*(.92+.08*bass);
+vec3 triangularTruss(vec2 p, vec2 top, vec2 left, vec2 right,
+                     vec3 hue, float time, float phase, float bass) {
+    top=metric(top);left=metric(left);right=metric(right);
+    float side=length(left-top), bottom=length(right-left);
+    vec2 s=segment(p,top,left,0.);
+    vec2 test=segment(p,left,right,side);
+    if(test.x<s.x) s=test;
+    test=segment(p,right,top,side+bottom);
+    if(test.x<s.x) s=test;
+    float walk=s.y*TAU/(side*2.+bottom);
+    // Two independent bands of light chase around the fixed truss.
+    float wave=.5+.5*sin(3.*walk-time*2.9+phase);
+    float chase=pow(wave,6.);
+    float fill=.48+.60*chase+.11*sin(walk+time*1.3+phase)+.18*bass;
+    float core=glow(s.x,.0028);
+    float border=glow(s.x,.0078);
+    float mist=glow(s.x,.024);
+    return (luminous(hue)*core*.94+hue*(border*.43+mist*.17))*fill;
 }
-void main() {
-  vec2 uv=FlutterFragCoord().xy/uSize;
-  float aspect=uSize.x/max(uSize.y,1.);
-  vec2 p=(uv-.5)*vec2(aspect,1.);
-  // Portrait views need a much deeper light field: the original screen-space
-  // spotlight targets ended behind the cover, leaving the lower half empty.
-  float tall=1.-smoothstep(.72,1.10,aspect);
-  float t=uTime;
-  float bass=clamp(uBass,0.,1.);
 
-  // Layers are rendered back-to-front. Stage art remains responsive to the
-  // same portrait/landscape camera; no orientation-specific bitmap scaling.
-  vec3 col=vec3(.002,.002,.008);
-  // Keep the LED tunnel behind the stage, but extend its distant depth in
-  // portrait instead of restricting it to a narrow overhead strip.
-  col+=neonBackdrop(p,aspect,t,bass);
+// An actual fan of three laser rays, not screen-space streaks. They always
+// pivot around the same rig fixture and illuminate airborne haze.
+vec3 laserFan(vec2 p, vec2 origin, float angle, float spread,
+              vec3 hue, float energy, float time, float seed) {
+    vec2 v=p-metric(origin);
+    float cone=0.,core=0.,haze=0.;
+    for(int j=0;j<3;j++){
+        float a=angle+(float(j)-1.)*spread;
+        vec2 dir=vec2(cos(a),sin(a));
+        float along=dot(v,dir);
+        float dist=abs(v.x*dir.y-v.y*dir.x);
+        float valid=smoothstep(-.006,.012,along)*(1.-smoothstep(1.05,1.85,along));
+        float shimmer=.82+.18*sin(along*14.-time*3.1+seed+float(j)*1.9);
+        core+=glow(dist,.00135+.0008*max(along,0.))*valid*shimmer;
+        cone+=glow(dist,.005+max(along,0.)*.007)*valid;
+        haze+=glow(dist,.017+max(along,0.)*.027)*valid;
+    }
+    float lamp=glow(length(v),.006);
+    return energy*(luminous(hue)*(core*.62+lamp*.8)+hue*(cone*.22+haze*.059));
+}
 
-  // Distant concert-hall haze separates the geometric LED wall from the
-  // moving lights. No bright floating horizon line.
-  float wallMist=gauss(p.y+.035,.28);
-  col+=mix(uA,uB,.54)*wallMist*.012;
+// A slower stage wash has a much wider volume than a laser. It lights
+// the smoke, crowd and booth from fixed fixtures in the real photograph.
+float wash(vec2 p,vec2 origin,vec2 target,float width){
+    vec2 v=p-metric(origin),ray=metric(target-origin);
+    float len=length(ray);
+    vec2 dir=ray/max(len,.001);
+    float along=dot(v,dir);
+    float d=abs(v.x*dir.y-v.y*dir.x);
+    return glow(d,.02+max(along,0.)*width)*
+        smoothstep(0.,.04,along)*(1.-smoothstep(len*.65,len*1.25,along));
+}
+void main(){
+    vec2 screen=FlutterFragCoord().xy/max(uSize,vec2(1.));
+    float aspect=uSize.x/max(uSize.y,1.);
+    // A true cover composition reframes the stage in portrait. The lit
+    // trusses, haze and beams share the same photographic coordinates.
+    vec2 crop=vec2(min(1.,aspect/ASPECT),min(1.,ASPECT/aspect));
+    float t=uTime;
+    float bass=clamp(uBass,0.,1.);
+    float zoom=1.016+.008*sin(t*.24);
+    vec2 uv=.5+(screen-.5)*crop/zoom;
+    uv+=vec2(.003*sin(t*.31),.002*cos(t*.27));
+    vec2 p=metric(uv);
+    vec3 a=lightColor(uA), b=lightColor(uB), c=lightColor(uC);
 
-  // Rear rig: seven slim, saturated beams behind the main light heads.
-  // Lamps are small and rays end around the back of the stage.
-  for(int i=0;i<7;i++) {
-    float fi=float(i);
-    float side=(fi-3.)/3.;
-    vec2 src=vec2(side*aspect*.39,mix(-.355,-.425,tall));
-    vec2 dst=vec2(side*aspect*.20+
-        sin(t*(.33+.025*fi)+fi*1.48)*aspect*.21,
-        mix(.28,.70,tall));
-    vec3 tint=stageColor(fi*.273+.11);
-    float core=lightCone(p,src,dst,.010,.065,1.30);
-    float halo=lightCone(p,src,dst,.034,.125,1.36);
-    float energy=.68+.13*sin(t*.76+fi*1.20)+bass*.13;
-    col+=tint*(core*.54+halo*.055)*energy;
-    float lens=gauss(length(p-src),.013);
-    col+=tint*(lens*1.18+gauss(length(p-src),.047)*.075);
-  }
+    // Local airflow displaces the photographed smoke, not the architecture
+    // or crowd. Alpha is driven by its position and the slow haze roll.
+    float leftFog=(1.-smoothstep(.07,.19,uv.x));
+    float rightFog=smoothstep(.81,.94,uv.x);
+    float fogBand=smoothstep(.23,.40,uv.y)*(1.-smoothstep(.60,.69,uv.y));
+    float fogMask=(leftFog+rightFog)*fogBand;
+    vec2 drift=vec2(sin(uv.y*19.-t*.7)+.45*sin(uv.y*37.+t*.36),
+                    cos(uv.x*27.+t*.42)-.4*sin(uv.y*22.-t*.55));
+    vec3 photo=texture(uStagePlate,clamp(uv+drift*fogMask*.009,vec2(0.),vec2(1.))).rgb;
+    float luma=dot(photo,vec3(.2126,.7152,.0722));
+    float peak=max(photo.r,max(photo.g,photo.b));
+    float chroma=peak-min(photo.r,min(photo.g,photo.b));
+    float magentaWeight=smoothstep(-.025,.13,photo.r-photo.g);
+    vec3 tinted=mix(a,b,magentaWeight);
+    // Real detail and black levels remain intact; only the blue/purple
+    // venue illumination is recolored by the selected palette.
+    vec3 base=vec3(luma*.60)+tinted*chroma*.87;
+    base*=.94+.10*sin(t*.62)+.11*bass;
+    vec3 col=base;
 
-  // Main moving heads: large, visibly panning spotlights at front-row
-  // distance, with sharper colored shafts and a drifting haze envelope.
-  for(int i=0;i<6;i++) {
-    float fi=float(i);
-    float side=(fi-2.5)/2.5;
-    vec2 src=vec2(side*aspect*.48,
-        mix(-.305,-.405,tall)+.015*sin(fi*2.3));
-    float pan=sin(t*(.42+.022*fi)+fi*1.57);
-    vec2 dst=vec2(side*aspect*.12+pan*aspect*.36,
-        mix(.48,.85,tall)+.035*cos(t*.29+fi));
-    vec3 tint=stageColor(fi*.297+.24);
-    float shaft=lightCone(p,src,dst,.018,.092,1.34);
-    float atmosphere=lightCone(p,src,dst,.075,.190,1.40);
-    float drift=.78+.22*noise2(p*vec2(4.2,7.4)+vec2(t*.16,fi*2.8));
-    float level=.65+.13*sin(t*.8+fi)+bass*.20;
-    col+=tint*(shaft*.82+atmosphere*.065)*drift*level;
-    // Real fixture bloom, with a small white-hot lamp at its root.
-    float lens=gauss(length(p-src),.017);
-    col+=tint*(lens*1.30+gauss(length(p-src),.065)*.13);
-    col+=vec3(1.)*pow(lens,2.)*.20;
-  }
+    // Each animated line follows the actual metal structure in the plate.
+    // They light in place, with travelling chases and overlapping halos.
+    col+=triangularTruss(p,vec2(.500,.094),vec2(.291,.599),vec2(.710,.599),a,t,0.,bass);
+    col+=triangularTruss(p,vec2(.501,.270),vec2(.376,.591),vec2(.625,.591),b,t,2.1,bass);
+    col+=triangularTruss(p,vec2(.501,.407),vec2(.433,.586),vec2(.568,.586),c,t,4.2,bass);
 
-  // Physical dark stage floor. A gently curved/hazy join marks where the
-  // LED wall meets the deck, while receding rectangular seams and grazing
-  // reflections create a readable ground plane, including in portrait.
-  // Bring the actual floor forward in tall screens; the stage must remain
-  // visible behind/below the album cover rather than ending halfway down.
-  float horizon=mix(.105,-.035,tall);
-  float floorMask=smoothstep(horizon-.018,horizon+.078,p.y);
-  float depth=max(p.y-horizon,0.);
-  float perspective=1./max(depth+.064,.064);
-  vec2 ground=vec2(p.x*perspective*1.05,perspective*.85);
-  float tx=fract(ground.x*.40);
-  float tz=fract(ground.y*.35);
-  float lineX=1.-smoothstep(.005,.028,min(tx,1.-tx));
-  float lineZ=1.-smoothstep(.005,.027,min(tz,1.-tz));
-  float detail=noise2(ground*1.1+vec2(t*.004,0.));
-  float distanceFade=smoothstep(.015,.25,depth);
-  float seams=(lineX*.028+lineZ*.045)*distanceFade;
-  vec3 floorColor=mix(vec3(.012,.013,.026),
-                       vec3(.019,.020,.034),tall)*
-      (1.+.15*detail)+vec3(.025,.026,.045)*seams;
+    // Upper fixtures scan across the room. Stage-floor fixtures throw
+    // their fans upward and outward, creating intersecting perspectives.
+    float pulse=.75+.15*sin(t*1.24)+.17*bass;
+    vec3 lasers=laserFan(p,vec2(.242,.080),1.18+.52*sin(t*.69),.062,a,pulse,t,.8);
+    lasers+=laserFan(p,vec2(.736,.089),1.94+.51*sin(t*.65+1.7),.061,b,pulse,t,1.7);
+    lasers+=laserFan(p,vec2(.307,.596),-1.93+.54*sin(t*.78+2.1),.068,b,.88+.12*sin(t*1.32)+.15*bass,t,2.7);
+    lasers+=laserFan(p,vec2(.696,.596),-1.22+.53*sin(t*.74+4.),.068,a,.88+.12*cos(t*1.27)+.15*bass,t,3.7);
+    lasers+=laserFan(p,vec2(.072,.262),.30+.41*sin(t*.58+1.2),.05,c,.58+.18*sin(t*.95),t,5.2);
+    lasers+=laserFan(p,vec2(.928,.264),2.87+.42*sin(t*.61+3.2),.05,b,.58+.18*cos(t*1.03),t,6.2);
 
-  // Soft light pools stay localized and never create a solid pastel overlay.
-  // A few broken thin reflection streaks anchor the moving heads to the deck.
-  for(int i=0;i<6;i++) {
-    float fi=float(i);
-    float side=(fi-2.5)/2.5;
-    float pan=sin(t*(.42+.022*fi)+fi*1.57);
-    float targetX=side*aspect*.12+pan*aspect*.36;
-    float width=.07+depth*.55;
-    float pool=gauss(p.x-targetX,width)*
-        exp(-depth*mix(3.5,2.25,tall));
-    float micro=pow(max(0.,sin(ground.y*2.4+
-        detail*3.8+fi*1.4+t*.24)),10.);
-    vec3 tint=stageColor(fi*.297+.24);
-    floorColor+=tint*pool*(.065+.065*micro+.025*bass);
-  }
-  // Leave a visible stage lip at the back without a line across the sky.
-  float lip=gauss(p.y-horizon,.008)*
-      (1.-smoothstep(aspect*.54,aspect*.88,abs(p.x)));
-  floorColor+=stageColor(.46)*lip*.065;
-  // Ground is largely opaque: foreground beams can still cross it because
-  // their camera-pass layer remains above this stage surface.
-  col=mix(col,floorColor,floorMask*.98);
-  // NEAR CAMERA PASS: shallow-angle sweeps start at/outside the stage's
-  // edges and run past the viewer. In portrait they extend below the album
-  // art all the way toward the bottom, while retaining colored beam cores.
-  for(int i=0;i<5;i++) {
-    float fi=float(i);
-    float signX=mod(fi,2.)<.5 ? -1. : 1.;
-    float lane=floor(fi*.50);
-    vec2 src=vec2(signX*(aspect*.54+.055),
-        mix(-.59,-.42,tall)+lane*.095);
-    float sweep=sin(t*(.34+.049*fi)+fi*1.83);
-    vec2 dst=vec2(sweep*aspect*.58-signX*aspect*.12,
-        mix(.62,1.05,tall)+.13*sin(t*.27+fi*1.34));
-    vec3 tint=stageColor(fi*.292+.39);
-    float pass=lightCone(p,src,dst,.037,.095,1.55);
-    float nearMist=lightCone(p,src,dst,.115,.23,1.62);
-    col+=tint*(pass*.30+nearMist*.027)*(.72+.13*bass);
-  }
-  // A second, much closer pair grazes the camera at the sides. One cone
-  // sweeps from the left and the other from the right; small bright shafts
-  // and restrained glows provide parallax without washing out the UI.
-  for(int i=0;i<2;i++) {
-    float fi=float(i);
-    float side=i==0 ? -1. : 1.;
-    float phase=t*(.21+.047*fi)+fi*2.7;
-    vec2 src=vec2(side*(aspect*.71+.055),
-        mix(-.44,-.17,tall));
-    vec2 dst=vec2(-side*aspect*(.12+.46*sin(phase)),
-        mix(.70,1.16,tall));
-    vec3 tint=stageColor(.19+fi*.46);
-    float shaft=lightCone(p,src,dst,.055,.10,1.58);
-    float veil=lightCone(p,src,dst,.13,.21,1.65);
-    col+=tint*(shaft*.27+veil*.025)*(.83+.10*bass);
-  }
+    // Keep the lasers in the air above the audience, rather than
+    // projecting brightly through solid bodies and the foreground booth.
+    col+=lasers*(1.-smoothstep(.59,.75,uv.y));
 
-  // Filmic vignette frames the stage without crushing center neon detail.
-  vec2 v=vec2(p.x/max(aspect*.80,.20),p.y*1.60);
-  float vignette=1.-.49*smoothstep(.52,1.55,length(v));
-  col*=vignette;
-  fragColor=vec4(tonemap(col),1.);
+    // Broad moving shafts and volumetric wash bridge the lasers, real
+    // smoke and audience. Mask beneath stage level to avoid drawing rays
+    // over the foreground equipment.
+    float upperWash=wash(p,vec2(.38,.071),vec2(.29+.25*sin(t*.52),.65),.14);
+    float sideWash=wash(p,vec2(.66,.079),vec2(.70+.24*sin(t*.47+1.3),.65),.16);
+    float hazeRoll=.67+.33*sin(uv.y*18.+uv.x*8.-t*.76);
+    float stageLeft=wash(p,vec2(.174,.610),vec2(.102+.095*sin(t*.58),.10),.14);
+    float stageRight=wash(p,vec2(.826,.610),vec2(.898+.095*cos(t*.57),.10),.14);
+    float floorPulse=.62+.32*sin(t*1.13)+.20*bass;
+    col+=(a*upperWash+b*sideWash)*(.14+.065*bass);
+    col+=(b*stageLeft+a*stageRight)*floorPulse*.27;
+    col+=(b*glow(length(p-metric(vec2(.174,.610))),.018)
+         +a*glow(length(p-metric(vec2(.826,.610))),.018))*floorPulse*.72;
+    col+=mix(a,b,smoothstep(.24,.78,uv.x))*fogMask*hazeRoll*(.13+.045*bass);
+
+    // The audience and booth receive reflected moving light, never
+    // opaque overlaid shapes. The foreground stays sharp and dimensional.
+    float crowd=smoothstep(.60,.65,uv.y)*(1.-smoothstep(.76,.80,uv.y));
+    float sweep=glow(uv.x-(.50+.43*sin(t*.46)),.18);
+    col+=base*crowd*(a*sweep+b*(1.-sweep))*(.55+.45*bass);
+    float deck=smoothstep(.80,.96,uv.y);
+    float deckSweep=.5+.5*sin(uv.x*11.+t*1.35);
+    col+=base*deck*mix(b,a,deckSweep)*(.29+.20*bass);
+
+    // A soft highlight shoulder retains color and crisp cores. Light
+    // intensity never washes out the dark booth or the stage depth.
+    col=col/(1.+.22*col);
+    float vignette=1.-.17*dot(screen-.5,screen-.5);
+    fragColor=vec4(clamp(col*vignette,0.,1.),1.);
 }

@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 import 'dart:math' as math;
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/material.dart';
 import 'palette.dart';
 
@@ -63,6 +64,8 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
   Duration _lastCapture = Duration.zero;
   double _lastBass = -1;
   ui.FragmentShader? _directShader;
+  ui.Image? _stagePlate;
+  int _shaderLoadSerial = 0;
   double _dpr = 1;
   double _captureScale = 1;
   bool _needsCapture = true;
@@ -243,6 +246,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
         palette: widget.palette, bass: widget.bass,
         bassSample: widget.bassSample,
         lightOrigin: widget.lightOrigin,
+        stagePlate: _stagePlate,
         programAssetUsesLightOrigin: widget.shaderAsset == 'shaders/golden_hour.frag',
         programAssetUsesBass: const [
           'shaders/club_stage.frag', 'shaders/lightstorm.frag',
@@ -290,6 +294,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
     SchedulerBinding.instance.removeTimingsCallback(_fallbackTimingCallback);
     _animationTicker.dispose();
     _directShader?.dispose();
+    _stagePlate?.dispose();
     widget.renderStats?.detach(this);
     _texture.value?.dispose();
     _texture.dispose();
@@ -330,6 +335,8 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
       _program = null;
       _directShader?.dispose();
       _directShader = null;
+      _stagePlate?.dispose();
+      _stagePlate = null;
       _resetCaptureQuality();
       _load();
     }
@@ -348,18 +355,39 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
 
   Future<void> _load() async {
     final requested = widget.shaderAsset;
+    final serial = ++_shaderLoadSerial;
+    ui.Image? plate;
     try {
       final program = await ui.FragmentProgram.fromAsset(requested);
-      if (mounted && widget.shaderAsset == requested) {
+      if (requested == 'shaders/club_stage.frag') {
+        final data = await rootBundle.load('assets/backgrounds/club_stage_plate.webp');
+        final codec = await ui.instantiateImageCodec(
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+        );
+        try {
+          plate = (await codec.getNextFrame()).image;
+        } finally {
+          codec.dispose();
+        }
+      }
+      if (mounted && widget.shaderAsset == requested &&
+          serial == _shaderLoadSerial) {
+        final shader = program.fragmentShader();
         setState(() {
           _program = program;
           _directShader?.dispose();
-          _directShader = program.fragmentShader();
+          _directShader = shader;
+          _stagePlate?.dispose();
+          _stagePlate = plate;
+          plate = null;
         });
       }
     } catch (error) {
-      debugPrint('Golden Hour shader unavailable: $error');
-      if (mounted && widget.shaderAsset == requested) _requestVideo('live shader unavailable');
+      debugPrint('Premium scene unavailable: $error');
+      if (mounted && widget.shaderAsset == requested &&
+          serial == _shaderLoadSerial) _requestVideo('live scene unavailable');
+    } finally {
+      plate?.dispose();
     }
   }
 
@@ -421,13 +449,14 @@ class _GoldenHourPainter extends CustomPainter {
   final double bass;
   final double Function()? bassSample;
   final Offset? lightOrigin;
+  final ui.Image? stagePlate;
   final bool programAssetUsesBass;
   final bool programAssetUsesLightOrigin;
   _GoldenHourPainter({
     required this.program, required this.shader, required this.clock, required this.palette,
     required this.bass, this.bassSample, required this.programAssetUsesBass,
     required this.programAssetUsesLightOrigin,
-    required this.lightOrigin,
+    required this.lightOrigin, required this.stagePlate,
   }) : super(repaint: clock);
 
   @override
@@ -456,6 +485,8 @@ class _GoldenHourPainter extends CustomPainter {
       shader.setFloat(13, .69);
       shader.setFloat(14, liveBass);
     }
+    final plate = stagePlate;
+    if (plate != null) shader.setImageSampler(0, plate);
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }
 
@@ -464,5 +495,5 @@ class _GoldenHourPainter extends CustomPainter {
       old.clock != clock || old.palette != palette ||
       old.program != program || old.shader != shader || old.bass != bass ||
       old.bassSample != bassSample ||
-      old.lightOrigin != lightOrigin;
+      old.lightOrigin != lightOrigin || old.stagePlate != stagePlate;
 }

@@ -56,6 +56,15 @@ void main() {
     gl_Position = vec4(p, 0, 1);
 }
 """, fragment_shader=frag)
+    plate = None
+    if scene == "club_stage":
+        img = Image.open(ROOT / "assets/backgrounds/club_stage_plate.webp").convert("RGB")
+        plate = ctx.texture(img.size, 3, img.tobytes(), alignment=1)
+        plate.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        plate.repeat_x = False
+        plate.repeat_y = False
+        plate.use(location=0)
+        program["uStagePlate"].value = 0
     vao = ctx.vertex_array(program, [])
     fb = ctx.simple_framebuffer((w, h), components=4, dtype="f1")
     fb.use()
@@ -118,6 +127,8 @@ void main() {
             encoder.wait()
         if tmp.exists():
             tmp.unlink()
+        if plate is not None:
+            plate.release()
         fb.release()
         vao.release()
         program.release()

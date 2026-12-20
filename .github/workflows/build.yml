@@ -29,11 +29,17 @@ jobs:
           path: now_playing/assets/background_loops/golden_hour_landscape.mp4
           key: golden-hour-v1-${{ hashFiles('now_playing/shaders/golden_hour.frag', 'now_playing/tools/render_golden_hour_loop.py') }}
       - name: Restore cached scene loop
-        if: matrix.scene != 'golden_hour' || matrix.orientation != 'landscape'
+        if: matrix.scene != 'club_stage' && (matrix.scene != 'golden_hour' || matrix.orientation != 'landscape')
         uses: actions/cache@v5
         with:
           path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
           key: background-v1-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_background_loop.py') }}
+      - name: Restore Club Stage scene loop
+        if: matrix.scene == 'club_stage'
+        uses: actions/cache@v5
+        with:
+          path: now_playing/assets/background_loops/club_stage_${{ matrix.orientation }}.mp4
+          key: club-stage-v2-${{ matrix.orientation }}-${{ hashFiles('now_playing/shaders/club_stage.frag', 'now_playing/tools/render_background_loop.py', 'now_playing/assets/backgrounds/club_stage_plate.webp') }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -127,7 +133,8 @@ jobs:
         run: |
           flutter create --org com.conjure --project-name now_playing /tmp/scaffold
           cp -rn /tmp/scaffold/. .
-          rm -rf test
+          # Remove only Flutter's generated sample, not committed VYBE tests.
+          rm -f test/widget_test.dart
 
       - name: Set minSdk to 21
         run: |
