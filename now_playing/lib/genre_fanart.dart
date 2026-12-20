@@ -92,7 +92,7 @@ class GenreFanart {
     if (legacy.containsKey(key)) return legacy[key]!;
     final clean = key.replaceAll('&', ' and ').replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
     final specific = _electronicAliases[clean] ??
-        _electronicAliases[clean.replaceFirst(RegExp(r' music
+        _electronicAliases[clean.replaceFirst(RegExp(r' music$'), '')];
     if (specific != null) return specific;
     final s = ' ' + clean + ' ';
     bool has(String pattern) => RegExp(' ($pattern) ').hasMatch(s);
