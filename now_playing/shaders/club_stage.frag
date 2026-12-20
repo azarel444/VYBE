@@ -66,21 +66,24 @@ vec3 tunnel(vec2 uv,vec3 a,vec3 b,vec3 c,float t,float bass){
     // and a little rotation per individual hoop form a genuine 3D
     // projection tunnel, while its edges remain straight.
     float rough=max(.001,triRadius(q));
-    float advance=t*1.61+.20*sin(t*1.6)+.22*sin(t*.49);
-    float index=floor(log2(rough)*2.65-advance+.5);
-    float ringRadius=exp2((index+advance)/2.65);
+    // Nearly halve the number of visible hoops. Scaling advance by the
+    // same density ratio preserves the existing forward travel speed.
+    const float density=1.35;
+    float advance=(t*1.61+.20*sin(t*1.6)+.22*sin(t*.49))*(density/2.65);
+    float index=floor(log2(rough)*density-advance+.5);
+    float ringRadius=exp2((index+advance)/density);
     float roll=.045*sin(t*.76)+.058*sin(log2(ringRadius)*1.18-t*.86);
     vec2 physical=mt(q);
     physical=mat2(cos(roll),sin(roll),-sin(roll),cos(roll))*physical;
     q=vec2(physical.x/ASPECT,physical.y);
     float radius=max(.0008,triRadius(q));
     float z=log2(radius);
-    float phase=z*2.65-advance-index;
-    float width=.028+.028*min(radius,1.6);
+    float phase=z*density-advance-index;
+    float width=(.026+.024*min(radius,1.6))*(density/2.65);
     float ring=bell(phase,width);
     float bloom=bell(phase,width*3.5);
     float halo=bell(phase,width*7.6);
-    float visible=smoothstep(.035,.11,radius)*(1.-smoothstep(1.75,2.9,radius));
+    float visible=smoothstep(.065,.15,radius)*(1.-smoothstep(1.75,2.9,radius));
     float ceiling=(1.-smoothstep(.67,.83,uv.y));
     float az=atan(q.y,q.x+.000001);
     float runner=.48+.52*beat(az*3.+t*4.5-index*.73);
@@ -88,8 +91,8 @@ vec3 tunnel(vec2 uv,vec3 a,vec3 b,vec3 c,float t,float bass){
     // Alternate rings slide through the palette. Segment chases travel
     // around their angular perimeter while the entire ring expands.
     vec3 hue=hueAt(a,b,c,index*.27+t*.085+az*.11);
-    vec3 lines=whiteCore(hue)*ring*(.85+.38*runner)+
-          hue*(bloom*.54+halo*.13)*runner;
+    vec3 lines=whiteCore(hue)*ring*(.76+.32*runner)+
+          hue*(bloom*.40+halo*.09)*runner;
     // The physical display also shows moving field detail between hoops.
     float inWall=1.-smoothstep(.96,1.01,radius);
     float ribbons=beat(az*7.+z*8.-t*3.);
@@ -226,9 +229,9 @@ void main(){
     // A genuine moving 3D projection tunnel is the centrepiece, with
     // separate chases on the actual three triangular metal frames.
     col+=tunnel(uv,a,b,c,t,bass);
-    col+=truss(p,vec2(.500,.094),vec2(.291,.599),vec2(.710,.599),a,b,t,0.,bass);
-    col+=truss(p,vec2(.501,.270),vec2(.376,.591),vec2(.625,.591),b,c,t,1.,bass);
-    col+=truss(p,vec2(.501,.407),vec2(.433,.586),vec2(.568,.586),c,a,t,2.,bass);
+    col+=truss(p,vec2(.500,.094),vec2(.291,.599),vec2(.710,.599),a,b,t,0.,bass)*.70;
+    col+=truss(p,vec2(.501,.270),vec2(.376,.591),vec2(.625,.591),b,c,t,1.,bass)*.62;
+    col+=truss(p,vec2(.501,.407),vec2(.433,.586),vec2(.568,.586),c,a,t,2.,bass)*.62;
 
     // Pixel-mapped banks across both towers, upper rig, and stage floor.
     col+=lampBank(p,vec2(.165,.075),vec2(.162,.606),a,b,t,0.,12.,bass);
