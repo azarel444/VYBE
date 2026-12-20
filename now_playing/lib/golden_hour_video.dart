@@ -33,8 +33,15 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
   bool _checking = false;
   String? _error;
   ColorFilter? _recolor;
-  double get _width => widget.portrait ? 720 : 1280;
-  double get _height => widget.portrait ? 1280 : 720;
+  static const _originalScenes = <String>{
+    'golden_hour', 'neon_ribbons', 'club_stage', 'lightstorm', 'neon_club',
+  };
+  bool get _originalResolution => _originalScenes.contains(
+      widget.asset.replaceFirst(RegExp(r'_(?:portrait|landscape)\.mp4$'), ''));
+  double get _width => _originalResolution
+      ? (widget.portrait ? 720 : 1280) : (widget.portrait ? 540 : 960);
+  double get _height => _originalResolution
+      ? (widget.portrait ? 1280 : 720) : (widget.portrait ? 960 : 540);
   double get _speed => (widget.motion / .65).clamp(.25, 1.54).toDouble();
   bool get _playing => !widget.paused && widget.motion > 0;
 

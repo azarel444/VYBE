@@ -162,8 +162,8 @@ class AppSettings extends ChangeNotifier {
   // it does not renumber existing users' saved animated backgrounds.
   static const premiumSceneIds = <int>[14, 15, 16, 17, 19,
     20, 21, 22, 23, 24, 25, 26, 27, 28, 29];
-  // Only the five original scenes currently have approved video assets.
-  static const premiumVideoSceneIds = <int>[14, 15, 16, 17, 19];
+  // Every available premium scene has a dedicated offline video loop.
+  static const premiumVideoSceneIds = premiumSceneIds;
   static const premiumSceneNames = <String>[
     'Golden Hour', 'Neon Ribbons', 'Club Stage', 'Lightstorm', 'Neon Club',
     'Liquid Chrome',

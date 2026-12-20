@@ -2266,8 +2266,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final albumPalette = model.art?.palette ?? _lastArtPalette ?? ArtPalette.fallback;
     final shader = sceneAssets[sceneIndex];
     final scene = shader.split('/').last.replaceAll('.frag', '');
-    // New scenes are live-only until their visual design is approved.
-    // Never ask the decoder for an asset that has not been generated.
+    // Both orientations have bundled native-video equivalents. Auto mode
+    // can fall back to them without replacing the live shader on fast GPUs.
     final canUseVideo = !widget.driveHost &&
         AppSettings.premiumVideoSceneIds.contains(AppSettings.premiumSceneIds[sceneIndex]);
     final preferVideo = canUseVideo && (_headUnitControls || settings.headUnitDevice ||

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [golden_hour, neon_ribbons, club_stage, lightstorm, neon_club]
+        scene: [golden_hour, neon_ribbons, club_stage, lightstorm, neon_club, liquid_chrome, aurora, deep_space, electric_storm, prism, ember, hyperspace, bioluminescence, ocean_abyss, digital_rain]
         orientation: [landscape, portrait]
     env:
       SCENE: ${{ matrix.scene }}
@@ -29,11 +29,17 @@ jobs:
           path: now_playing/assets/background_loops/golden_hour_landscape.mp4
           key: golden-hour-v1-${{ hashFiles('now_playing/shaders/golden_hour.frag', 'now_playing/tools/render_golden_hour_loop.py') }}
       - name: Restore cached scene loop
-        if: matrix.scene != 'club_stage' && (matrix.scene != 'golden_hour' || matrix.orientation != 'landscape')
+        if: contains(fromJSON('["golden_hour","neon_ribbons","lightstorm","neon_club"]'), matrix.scene) && (matrix.scene != 'golden_hour' || matrix.orientation != 'landscape')
         uses: actions/cache@v5
         with:
           path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
           key: background-v1-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_background_loop.py') }}
+      - name: Restore newer scene video loop
+        if: contains(fromJSON('["liquid_chrome","aurora","deep_space","electric_storm","prism","ember","hyperspace","bioluminescence","ocean_abyss","digital_rain"]'), matrix.scene)
+        uses: actions/cache@v5
+        with:
+          path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
+          key: background-v2-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_background_loop.py', 'now_playing/tools/render_extended_background_loop.py') }}
       - name: Restore Club Stage scene loop
         if: matrix.scene == 'club_stage'
         uses: actions/cache@v5
@@ -58,10 +64,10 @@ jobs:
             if [ "$SCENE" = golden_hour ] && [ "$ORIENTATION" = landscape ]; then
               LIBGL_ALWAYS_SOFTWARE=1 python3 tools/render_golden_hour_loop.py
             else
-              LIBGL_ALWAYS_SOFTWARE=1 python3 tools/render_background_loop.py --scene "$SCENE" --orientation "$ORIENTATION"
+              LIBGL_ALWAYS_SOFTWARE=1 python3 tools/render_extended_background_loop.py --scene "$SCENE" --orientation "$ORIENTATION"
             fi
           fi
-          python3 tools/render_background_loop.py --scene "$SCENE" --orientation "$ORIENTATION" --verify-only
+          python3 tools/render_extended_background_loop.py --scene "$SCENE" --orientation "$ORIENTATION" --verify-only
       - uses: actions/upload-artifact@v4
         with:
           name: background-loop-${{ matrix.scene }}-${{ matrix.orientation }}
@@ -304,7 +310,7 @@ jobs:
           python3 -m pip install --quiet lxml
           python3 tools/extend_riot_font.py
 
-      - name: Download all ten verified background loops
+      - name: Download all thirty verified background loops
         uses: actions/download-artifact@v4
         with:
           pattern: background-loop-*
@@ -318,12 +324,12 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y ffmpeg
           fi
-          for scene in golden_hour neon_ribbons club_stage lightstorm neon_club; do
+          for scene in golden_hour neon_ribbons club_stage lightstorm neon_club liquid_chrome aurora deep_space electric_storm prism ember hyperspace bioluminescence ocean_abyss digital_rain; do
             for orientation in landscape portrait; do
-              python3 tools/render_background_loop.py --scene "$scene" --orientation "$orientation" --verify-only
+              python3 tools/render_extended_background_loop.py --scene "$scene" --orientation "$orientation" --verify-only
             done
           done
-          echo '### All five backgrounds: dedicated landscape and portrait H.264 loops verified' >> "$GITHUB_STEP_SUMMARY"
+          echo '### All fifteen backgrounds: dedicated landscape and portrait H.264 loops verified' >> "$GITHUB_STEP_SUMMARY"
 
       - run: flutter pub get
 

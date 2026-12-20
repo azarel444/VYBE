@@ -29,6 +29,11 @@ class GoldenHourVideoHost(
     private val sessions = mutableMapOf<Int, Session>()
     @Volatile private var resumed = true
     private var closed = false
+    private val originalScenes = setOf("golden_hour", "neon_ribbons", "club_stage", "lightstorm", "neon_club")
+    private val extendedScenes = setOf(
+        "liquid_chrome", "aurora", "deep_space", "electric_storm", "prism",
+        "ember", "hyperspace", "bioluminescence", "ocean_abyss", "digital_rain"
+    )
 
     private class Session(
         val texture: TextureRegistry.SurfaceTextureEntry,
@@ -53,7 +58,7 @@ class GoldenHourVideoHost(
             "create" -> {
                 val asset = call.argument<String>("asset") ?: ""
                 val scene = asset.removeSuffix("_landscape.mp4").removeSuffix("_portrait.mp4")
-                if (scene !in setOf("golden_hour", "neon_ribbons", "club_stage", "lightstorm", "neon_club") ||
+                if ((scene !in originalScenes && scene !in extendedScenes) ||
                     (asset != "${scene}_landscape.mp4" && asset != "${scene}_portrait.mp4")) {
                     result.error("video", "Unknown background asset", null)
                 } else open(id, asset, result)
@@ -82,8 +87,11 @@ class GoldenHourVideoHost(
             val e = registry.createSurfaceTexture()
             entry = e
             val portrait = asset.endsWith("_portrait.mp4")
-            e.surfaceTexture().setDefaultBufferSize(if (portrait) 720 else 1280,
-                if (portrait) 1280 else 720)
+            val scene = asset.removeSuffix("_landscape.mp4").removeSuffix("_portrait.mp4")
+            val width = if (scene in extendedScenes) 960 else 1280
+            val height = if (scene in extendedScenes) 540 else 720
+            e.surfaceTexture().setDefaultBufferSize(if (portrait) height else width,
+                if (portrait) width else height)
             val output = Surface(e.surfaceTexture())
             surface = output
             val s = Session(e, output, asset, result)
