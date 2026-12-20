@@ -68,11 +68,23 @@ jobs:
             fi
           fi
           python3 tools/render_extended_background_loop.py --scene "$SCENE" --orientation "$ORIENTATION" --verify-only
+      - name: Restore quality-checked optimized loop
+        uses: actions/cache@v5
+        with:
+          path: now_playing/build/optimized_background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
+          key: background-optimized-v1-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_background_loop.py', 'now_playing/tools/render_extended_background_loop.py', 'now_playing/tools/render_golden_hour_loop.py', 'now_playing/tools/optimize_background_loop.py', 'now_playing/assets/backgrounds/club_stage_plate.webp') }}
+      - name: Optimize and compare every frame to the original
+        run: |
+          set -euo pipefail
+          python3 tools/optimize_background_loop.py \
+            --source "assets/background_loops/${SCENE}_${ORIENTATION}.mp4" \
+            --output "build/optimized_background_loops/${SCENE}_${ORIENTATION}.mp4"
       - uses: actions/upload-artifact@v4
         with:
           name: background-loop-${{ matrix.scene }}-${{ matrix.orientation }}
-          path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
+          path: now_playing/build/optimized_background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
   build:
     needs: render-backgrounds
@@ -405,9 +417,46 @@ jobs:
           cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Report individual APK asset sizes
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import os
+          paths = Path('build/app/outputs/flutter-apk')
+          for apk in sorted(paths.glob('*.apk')):
+              with ZipFile(apk) as archive:
+                  items = archive.infolist()
+                  loops = [i for i in items if 'flutter_assets/assets/background_loops/' in i.filename and i.filename.endswith('.mp4')]
+                  assert len(loops) == 30, f"{apk.name}: missing backgrounds ({len(loops)}/30)"
+                  genre = [i for i in items if 'flutter_assets/assets/genre_fanart/' in i.filename and i.filename.endswith('.webp')]
+                  line = (f"{apk.name}: {apk.stat().st_size / 1e6:.1f} MB total, "
+                          f"{sum(i.compress_size for i in loops) / 1e6:.1f} MB video, "
+                          f"{sum(i.compress_size for i in genre) / 1e6:.1f} MB genre art")
+                  print(line)
+                  with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+                      summary.write(line + '\n\n')
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: now-playing-apks
-          path: |
-            now_playing/build/app/outputs/flutter-apk/*.apk
-            now_playing/build/app/outputs/flutter-apk/SHA256SUMS.txt
+          name: now-playing-arm64-v8a
+          path: now_playing/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: now-playing-armeabi-v7a
+          path: now_playing/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: now-playing-x86_64
+          path: now_playing/build/app/outputs/flutter-apk/app-x86_64-release.apk
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: now-playing-checksums
+          path: now_playing/build/app/outputs/flutter-apk/SHA256SUMS.txt
+          if-no-files-found: error
