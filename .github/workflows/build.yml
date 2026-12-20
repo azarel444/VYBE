@@ -320,6 +320,9 @@ jobs:
 
       - run: flutter pub get
 
+      - name: Verify profile migration and isolation
+        run: flutter test test/appearance_profiles_test.dart
+
       # A permanent certificate plus a monotonically increasing Android
       # versionCode permits normal update installs without deleting app data.
       - name: Build versioned APKs

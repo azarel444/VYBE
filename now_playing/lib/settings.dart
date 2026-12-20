@@ -6,7 +6,16 @@ import 'native_preferences.dart';
 import 'palette.dart';
 import 'genre_fanart.dart';
 
+/// A local visual profile. Playback, network and device choices are not part
+/// of a profile and never change when switching.
+class VybeProfile {
+  final String id;
+  final String name;
+  const VybeProfile(this.id, this.name);
+}
+
 /// All user-adjustable options, saved on the device.
+
 class AppSettings extends ChangeNotifier {
   static const themeNames = [
     'Focused',
@@ -323,6 +332,240 @@ class AppSettings extends ChangeNotifier {
   int? _activeAppearanceTheme;
   int _persistedTheme = 0;
 
+  static const _profileDirectoryKey = 'vybeUserProfilesV1';
+  static const _defaultProfileId = 'default';
+  static String _profileRecordKey(String id) => 'vybeUserProfileV1:$id';
+  final Map<String, String> _profileNames = {_defaultProfileId: 'Default'};
+  String _activeUserProfile = _defaultProfileId;
+  bool _profilesLoaded = false;
+  bool _profileBusy = false;
+  Map<String, dynamic> _profileVisualBaseline = {};
+  int _profileThemeBaseline = 0;
+
+  List<VybeProfile> get userProfiles => List.unmodifiable(
+      _profileNames.entries.map((e) => VybeProfile(e.key, e.value)));
+  String get activeUserProfile => _activeUserProfile;
+  String get activeUserProfileName => _profileNames[_activeUserProfile] ?? 'Default';
+  bool get userProfilesReady => _profilesLoaded && !_profileBusy;
+
+  // These settings were shared between themes before named profiles.
+  // Preserve both Focused orientations and the Drive presentation, while
+  // keeping connection, navigation and performance settings device-wide.
+  Map<String, dynamic> _captureProfileVisuals() => {
+    'visualizer': visualizer,
+    'diagonalWaveStyle': diagonalWaveStyle,
+    'cinematicWaveStyle': cinematicWaveStyle,
+    'vizStyle': vizStyle,
+    'focusedPortraitStyle': focusedPortraitStyle,
+    'focusedLandscapeStyle': focusedLandscapeStyle,
+    'barCount': barCount,
+    'accent': accent,
+    'showClock': showClock,
+    'clock24h': clock24h,
+    'driveAlbumCover': driveAlbumCover,
+    'driveSwap': driveSwap,
+    'driveCardWidth': driveCardWidth,
+    'driveControls': driveControls,
+    'driveBarsH': driveBarsH,
+  };
+
+  void _applyProfileVisuals(Map<String, dynamic> v) {
+    int integer(String key, int fallback, int lo, int hi) =>
+        v[key] is num ? (v[key] as num).toInt().clamp(lo, hi).toInt() : fallback;
+    double number(String key, double fallback, double lo, double hi) =>
+        v[key] is num ? (v[key] as num).toDouble().clamp(lo, hi).toDouble() : fallback;
+    bool flag(String key, bool fallback) => v[key] is bool ? v[key] as bool : fallback;
+    visualizer = flag('visualizer', true);
+    diagonalWaveStyle = integer('diagonalWaveStyle', 0, 0, 2);
+    cinematicWaveStyle = integer('cinematicWaveStyle', 1, 0, 2);
+    vizStyle = integer('vizStyle', 1, 0, 1);
+    focusedPortraitStyle = integer('focusedPortraitStyle', 0, 0, 1);
+    focusedLandscapeStyle = integer('focusedLandscapeStyle', 1, 0, 1);
+    final bars = integer('barCount', 96, 32, 96);
+    barCount = barCounts.contains(bars) ? bars : 96;
+    accent = integer('accent', 0, 0, accents.length - 1);
+    showClock = flag('showClock', true);
+    clock24h = flag('clock24h', false);
+    driveAlbumCover = flag('driveAlbumCover', false);
+    driveSwap = flag('driveSwap', false);
+    driveCardWidth = number('driveCardWidth', .5, .35, .65);
+    driveControls = flag('driveControls', true);
+    driveBarsH = number('driveBarsH', .14, .08, .26);
+  }
+
+  static Map<String, dynamic>? _readProfileMap(String? raw) {
+    if (raw == null) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+    } catch (_) { return null; }
+  }
+
+  Map<String, dynamic>? _readUserProfile(SharedPreferences p, String id) {
+    final record = _readProfileMap(p.getString(_profileRecordKey(id)));
+    if (record == null || record['visual'] is! Map || record['appearances'] is! Map) return null;
+    return record;
+  }
+
+  Map<String, dynamic> _userProfileSnapshot() => {
+    'theme': _persistedTheme,
+    'visual': _captureProfileVisuals(),
+    'appearances': {for (final e in _appearanceProfiles.entries) e.key.toString(): e.value},
+  };
+
+  Future<void> _writeProfileDirectory(SharedPreferences p, Map<String, String> names, String active) async {
+    if (!await p.setString(_profileDirectoryKey, jsonEncode({'active': active, 'names': names}))) {
+      throw StateError('Could not save VYBE profiles');
+    }
+  }
+
+  void _installUserProfile(SharedPreferences p, String id, Map<String, dynamic> record) {
+    _activeUserProfile = id;
+    final selected = record['theme'];
+    theme = selected is int && pickable.contains(selected) ? selected : 0;
+    _applyProfileVisuals(Map<String, dynamic>.from(record['visual'] as Map));
+    _loadAppearances(p, stored: _decodeAppearances(jsonEncode(record['appearances'])));
+    _profileVisualBaseline = _captureProfileVisuals();
+    _profileThemeBaseline = _persistedTheme;
+  }
+
+  Future<bool> _loadUserProfiles(SharedPreferences p) async {
+    final dir = _readProfileMap(p.getString(_profileDirectoryKey));
+    final names = <String, String>{};
+    final rawNames = dir?['names'];
+    if (rawNames is Map) {
+      for (final e in rawNames.entries) {
+        final id = e.key.toString();
+        final name = e.value;
+        if (RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id) && name is String &&
+            name.trim().isNotEmpty && _readUserProfile(p, id) != null) names[id] = name;
+      }
+    }
+    // Initial upgrade: preserve the existing whole theme collection and all
+    // visual preferences as Default. Record is committed before the directory.
+    if (names.isEmpty) {
+      final interrupted = _readUserProfile(p, _defaultProfileId);
+      if (interrupted != null) {
+        _installUserProfile(p, _defaultProfileId, interrupted);
+      } else {
+        _activeUserProfile = _defaultProfileId;
+        _loadAppearances(p);
+        if (!await p.setString(_profileRecordKey(_defaultProfileId), jsonEncode(_userProfileSnapshot()))) {
+          throw StateError('Could not migrate current VYBE appearance');
+        }
+        _profileVisualBaseline = _captureProfileVisuals();
+        _profileThemeBaseline = _persistedTheme;
+        _dirtyAppearanceThemes.clear();
+      }
+      names[_defaultProfileId] = 'Default';
+      await _writeProfileDirectory(p, names, _defaultProfileId);
+      _profileNames..clear()..addAll(names);
+      _profilesLoaded = true;
+      return false;
+    }
+    final active = dir?['active'];
+    final id = active is String && names.containsKey(active) ? active : names.keys.first;
+    _profileNames..clear()..addAll(names);
+    _installUserProfile(p, id, _readUserProfile(p, id)!);
+    _profilesLoaded = true;
+    if (active != id) await _writeProfileDirectory(p, names, id);
+    return _dirtyAppearanceThemes.isNotEmpty;
+  }
+
+  String _checkedProfileName(String name, {String? except}) {
+    final value = name.trim();
+    if (value.isEmpty || value.length > 32) throw ArgumentError('Enter a name of 1–32 characters.');
+    if (_profileNames.entries.any((e) => e.key != except && e.value.toLowerCase() == value.toLowerCase())) {
+      throw ArgumentError('A profile with that name already exists.');
+    }
+    return value;
+  }
+
+  Future<void> _profileOperation(Future<void> Function() action) async {
+    if (!_profilesLoaded || _profileBusy) throw StateError('Profiles are not ready yet.');
+    _profileBusy = true;
+    notifyListeners();
+    try {
+      // Wait for every previously queued save before replacing working values.
+      await save();
+      await action();
+    } finally {
+      _profileBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> selectUserProfile(String id) async {
+    if (id == _activeUserProfile) return;
+    await _profileOperation(() async {
+      final p = await SharedPreferences.getInstance();
+      await p.reload();
+      final record = _readUserProfile(p, id);
+      if (!_profileNames.containsKey(id) || record == null) throw StateError('Profile unavailable.');
+      await _writeProfileDirectory(p, _profileNames, id);
+      _installUserProfile(p, id, record);
+      await p.setInt('theme', _persistedTheme);
+    });
+  }
+
+  /// Create a fresh profile or duplicate an existing profile. Both activate
+  /// the new profile so changes immediately go to the intended collection.
+  Future<void> createUserProfile(String name, {String? copyFrom}) async {
+    final label = _checkedProfileName(name);
+    await _profileOperation(() async {
+      final p = await SharedPreferences.getInstance();
+      await p.reload();
+      Map<String, dynamic> record;
+      if (copyFrom != null) {
+        final original = _readUserProfile(p, copyFrom);
+        if (original == null) throw StateError('Profile unavailable.');
+        record = original;
+      } else {
+        final defaults = AppSettings();
+        record = {
+          'theme': 0,
+          'visual': defaults._captureProfileVisuals(),
+          'appearances': {'0': defaults._captureAppearance()},
+        };
+        defaults.dispose();
+      }
+      final id = 'p${DateTime.now().microsecondsSinceEpoch}';
+      if (!await p.setString(_profileRecordKey(id), jsonEncode(record))) {
+        throw StateError('Could not save the new profile.');
+      }
+      final names = {..._profileNames, id: label};
+      await _writeProfileDirectory(p, names, id);
+      _profileNames..clear()..addAll(names);
+      _installUserProfile(p, id, record);
+      await p.setInt('theme', _persistedTheme);
+    });
+  }
+
+  Future<void> renameUserProfile(String id, String name) async {
+    final label = _checkedProfileName(name, except: id);
+    await _profileOperation(() async {
+      if (!_profileNames.containsKey(id)) throw StateError('Profile unavailable.');
+      final p = await SharedPreferences.getInstance();
+      final names = {..._profileNames, id: label};
+      await _writeProfileDirectory(p, names, _activeUserProfile);
+      _profileNames..clear()..addAll(names);
+    });
+  }
+
+  Future<void> deleteUserProfile(String id) async {
+    if (id == _activeUserProfile) throw ArgumentError('Switch profiles before deleting the active profile.');
+    await _profileOperation(() async {
+      if (!_profileNames.containsKey(id)) return;
+      final p = await SharedPreferences.getInstance();
+      final names = {..._profileNames}..remove(id);
+      await _writeProfileDirectory(p, names, _activeUserProfile);
+      _profileNames..clear()..addAll(names);
+      // Native committed preference store has no remove operation. Empty the
+      // deleted record's payload so no appearance data remains.
+      await p.setString(_profileRecordKey(id), '');
+    });
+  }
+
   Map<String, dynamic> _captureAppearance() => <String, dynamic>{
     'backgroundSource': backgroundSource,
     'fanartMode': fanartMode,
@@ -538,15 +781,20 @@ class AppSettings extends ChangeNotifier {
   }
 
   Future<void> _saveAppearanceProfiles(SharedPreferences preferences) async {
-    if (_dirtyAppearanceThemes.isEmpty) return;
-    // SharedPreferences caches values separately in the main and Drive Flutter
-    // engines. Reload before merging, otherwise a stale cache can overwrite
-    // another engine's recently saved theme (including its layout flip).
+    if (!_profilesLoaded) return;
+    final visual = _captureProfileVisuals();
+    final visualChanges = visual.keys.where((k) => visual[k] != _profileVisualBaseline[k]).toList();
+    final selected = _persistedTheme;
+    if (_dirtyAppearanceThemes.isEmpty && visualChanges.isEmpty && selected == _profileThemeBaseline) return;
+    // Separate Flutter engines reload and merge only the changed fields of
+    // their own named profile. A stale Drive window cannot save into a
+    // different currently active profile or resurrect a deleted profile.
     await preferences.reload();
-    // Read the latest profiles instead of replacing another Flutter engine's
-    // changes to unrelated themes with this window's stale in-memory copy.
-    final merged = _decodeAppearances(
-        preferences.getString(_appearanceProfilesKey));
+    final record = _readUserProfile(preferences, _activeUserProfile);
+    if (record == null) return;
+    final merged = _decodeAppearances(jsonEncode(record['appearances']));
+    final mergedVisual = Map<String, dynamic>.from(record['visual'] as Map);
+    for (final key in visualChanges) { mergedVisual[key] = visual[key]; }
     final snapshots = <int, String>{};
     for (final id in _dirtyAppearanceThemes) {
       final current = _appearanceProfiles[id];
@@ -554,20 +802,24 @@ class AppSettings extends ChangeNotifier {
       merged[id] = current;
       snapshots[id] = jsonEncode(current);
     }
-    await preferences.setString(_appearanceProfilesKey, jsonEncode({
-      for (final entry in merged.entries) entry.key.toString(): entry.value,
-    }));
-    // A save can be in flight while a slider moves. Only clear a dirty flag
-    // if the stored snapshot is still equal to the theme's latest settings.
+    final mergedTheme = selected == _profileThemeBaseline ? record['theme'] : selected;
+    final updated = {
+      'theme': mergedTheme,
+      'visual': mergedVisual,
+      'appearances': {for (final e in merged.entries) e.key.toString(): e.value},
+    };
+    if (!await preferences.setString(_profileRecordKey(_activeUserProfile), jsonEncode(updated))) {
+      throw StateError('Could not save VYBE profile');
+    }
     for (final entry in snapshots.entries) {
       if (jsonEncode(_appearanceProfiles[entry.key]) == entry.value) {
         _dirtyAppearanceThemes.remove(entry.key);
       }
     }
-    // Retain newer profiles learned from the other activity without
-    // overwriting any locally customized theme.
-    for (final entry in merged.entries) {
-      _appearanceProfiles.putIfAbsent(entry.key, () => entry.value);
+    _profileVisualBaseline = visual;
+    _profileThemeBaseline = selected;
+    for (final e in merged.entries) {
+      _appearanceProfiles.putIfAbsent(e.key, () => e.value);
     }
   }
 
@@ -594,10 +846,10 @@ class AppSettings extends ChangeNotifier {
 
   // Migrate once: the user's previous global appearance becomes their active
   // theme's initial profile. Other themes start with independent defaults.
-  bool _loadAppearances(SharedPreferences preferences) {
+  bool _loadAppearances(SharedPreferences preferences, {Map<int, Map<String, dynamic>>? stored}) {
     _appearanceProfiles
       ..clear()
-      ..addAll(_decodeAppearances(
+      ..addAll(stored ?? _decodeAppearances(
           preferences.getString(_appearanceProfilesKey)));
     _dirtyAppearanceThemes.clear();
     // The comparison build defaulted to Riot. Move those old default
@@ -668,6 +920,7 @@ class AppSettings extends ChangeNotifier {
   }
 
   Future<void> load() async {
+    if (_profileBusy) return;
     await _pendingChoiceWrite.catchError((Object e) {
       debugPrint('VYBE choice synchronization failed: $e');
     });
@@ -866,7 +1119,7 @@ class AppSettings extends ChangeNotifier {
     }
     bgBlur = (p.getDouble('bgBlur') ?? 6.0).clamp(0.0, 18.0).toDouble();
     bgContrast = (p.getDouble('bgContrast') ?? 1.4).clamp(1.0, 2.0).toDouble();
-    if (_loadAppearances(p)) migrated = true;
+    if (await _loadUserProfiles(p)) migrated = true;
     notifyListeners();
     if (migrated) save();
   }
@@ -876,11 +1129,26 @@ class AppSettings extends ChangeNotifier {
     return (v < lo || v > hi) ? def : v;
   }
 
-  Future<void> saveFocusedStyle() async {
-    final p = await SharedPreferences.getInstance();
-    await p.setInt('vizStyle', vizStyle);
-    await p.setInt('focusedPortraitStyle', focusedPortraitStyle);
-    await p.setInt('focusedLandscapeStyle', focusedLandscapeStyle);
+  Future<void> saveFocusedStyle() {
+    final next = _pendingSave.catchError((Object error) {
+      debugPrint('VYBE previous settings save failed: $error');
+    }).then((_) async {
+      final p = await SharedPreferences.getInstance();
+      await _saveAppearanceProfiles(p);
+      await p.setInt('vizStyle', vizStyle);
+      await p.setInt('focusedPortraitStyle', focusedPortraitStyle);
+      await p.setInt('focusedLandscapeStyle', focusedLandscapeStyle);
+    });
+    _pendingSave = next;
+    return next;
+  }
+
+  Future<void> _mirrorSelectedTheme(SharedPreferences p, int selected) async {
+    await p.reload();
+    final directory = _readProfileMap(p.getString(_profileDirectoryKey));
+    if (!_profilesLoaded || directory?['active'] == _activeUserProfile) {
+      await p.setInt('theme', selected);
+    }
   }
 
   Future<void> saveTheme() {
@@ -895,7 +1163,7 @@ class AppSettings extends ChangeNotifier {
     }).then((_) async {
       final p = await SharedPreferences.getInstance();
       await _saveAppearanceProfiles(p);
-      await p.setInt('theme', selected);
+      await _mirrorSelectedTheme(p, selected);
     });
     _pendingSave = next;
     return next;
@@ -918,7 +1186,7 @@ class AppSettings extends ChangeNotifier {
     await _saveAppearanceProfiles(p);
     // A transient Drive-window theme must not replace the user's preferred
     // theme in the normal full-screen window.
-    await p.setInt('theme', _persistedTheme);
+    await _mirrorSelectedTheme(p, _persistedTheme);
     await p.setBool('visualizer', visualizer);
     await p.setInt('diagonalWaveStyle', diagonalWaveStyle);
     await p.setInt('cinematicWaveStyle', cinematicWaveStyle);

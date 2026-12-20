@@ -34,6 +34,7 @@ import 'settings.dart';
 import 'settings_screen.dart';
 import 'song_title_marquee.dart';
 import 'quick_customize.dart';
+import 'user_profiles.dart';
 import 'fx_library.dart';
 import 'spectrum.dart';
 import 'theme_parts.dart';
@@ -1309,6 +1310,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         ),
       ),
     ).whenComplete(() => _diagnosticCustomize = false);
+  }
+
+  Future<void> _openUserProfiles() async {
+    if (widget.driveHost) return;
+    _hideTimer?.cancel();
+    _controlsVisible.value = false;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => UserProfilesDialog(settings: settings, headUnit: _headUnitControls),
+    );
+    if (mounted) _poke();
   }
 
   void _openAmbientCustomize() {
@@ -7910,6 +7922,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
     final actions = [action(Icons.grid_view_rounded, 'Themes', _pickTheme),
       action(Icons.tune_rounded, 'Customize', _openQuickCustomize),
+      if (!widget.driveHost) action(Icons.people_alt_outlined, 'Profiles', _openUserProfiles),
       if (!widget.driveHost) action(Icons.lightbulb_outline, 'Ambient Sync', _openAmbientCustomize),
       if (!widget.driveHost && VybeLink.instance.deviceType == 'phone')
         action(VybeLink.instance.enabled ? Icons.link : Icons.link_off, 'Connect', _togglePhoneConnect),
@@ -8021,6 +8034,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                             Wrap(alignment: WrapAlignment.center, spacing: 14, runSpacing: 8, children: [
                               btn(Icons.grid_view_rounded, 'Themes', _pickTheme),
                               btn(Icons.tune_rounded, 'Customize', _openQuickCustomize),
+                              if (!widget.driveHost) btn(Icons.people_alt_outlined, 'Profiles: ${settings.activeUserProfileName}', _openUserProfiles),
                               if (!widget.driveHost) btn(Icons.lightbulb_outline, 'Ambient Sync', _openAmbientCustomize),
                               btn(Icons.settings_outlined, 'Settings', _openSettings),
                               if (screen.width > screen.height && const [1,3,5,6,7,8,9,10,11].contains(settings.theme))
@@ -8034,12 +8048,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                                   model.playing ? 'Pause' : 'Play', model.playPause, size: playSize + 8),
                               btn(Icons.skip_next_rounded, 'Next', model.next, size: playSize),
                             ]),
-                          ] else if (screen.width < 400 && !widget.driveHost) ...[
+                          ] else if (screen.width < 680 && !widget.driveHost) ...[
                             // Small phone widths: separate utilities and
                             // playback instead of shrinking touch targets.
                             Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                               btn(Icons.grid_view_rounded, 'Themes', _pickTheme),
                               btn(Icons.tune_rounded, 'Customize', _openQuickCustomize),
+                              if (!widget.driveHost) btn(Icons.people_alt_outlined, 'Profiles: ${settings.activeUserProfileName}', _openUserProfiles),
                               btn(Icons.lightbulb_outline, 'Ambient Sync', _openAmbientCustomize),
                               btn(VybeLink.instance.enabled ? Icons.link : Icons.link_off,
                                 VybeLink.instance.enabled ? 'VYBE Connect on' : 'VYBE Connect off', _togglePhoneConnect),
@@ -8055,6 +8070,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                           ] else Row(children: [
                             btn(Icons.grid_view_rounded, 'Themes', _pickTheme),
                             btn(Icons.tune_rounded, 'Customize', _openQuickCustomize),
+                            if (!widget.driveHost) btn(Icons.people_alt_outlined, 'Profiles: ${settings.activeUserProfileName}', _openUserProfiles),
                             if (!widget.driveHost) btn(Icons.lightbulb_outline, 'Ambient Sync', _openAmbientCustomize),
                             if (!widget.driveHost && VybeLink.instance.deviceType == 'phone')
                               btn(VybeLink.instance.enabled ? Icons.link : Icons.link_off,

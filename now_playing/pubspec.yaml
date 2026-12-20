@@ -15,6 +15,10 @@ dependencies:
   webview_flutter: ^4.14.1
   webview_flutter_android: ^4.14.1
 
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
 flutter:
   uses-material-design: true
   fonts:
