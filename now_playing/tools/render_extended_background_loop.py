@@ -1,6 +1,6 @@
 """Render and verify all fifteen VYBE background video equivalents.
 
-The five original 720p scenes retain their encoded caches, timings and
+The five original 720p scenes retain their timings and
 dimensions. The ten newer scenes use 540p at 30 FPS for lower-powered
 Android head units. The source shaders and the offline renderer timebase
 are identical to the live versions. No audio track is generated.
@@ -38,19 +38,18 @@ def main():
     if not args.verify_only:
         base.render(args.scene, args.orientation, w, h, output)
     base.verify(output, w, h)
-    if args.scene in NEW_PALETTES:
-        # Check independent positions within the clip, not only metadata.
-        checks = subprocess.check_output([
-            "ffmpeg", "-v", "error", "-i", str(output),
-            "-vf", "select=eq(n\\,90)+eq(n\\,360)+eq(n\\,660)",
-            "-fps_mode", "vfr", "-an", "-f", "framemd5", "-"
-        ], text=True)
-        hashes = [line.rsplit(",", 1)[-1].strip()
-                  for line in checks.splitlines()
-                  if line and not line.startswith("#")]
-        if len(hashes) != 3 or len(set(hashes)) != 3:
-            raise RuntimeError(f"Motion verification failed for {output}: {hashes}")
-        print(f"Motion verified at three positions: {output}", flush=True)
+    # Check independent positions within every clip, not only metadata.
+    checks = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", str(output),
+        "-vf", "select=eq(n\\,90)+eq(n\\,360)+eq(n\\,660)",
+        "-fps_mode", "vfr", "-an", "-f", "framemd5", "-"
+    ], text=True)
+    hashes = [line.rsplit(",", 1)[-1].strip()
+              for line in checks.splitlines()
+              if line and not line.startswith("#")]
+    if len(hashes) != 3 or len(set(hashes)) != 3:
+        raise RuntimeError(f"Motion verification failed for {output}: {hashes}")
+    print(f"Motion verified at three positions: {output}", flush=True)
 
 if __name__ == "__main__":
     main()

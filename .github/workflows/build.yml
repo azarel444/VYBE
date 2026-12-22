@@ -21,31 +21,12 @@ jobs:
         working-directory: now_playing
     steps:
       - uses: actions/checkout@v5
-      # Preserve the already-tested Golden Hour landscape clip and its cache.
-      - name: Restore original Golden Hour landscape
-        if: matrix.scene == 'golden_hour' && matrix.orientation == 'landscape'
-        uses: actions/cache@v5
-        with:
-          path: now_playing/assets/background_loops/golden_hour_landscape.mp4
-          key: golden-hour-v1-${{ hashFiles('now_playing/shaders/golden_hour.frag', 'now_playing/tools/render_golden_hour_loop.py') }}
-      - name: Restore cached scene loop
-        if: contains(fromJSON('["golden_hour","neon_ribbons","lightstorm","neon_club"]'), matrix.scene) && (matrix.scene != 'golden_hour' || matrix.orientation != 'landscape')
+      # Separate quality-first cache; never reuse a build #1067 compressed clip.
+      - name: Restore quality-first scene render
         uses: actions/cache@v5
         with:
           path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
-          key: background-v1-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_background_loop.py') }}
-      - name: Restore newer scene video loop
-        if: contains(fromJSON('["liquid_chrome","aurora","deep_space","electric_storm","prism","ember","hyperspace","bioluminescence","ocean_abyss","digital_rain"]'), matrix.scene)
-        uses: actions/cache@v5
-        with:
-          path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
-          key: background-v2-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_background_loop.py', 'now_playing/tools/render_extended_background_loop.py') }}
-      - name: Restore Club Stage scene loop
-        if: matrix.scene == 'club_stage'
-        uses: actions/cache@v5
-        with:
-          path: now_playing/assets/background_loops/club_stage_${{ matrix.orientation }}.mp4
-          key: club-stage-v2-${{ matrix.orientation }}-${{ hashFiles('now_playing/shaders/club_stage.frag', 'now_playing/tools/render_background_loop.py', 'now_playing/assets/backgrounds/club_stage_plate.webp') }}
+          key: background-hq-v1-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_background_loop.py', 'now_playing/tools/render_extended_background_loop.py', 'now_playing/tools/render_golden_hour_loop.py', 'now_playing/tools/background_video_encoding.py', 'now_playing/assets/backgrounds/club_stage_plate.webp') }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -68,21 +49,10 @@ jobs:
             fi
           fi
           python3 tools/render_extended_background_loop.py --scene "$SCENE" --orientation "$ORIENTATION" --verify-only
-      - name: Restore quality-checked optimized loop
-        uses: actions/cache@v5
-        with:
-          path: now_playing/build/optimized_background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
-          key: background-optimized-v1-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_background_loop.py', 'now_playing/tools/render_extended_background_loop.py', 'now_playing/tools/render_golden_hour_loop.py', 'now_playing/tools/optimize_background_loop.py', 'now_playing/assets/backgrounds/club_stage_plate.webp') }}
-      - name: Optimize and compare every frame to the original
-        run: |
-          set -euo pipefail
-          python3 tools/optimize_background_loop.py \
-            --source "assets/background_loops/${SCENE}_${ORIENTATION}.mp4" \
-            --output "build/optimized_background_loops/${SCENE}_${ORIENTATION}.mp4"
       - uses: actions/upload-artifact@v4
         with:
           name: background-loop-${{ matrix.scene }}-${{ matrix.orientation }}
-          path: now_playing/build/optimized_background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
+          path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

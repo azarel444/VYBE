@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from background_video_encoding import quality_video_args
 
 ROOT = Path(__file__).resolve().parent.parent
 FPS, DURATION, SPEED, BLEND = 30, 30, .65, 4.0
@@ -30,6 +31,7 @@ def verify(path, w, h):
     assert len(streams) == 1, streams
     v = streams[0]
     assert v["codec_name"] == "h264" and v["pix_fmt"] == "yuv420p", v
+    assert v["profile"] in ("Baseline", "Constrained Baseline") and v["level"] <= 31, v
     assert (v["width"], v["height"]) == (w, h), v
     assert v["avg_frame_rate"] == "30/1", v
     assert int(v["nb_frames"]) == FPS * DURATION, v
@@ -88,10 +90,8 @@ void main() {
     args = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", f"{w}x{h}",
-        "-framerate", str(FPS), "-i", "-", "-an", "-c:v", "libx264",
-        "-profile:v", "baseline", "-level:v", "3.1", "-pix_fmt", "yuv420p",
-        "-preset", "fast", "-crf", "20", "-maxrate", "4M", "-bufsize", "8M",
-        "-g", str(FPS * 2), "-movflags", "+faststart", str(tmp)
+        "-framerate", str(FPS), "-i", "-",
+        *quality_video_args(w, h, FPS), str(tmp)
     ]
     encoder = subprocess.Popen(args, stdin=subprocess.PIPE)
     try:
