@@ -9,7 +9,7 @@ void main() {
     expect(GenreFanart.ids.take(19), ['pop','rock','indie','hip_hop','rnb',
       'electronic','lofi','ambient','jazz','country','metal','classical',
       'alternative','soul','chillhop','new_age','blues','americana','orchestral']);
-    expect(GenreFanart.ids.length, 40);
+    expect(GenreFanart.ids.length, 74);
     expect(GenreFanart.labels.length, GenreFanart.ids.length);
     expect(GenreFanart.electronicIds.length, 21);
   });
@@ -33,6 +33,30 @@ void main() {
       ['synthwave','chillwave','downtempo']);
     const result = GenreLookupResult('synthwave','verified',['outrun','chillwave','downtempo']);
     expect(result.familyIds,['synthwave','chillwave','downtempo']);
+  });
+
+  test('new display labels resolve and parent fallbacks stay local', () {
+    for (final entry in {
+      'metal': GenreFanart.metalIds,
+      'rock': GenreFanart.rockIds,
+      'hip_hop': GenreFanart.hipHopIds,
+    }.entries) {
+      for (final id in entry.value) {
+        expect(GenreFanart.parentOf(id), entry.key);
+        expect(GenreFanart.familiesForLabels(
+          [entry.key, GenreFanart.label(id), id]), [id]);
+      }
+    }
+    expect(GenreFanart.familiesForLabels([
+      'Metal', 'Nü-metal', 'Melodic Death Metal', 'Rock', 'Goth Rock',
+      'Ethereal Wave', 'Darkwave', 'Hip Hop', 'East Coast Rap',
+      'Boom-Bap', 'East Coast Hip-Hop', 'Jazz',
+    ]), ['nu_metal', 'death_metal', 'gothic_rock', 'darkwave',
+      'east_coast_hip_hop', 'boom_bap', 'jazz']);
+    expect(GenreFanart.normalize('Rock & Roll'), 'rock_and_roll');
+    expect(GenreFanart.normalize('Southern HipHop'), 'southern_hip_hop');
+    expect(GenreFanart.normalize('Trap music'), 'trap');
+    expect(GenreFanart.normalize('Gothic Metal'), 'metal');
   });
 
   test('rotation gives each associated family a turn without repeats', () {

@@ -34,13 +34,58 @@ class GenreFanart {
   static const parentIds = <String>['pop', 'rock', 'indie', 'hip_hop', 'rnb', 'electronic', 'lofi', 'ambient', 'jazz', 'country', 'metal', 'classical', 'alternative', 'soul', 'chillhop', 'new_age', 'blues', 'americana', 'orchestral'];
   static const electronicIds = <String>['house', 'deep_house', 'progressive_house', 'tech_house', 'techno', 'melodic_techno', 'trance', 'psytrance', 'drum_bass', 'dubstep', 'breakbeat', 'downtempo', 'synthwave', 'darksynth', 'vaporwave', 'chillwave', 'synthpop', 'nu_disco', 'festival_edm', 'future_bass', 'hard_dance'];
   // Append new IDs only: existing profiles persist the 1-based index.
-  static const ids = <String>[...parentIds, ...electronicIds];
-  static const labels = <String>['Pop', 'Rock', 'Indie', 'Hip Hop', 'R&B', 'Electronic', 'Lofi', 'Ambient', 'Jazz', 'Country', 'Metal', 'Classical', 'Alternative', 'Soul', 'Chillhop', 'New Age', 'Blues', 'Americana', 'Orchestral', 'House', 'Deep House', 'Progressive House', 'Tech House', 'Techno', 'Melodic Techno', 'Trance', 'Psytrance', 'Drum & Bass', 'Dubstep', 'Breakbeat', 'Downtempo', 'Synthwave', 'Darksynth', 'Vaporwave', 'Chillwave', 'Synthpop', 'Nu-Disco', 'Festival EDM', 'Future Bass', 'Hard Dance'];
+  static const metalIds = <String>['heavy_metal', 'thrash_metal', 'death_metal', 'black_metal', 'doom_metal', 'power_metal', 'progressive_metal', 'symphonic_metal', 'metalcore', 'industrial_metal', 'nu_metal', 'folk_metal'];
+  static const rockIds = <String>['classic_rock', 'gothic_rock', 'deathrock', 'post_punk', 'darkwave', 'coldwave', 'hard_rock', 'progressive_rock', 'punk_rock', 'psychedelic_rock', 'glam_rock', 'southern_rock', 'blues_rock', 'folk_rock', 'soft_rock', 'garage_rock', 'rock_and_roll'];
+  static const hipHopIds = <String>['trap', 'boom_bap', 'west_coast_hip_hop', 'east_coast_hip_hop', 'southern_hip_hop'];
+  static const ids = <String>[
+    ...parentIds, ...electronicIds, ...metalIds, ...rockIds, ...hipHopIds,
+  ];
+  static const labels = <String>['Pop', 'Rock', 'Indie', 'Hip Hop', 'R&B', 'Electronic', 'Lofi', 'Ambient', 'Jazz', 'Country', 'Metal', 'Classical', 'Alternative', 'Soul', 'Chillhop', 'New Age', 'Blues', 'Americana', 'Orchestral', 'House', 'Deep House', 'Progressive House', 'Tech House', 'Techno', 'Melodic Techno', 'Trance', 'Psytrance', 'Drum & Bass', 'Dubstep', 'Breakbeat', 'Downtempo', 'Synthwave', 'Darksynth', 'Vaporwave', 'Chillwave', 'Synthpop', 'Nu-Disco', 'Festival EDM', 'Future Bass', 'Hard Dance',
+    'Heavy Metal', 'Thrash Metal', 'Death Metal', 'Black Metal', 'Doom Metal', 'Power Metal', 'Progressive Metal', 'Symphonic Metal', 'Metalcore', 'Industrial Metal', 'Nu Metal', 'Folk Metal',
+    'Classic Rock', 'Gothic Rock', 'Deathrock', 'Post-Punk', 'Darkwave', 'Coldwave', 'Hard Rock', 'Progressive Rock', 'Punk Rock', 'Psychedelic Rock', 'Glam Rock', 'Southern Rock', 'Blues Rock', 'Folk Rock', 'Soft Rock', 'Garage Rock', 'Rock and Roll',
+    'Trap', 'Boom Bap', 'West Coast Hip Hop', 'East Coast Hip Hop', 'Southern Hip Hop',
+  ];
   static String label(String id) {
     final i = ids.indexOf(id);
     return i < 0 ? id : labels[i];
   }
-  static String parentOf(String id) => electronicIds.contains(id) ? 'electronic' : id;
+  static String parentOf(String id) {
+    if (electronicIds.contains(id)) return 'electronic';
+    if (metalIds.contains(id)) return 'metal';
+    if (rockIds.contains(id)) return 'rock';
+    if (hipHopIds.contains(id)) return 'hip_hop';
+    return id;
+  }
+
+  // Reuse the nearest supported artwork for narrower genre tags.
+  static const _related = <String, String>{
+    'traditional heavy metal': 'heavy_metal', 'nwobhm': 'heavy_metal',
+    'thrash': 'thrash_metal', 'crossover thrash': 'thrash_metal',
+    'melodic death metal': 'death_metal', 'melodeath': 'death_metal',
+    'technical death metal': 'death_metal', 'brutal death metal': 'death_metal',
+    'atmospheric black metal': 'black_metal', 'symphonic black metal': 'black_metal',
+    'funeral doom metal': 'doom_metal', 'stoner doom': 'doom_metal',
+    'symphonic power metal': 'power_metal', 'prog metal': 'progressive_metal',
+    'djent': 'progressive_metal', 'metal core': 'metalcore',
+    'melodic metalcore': 'metalcore', 'deathcore': 'metalcore',
+    'nu metalcore': 'metalcore', 'new metal': 'nu_metal',
+    'numetal': 'nu_metal',
+    'celtic metal': 'folk_metal', 'goth rock': 'gothic_rock',
+    'goth': 'gothic_rock', 'death rock': 'deathrock',
+    'postpunk': 'post_punk', 'post punk revival': 'post_punk',
+    'dark wave': 'darkwave', 'ethereal wave': 'darkwave',
+    'ethereal darkwave': 'darkwave', 'cold wave': 'coldwave',
+    'prog rock': 'progressive_rock', 'prog': 'progressive_rock',
+    'punk': 'punk_rock', 'pop punk': 'punk_rock', 'hardcore punk': 'punk_rock',
+    'acid rock': 'psychedelic_rock', 'psych rock': 'psychedelic_rock',
+    'glitter rock': 'glam_rock', 'rock n roll': 'rock_and_roll',
+    'rock roll': 'rock_and_roll', 'rockabilly': 'rock_and_roll',
+    'rocknroll': 'rock_and_roll',
+    'trap rap': 'trap', 'trap hip hop': 'trap', 'boombap': 'boom_bap',
+    'west coast rap': 'west_coast_hip_hop', 'g funk': 'west_coast_hip_hop',
+    'east coast rap': 'east_coast_hip_hop', 'southern rap': 'southern_hip_hop',
+    'dirty south': 'southern_hip_hop', 'chopped and screwed': 'southern_hip_hop',
+  };
   // Exact, curated artwork aliases take precedence over broad parent
   // heuristics. No substring alias matching (e.g. synthpop != pop).
   static const _electronicAliases = <String, String>{
@@ -90,10 +135,17 @@ class GenreFanart {
       'country_americana': 'country', 'classical_orchestral': 'classical',
     };
     if (legacy.containsKey(key)) return legacy[key]!;
-    final clean = key.replaceAll('&', ' and ').replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    final clean = key.replaceAll('ü', 'u').replaceAll('&', ' and ').replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
     final specific = _electronicAliases[clean] ??
         _electronicAliases[clean.replaceFirst(RegExp(r' music$'), '')];
     if (specific != null) return specific;
+    final tag = clean.replaceFirst(RegExp(r' music$'), '')
+        .replaceAll(RegExp(r'\bhiphop\b'), 'hip hop');
+    final alias = _related[tag];
+    if (alias != null) return alias;
+    final candidate = tag.replaceAll(' ', '_');
+    if (metalIds.contains(candidate) || rockIds.contains(candidate) ||
+        hipHopIds.contains(candidate)) return candidate;
     final s = ' ' + clean + ' ';
     bool has(String pattern) => RegExp(' ($pattern) ').hasMatch(s);
     if (has(r'chillhop|chill hop')) return 'chillhop';
@@ -121,8 +173,7 @@ class GenreFanart {
     return '';
   }
   /// One ordered set of verified families; aliases do not get extra votes.
-  /// Electronic parent art is only a fallback when no built-in electronic
-  /// subgenre artwork matches. Keep other independently verified families.
+  /// Suppress only the parents of matched subgenres.
   static List<String> familiesForLabels(Iterable<String> values) {
     final found = <String>{};
     for (final value in values) {
@@ -131,7 +182,10 @@ class GenreFanart {
         if (id.isNotEmpty) found.add(id);
       }
     }
-    if (found.any(electronicIds.contains)) found.remove('electronic');
+    for (final id in found.toList()) {
+      final parent = parentOf(id);
+      if (parent != id) found.remove(parent);
+    }
     return List<String>.unmodifiable(found);
   }
 
@@ -391,7 +445,7 @@ class GenreFanart {
     }
     return labels.toList();
   }
-  static GenreLookupResult? _cached(SharedPreferences? p,String key,{bool allowOldElectronic=true}){
+  static GenreLookupResult? _cached(SharedPreferences? p,String key,{bool allowOldParent=true}){
     try{
       final raw=p?.getString(key);
       if(raw==null)return null;
@@ -400,11 +454,11 @@ class GenreFanart {
       final labels=(e['genres'] as List).whereType<String>().toList();
       final families=familiesForLabels(labels);
       if(families.isEmpty)return null;
-      // A legacy parent-only Electronic cache may have discarded unknown
+      // A legacy parent-only cache may have discarded unknown
       // subgenre labels. Revalidate it on a future online lookup, while
       // retaining the old verified result for an offline/failed request.
-      if(!allowOldElectronic && !e.containsKey('families') &&
-          families.contains('electronic'))return null;
+      if(!allowOldParent && !e.containsKey('families') &&
+          families.any((id) => const {'electronic', 'metal', 'rock', 'hip_hop'}.contains(id)))return null;
       return GenreLookupResult(families.first,'Cached Wikidata '+(e['scope']?.toString()??'artist')+' • '+labels.join(', '),families);
     }catch(_){return null;}
   }
@@ -416,7 +470,7 @@ class GenreFanart {
   }
   static Future<GenreLookupResult> _resolve(String name,String title,String album,SharedPreferences? p,{required bool interactive}) async{
     final ak=_artistKey(name),tk=_trackKey(name,title,album);
-    final cached=_cached(p,tk,allowOldElectronic:false)??_cached(p,ak,allowOldElectronic:false);
+    final cached=_cached(p,tk,allowOldParent:false)??_cached(p,ak,allowOldParent:false);
     if(cached!=null)return cached;
     final hitIds=await _search(name,interactive:interactive);
     final entities=await _entities(hitIds,interactive:interactive);
@@ -475,7 +529,7 @@ class GenreFanart {
     final future=()async{
       SharedPreferences? p;
       try{p=await SharedPreferences.getInstance();}catch(_){}
-      final cached=_cached(p,key,allowOldElectronic:false)??_cached(p,_artistKey(name),allowOldElectronic:false);
+      final cached=_cached(p,key,allowOldParent:false)??_cached(p,_artistKey(name),allowOldParent:false);
       if(cached!=null)return cached;
       final legacy=_cached(p,key)??_cached(p,_artistKey(name));
       if(cooldownRemaining>Duration.zero)return legacy??GenreLookupResult('',_cooldownStatus);

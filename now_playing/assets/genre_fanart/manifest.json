@@ -118,5 +118,107 @@
   ],
   "hard_dance": [
     "assets/genre_fanart/hard_dance_01.webp"
+  ],
+  "heavy_metal": [
+    "assets/genre_fanart/heavy_metal_01.webp"
+  ],
+  "thrash_metal": [
+    "assets/genre_fanart/thrash_metal_01.webp"
+  ],
+  "death_metal": [
+    "assets/genre_fanart/death_metal_01.webp"
+  ],
+  "black_metal": [
+    "assets/genre_fanart/black_metal_01.webp"
+  ],
+  "doom_metal": [
+    "assets/genre_fanart/doom_metal_01.webp"
+  ],
+  "power_metal": [
+    "assets/genre_fanart/power_metal_01.webp"
+  ],
+  "progressive_metal": [
+    "assets/genre_fanart/progressive_metal_01.webp"
+  ],
+  "symphonic_metal": [
+    "assets/genre_fanart/symphonic_metal_01.webp"
+  ],
+  "metalcore": [
+    "assets/genre_fanart/metalcore_01.webp"
+  ],
+  "industrial_metal": [
+    "assets/genre_fanart/industrial_metal_01.webp"
+  ],
+  "nu_metal": [
+    "assets/genre_fanart/nu_metal_01.webp"
+  ],
+  "folk_metal": [
+    "assets/genre_fanart/folk_metal_01.webp"
+  ],
+  "classic_rock": [
+    "assets/genre_fanart/classic_rock_01.webp"
+  ],
+  "gothic_rock": [
+    "assets/genre_fanart/gothic_rock_01.webp"
+  ],
+  "deathrock": [
+    "assets/genre_fanart/deathrock_01.webp"
+  ],
+  "post_punk": [
+    "assets/genre_fanart/post_punk_01.webp"
+  ],
+  "darkwave": [
+    "assets/genre_fanart/darkwave_01.webp"
+  ],
+  "coldwave": [
+    "assets/genre_fanart/coldwave_01.webp"
+  ],
+  "hard_rock": [
+    "assets/genre_fanart/hard_rock_01.webp"
+  ],
+  "progressive_rock": [
+    "assets/genre_fanart/progressive_rock_01.webp"
+  ],
+  "punk_rock": [
+    "assets/genre_fanart/punk_rock_01.webp"
+  ],
+  "psychedelic_rock": [
+    "assets/genre_fanart/psychedelic_rock_01.webp"
+  ],
+  "glam_rock": [
+    "assets/genre_fanart/glam_rock_01.webp"
+  ],
+  "southern_rock": [
+    "assets/genre_fanart/southern_rock_01.webp"
+  ],
+  "blues_rock": [
+    "assets/genre_fanart/blues_rock_01.webp"
+  ],
+  "folk_rock": [
+    "assets/genre_fanart/folk_rock_01.webp"
+  ],
+  "soft_rock": [
+    "assets/genre_fanart/soft_rock_01.webp"
+  ],
+  "garage_rock": [
+    "assets/genre_fanart/garage_rock_01.webp"
+  ],
+  "rock_and_roll": [
+    "assets/genre_fanart/rock_and_roll_01.webp"
+  ],
+  "trap": [
+    "assets/genre_fanart/trap_01.webp"
+  ],
+  "boom_bap": [
+    "assets/genre_fanart/boom_bap_01.webp"
+  ],
+  "west_coast_hip_hop": [
+    "assets/genre_fanart/west_coast_hip_hop_01.webp"
+  ],
+  "east_coast_hip_hop": [
+    "assets/genre_fanart/east_coast_hip_hop_01.webp"
+  ],
+  "southern_hip_hop": [
+    "assets/genre_fanart/southern_hip_hop_01.webp"
   ]
 }
