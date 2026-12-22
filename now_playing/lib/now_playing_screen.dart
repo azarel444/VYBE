@@ -1689,6 +1689,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final seconds = [5, 10, 20, 40, 60][_clearLogoRetryCount.clamp(0, 4)];
     if (_clearLogoRetryCount < 4) _clearLogoRetryCount++;
     _clearLogoRetryTimer = Timer(Duration(seconds: seconds), () {
+      _clearLogoRetryTimer = null;
       if (!mounted || !settings.useArtistClearLogo ||
           model.artist.trim() != artist) return;
       _loadClearLogo();
@@ -1773,8 +1774,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final artist = model.artist.trim();
     if (!settings.useArtistClearLogo || artist.isEmpty || model.isSpotifyAdvertisement) {
       _clearLogoRetryTimer?.cancel();
+      _clearLogoRetryTimer = null;
       _clearLogoRetryCount = 0;
       _clearLogoIsLocal = false;
+      _clearLogoLoadingArtist = '';
       if (_clearLogoBytes != null || _clearLogoArtist.isNotEmpty) {
         ++_clearLogoRequest;
         _clearLogoArtist = '';
@@ -1789,9 +1792,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       }
       return;
     }
-    if (_clearLogoLoadingArtist == artist) return;
+    // Playback emits frequent model updates. A missing logo should respect
+    // its scheduled backoff instead of re-reading disk and querying the CDN
+    // on every notification. Changing artists still starts immediately.
+    if (_clearLogoArtist == artist &&
+        (_clearLogoLoadingArtist == artist || _clearLogoRetryTimer?.isActive == true)) return;
     if (_clearLogoArtist != artist) {
       _clearLogoRetryTimer?.cancel();
+      _clearLogoRetryTimer = null;
       _clearLogoRetryCount = 0;
       _clearLogoArtist = artist;
       _clearLogoIsLocal = false;
@@ -1886,12 +1894,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     } catch (e) {
       debugPrint('VYBE clearlogo lookup failed for $artist: $e');
     } finally {
-      if (_clearLogoLoadingArtist == artist) _clearLogoLoadingArtist = '';
+      // An A → B → A track change can start a second A lookup. The first
+      // request must not clear the newer request's in-progress guard.
+      if (request == _clearLogoRequest && _clearLogoLoadingArtist == artist) {
+        _clearLogoLoadingArtist = '';
+      }
     }
     if (!mounted || request != _clearLogoRequest ||
         _clearLogoArtist != artist || !settings.useArtistClearLogo) return;
     if (bytes != null && bytes.isNotEmpty) {
       _clearLogoRetryTimer?.cancel();
+      _clearLogoRetryTimer = null;
       _clearLogoRetryCount = 0;
       _clearLogoIsLocal = localLogo;
       setState(() => _clearLogoBytes = bytes);
