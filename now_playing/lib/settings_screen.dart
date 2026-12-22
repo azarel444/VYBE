@@ -438,11 +438,11 @@ class SettingsScreen extends StatelessWidget {
           'Timing of cache, MusicBrainz, Fanart.tv and image downloads',
           'Copy Fanart Diagnostics', () async {
             await Clipboard.setData(
-              ClipboardData(text: ArtistFanartCache.diagnostics));
+              ClipboardData(text: ArtistFanartCache.artworkDiagnostics));
             if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('Fanart diagnostics copied')));
           }),
-      Text(ArtistFanartCache.diagnostics,
+      Text(ArtistFanartCache.artworkDiagnostics,
           style: const TextStyle(fontSize: 13, color: Colors.white70)),
       ],
       ],

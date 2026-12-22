@@ -15,6 +15,7 @@ import 'vybe_link_discovery.dart';
 import 'vybe_direct_recovery.dart';
 import 'local_artwork.dart';
 import 'vybe_link_artist_art_cache.dart';
+import 'artist_image_validation.dart';
 
 // Encode large future-art messages off the Flutter UI isolate.
 String _encodePreparedArtwork(Map<String, Object> message) {
@@ -3112,9 +3113,7 @@ class VybeLink extends ChangeNotifier {
     () async {
       try {
         Uint8List? compact;
-        final png = bytes.length >= 8 &&
-            bytes[0] == 137 && bytes[1] == 80 &&
-            bytes[2] == 78 && bytes[3] == 71;
+        final png = isCompleteLogoPng(bytes);
         // Original transparent PNGs generally need no processing.
         if (png && bytes.length <= 950000) {
           compact = bytes;
@@ -3413,7 +3412,12 @@ class VybeLink extends ChangeNotifier {
           _prefetchArtistKey(data['artist'] as String) == _prefetchArtistKey(receivedClearLogoArtist)) {
         try {
           final incoming = base64Decode(data['art'] as String);
-          if (incoming.isEmpty) return;
+          if (incoming.length > _maxTransferImageBytes || !isCompleteLogoPng(incoming)) {
+            artworkErrors++;
+            artworkStatus = 'Invalid clearlogo payload rejected';
+            notifyListeners();
+            return;
+          }
           if (receivedClearLogo == null || !listEquals(receivedClearLogo, incoming)) {
             receivedClearLogo = incoming;
             unawaited(LinkArtistArtworkCache.save(

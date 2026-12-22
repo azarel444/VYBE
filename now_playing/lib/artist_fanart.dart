@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'fanart_metadata_cache.dart';
+import 'artist_image_validation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'portable_media_cache.dart';
 import 'net.dart' show waitForMusicBrainz, noteMusicBrainzResponse;
@@ -21,11 +23,14 @@ class ArtistFanartCache {
       _confirmedNameMisses.contains(artist.toLowerCase().trim());
   String lastStatus = 'Not checked';
   static String diagnostics = 'No fanart lookup recorded yet';
+  static String clearLogoDiagnostics = 'No clearlogo lookup recorded yet';
+  static String get artworkDiagnostics => '$diagnostics\n\n$clearLogoDiagnostics';
   final Map<String, String> _requestDetails = {};
 
   final Map<String, Uint8List> _logoMemory = {};
   final Map<String, Future<List<String>>> _artistIdInFlight = {};
-  final Map<String, Future<List<Map<String, dynamic>>>> _metadataInFlight = {};
+  final _metadataCache = FanartMetadataCache();
+  final Map<String, Future<Uint8List?>> _logoInFlight = {};
 
   static String _normalizeArtist(String name) => name.toLowerCase().trim()
       .replaceAll(RegExp(r'[-‐‑‒–—_]'), ' ')
@@ -101,6 +106,7 @@ class ArtistFanartCache {
     }
 
     var completedSearch = false;
+    var aliasLookupFailed = false;
     final wanted = _normalizeArtist(artist);
     final possibleAliasIds = <String>[];
 
@@ -109,9 +115,9 @@ class ArtistFanartCache {
         'query': 'artist:"${term.replaceAll('"', '')}"',
         'fmt': 'json', 'limit': '15',
       }));
-      completedSearch = true;
       final artists = data['artists'];
-      if (artists is! List) return;
+      if (artists is! List) return; // HTTP errors are not verified artist misses.
+      completedSearch = true;
       for (final candidate in artists) {
         if (candidate is! Map) continue;
         final candidateId = candidate['id']?.toString() ?? '';
@@ -145,6 +151,7 @@ class ArtistFanartCache {
               'musicbrainz.org', '/ws/2/artist/$candidateId', {
             'inc': 'aliases', 'fmt': 'json',
           }));
+          if (record['id']?.toString() != candidateId) aliasLookupFailed = true;
           if (record['id']?.toString() == candidateId &&
               _hasMatchingArtistAlias(record, wanted) &&
               !ids.contains(candidateId)) {
@@ -152,8 +159,9 @@ class ArtistFanartCache {
             break;
           }
         } catch (_) {
-          // A failed alias lookup cannot establish identity. Continue
-          // checking other candidates, never guess from a fuzzy name.
+          // A failed alias lookup cannot establish identity or a miss.
+          // Continue checking other candidates, never guess from a fuzzy name.
+          aliasLookupFailed = true;
         }
       }
     }
@@ -166,7 +174,11 @@ class ArtistFanartCache {
       if (ids.isEmpty) await verifyAliases();
     }
     if (ids.isEmpty) {
-      if (completedSearch) _confirmedNameMisses.add(key);
+      if (completedSearch && !aliasLookupFailed) {
+        _confirmedNameMisses.add(key);
+      } else {
+        _confirmedNameMisses.remove(key);
+      }
       return const <String>[];
     }
     _confirmedNameMisses.remove(key);
@@ -180,10 +192,8 @@ class ArtistFanartCache {
   Future<List<Map<String, dynamic>>> _artistMetadata(
       String artist, String projectKey, String personalKey,
       List<String> ids) {
-    final cacheKey = '${artist.toLowerCase().trim()}|$projectKey|$personalKey';
-    final pending = _metadataInFlight[cacheKey];
-    if (pending != null) return pending;
-    final request = Future.wait(ids.take(2).map((id) async {
+    final cacheKey = '${artist.toLowerCase().trim()}|$projectKey|$personalKey|${ids.take(2).join(',')}';
+    return _metadataCache.get(cacheKey, () => Future.wait(ids.take(2).map((id) async {
       try {
         return await _json(Uri.https('webservice.fanart.tv',
             '/v3/music/$id', {
@@ -193,42 +203,50 @@ class ArtistFanartCache {
       } catch (_) {
         return <String, dynamic>{};
       }
-    }));
-    _metadataInFlight[cacheKey] = request;
-    request.then((data) {
-      // Keep successful responses in memory for the other artwork type.
-      // Failures must be retried rather than cached for the session.
-      if (data.every((item) => item.isEmpty) &&
-          identical(_metadataInFlight[cacheKey], request)) {
-        _metadataInFlight.remove(cacheKey);
-      }
-      if (_metadataInFlight.length > 30) {
-        _metadataInFlight.remove(_metadataInFlight.keys.first);
-      }
-    }, onError: (Object _) {
-      if (identical(_metadataInFlight[cacheKey], request)) {
-        _metadataInFlight.remove(cacheKey);
-      }
-    });
-    return request;
+    })));
   }
 
   /// A responsive CDN must not be held hostage by a slower candidate.
-  Future<Uint8List?> _firstAvailableImage(List<Uri> urls) async {
+  Future<Uint8List?> _firstAvailableImage(List<Uri> urls,
+      {Future<bool> Function(Uint8List)? validate}) async {
     if (urls.isEmpty) return null;
     final result = Completer<Uint8List?>();
     var remaining = urls.length;
     for (final uri in urls) {
-      _bytes(uri).then((image) {
-        if (image != null && image.isNotEmpty && !result.isCompleted) {
-          result.complete(image);
+      unawaited(() async {
+        try {
+          final image = await _bytes(uri);
+          if (image != null && image.isNotEmpty && !result.isCompleted &&
+              (validate == null || await validate(image)) && !result.isCompleted) {
+            result.complete(image);
+          }
+        } catch (_) {
+          // A failed or invalid candidate must not block other URLs.
+        } finally {
+          remaining--;
+          if (remaining == 0 && !result.isCompleted) result.complete(null);
         }
-      }, onError: (Object _) {}).whenComplete(() {
-        remaining--;
-        if (remaining == 0 && !result.isCompleted) result.complete(null);
-      });
+      }());
     }
     return result.future;
+  }
+
+  Future<bool> _isUsableClearLogo(Uint8List bytes) =>
+      isUsableClearLogo(bytes, maxBytes: 6 * 1024 * 1024);
+
+  /// Drive and the main window are separate Flutter engines. Publish a
+  /// complete file atomically rather than exposing a half-written PNG.
+  Future<void> _saveClearLogoFile(File file, Uint8List bytes) async {
+    final temp = File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.online-writing');
+    try {
+      await file.parent.create(recursive: true);
+      await temp.writeAsBytes(bytes, flush: false);
+      await temp.rename(file.path);
+    } catch (_) {
+      // A persistent cache failure must not discard a validated in-memory logo.
+    } finally {
+      try { if (await temp.exists()) await temp.delete(); } catch (_) {}
+    }
   }
 
   /// Return existing fanart immediately; never consult MusicBrainz or Fanart.tv.
@@ -281,37 +299,41 @@ class ArtistFanartCache {
     if (key.isEmpty) return null;
     final memory = _logoMemory[key];
     if (memory != null && memory.isNotEmpty) return memory;
+    File? file;
     try {
       final folder = Directory('${(await getApplicationSupportDirectory()).path}/artist_fanart');
       final name = base64Url.encode(utf8.encode(key)).replaceAll('=', '');
-      final file = File('${folder.path}/$name.clearlogo.png');
+      file = File('${folder.path}/$name.clearlogo.png');
       if (await file.exists()) {
         final bytes = await file.readAsBytes();
-        if (bytes.isNotEmpty) {
+        if (await _isUsableClearLogo(bytes)) {
           _logoMemory[key] = bytes;
           lastStatus = 'Internal clearlogo cache hit';
           return bytes;
         }
       }
+    } catch (_) {
+      // A single damaged or inaccessible cache entry cannot block the
+      // other offline sources or the subsequent network lookup.
+    }
+    try {
       final legacy = await LinkArtistArtworkCache.readChanged(key, 'clearlogo', null);
-      if (legacy != null) {
+      if (legacy != null && await _isUsableClearLogo(legacy.bytes)) {
         _logoMemory[key] = legacy.bytes;
-        unawaited(LinkArtistArtworkCache.save(key, 'clearlogo', legacy.bytes));
+        if (file != null) unawaited(_saveClearLogoFile(file, legacy.bytes));
         lastStatus = 'Restored existing VYBE Connect artwork';
         return legacy.bytes;
       }
+    } catch (_) {}
+    try {
       final restored = await PortableMediaCache.get('clearlogo', key);
-      if (restored != null && restored.isNotEmpty) {
+      if (restored != null && await _isUsableClearLogo(restored)) {
         _logoMemory[key] = restored;
-        unawaited(folder.create(recursive: true)
-            .then((_) => file.writeAsBytes(restored, flush: false))
-            .then((_) {}, onError: (Object _) {}));
+        if (file != null) unawaited(_saveClearLogoFile(file, restored));
         lastStatus = 'Persistent artwork-folder clearlogo cache hit';
         return restored;
       }
-    } catch (e) {
-      lastStatus = 'Cached clearlogo read failed: $e';
-    }
+    } catch (_) {}
     return null;
   }
 
@@ -389,8 +411,8 @@ class ArtistFanartCache {
         if (images is! List || images.isEmpty) { noBackground++; continue; }
         for (final entry in images.take(3)) {
           if (entry is! Map || entry['url'] is! String) continue;
-          final uri = Uri.tryParse(entry['url'] as String);
-          if (uri != null && uri.scheme == 'https' && !urls.contains(uri)) {
+          final uri = fanartImageUri(entry['url']);
+          if (uri != null && !urls.contains(uri)) {
             urls.add(uri);
           }
         }
@@ -423,7 +445,7 @@ class ArtistFanartCache {
       record('Background available (${bytes.length} bytes), cache saving separately');
       report('Downloaded artist background');
       return bytes;
-    } catch (e) { report('Artwork request failed: $e'); return null; }
+    } catch (e) { report('Artwork request failed: ${e.runtimeType}'); return null; }
   }
 
 
@@ -456,65 +478,21 @@ class ArtistFanartCache {
       } catch (_) {}
     }
     if (result.length >= maxImages) return result;
-    final idsFile = File('${folder.path}/$name.ids.json');
-    var ids = _artistIds[key] ?? <String>[];
-    if (ids.isEmpty && await idsFile.exists()) {
-      try {
-        ids = (jsonDecode(await idsFile.readAsString()) as List).whereType<String>().take(2).toList();
-      } catch (_) {}
-    }
-    if (ids.isEmpty) {
-      try {
-        final lookup = await _json(Uri.https('musicbrainz.org', '/ws/2/artist/', {
-          'query': 'artist:"${artist.replaceAll('"', '')}"',
-          'fmt': 'json',
-          'limit': '15',
-        }));
-        String normalize(String value) => value.toLowerCase().trim()
-            .replaceAll(RegExp(r'[-‐-‒–—_]'), ' ')
-            .replaceAll(RegExp(r'[.\u2018\u2019]'), '')
-            .replaceAll(RegExp(r'\s+'), ' ')
-            .replaceFirst(RegExp(r'^the '), '').trim();
-        final candidates = lookup['artists'];
-        if (candidates is List) {
-          for (final entry in candidates) {
-            if (entry is! Map) continue;
-            final id = entry['id']?.toString();
-            final artistName = entry['name']?.toString();
-            if (id != null && artistName != null &&
-                normalize(artistName) == normalize(artist) &&
-                RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id) &&
-                !ids.contains(id)) {
-              ids.add(id);
-              if (ids.length >= 2) break;
-            }
-          }
-        }
-        if (ids.isNotEmpty) {
-          _artistIds[key] = List.of(ids);
-          await idsFile.writeAsString(jsonEncode(ids));
-        }
-      } catch (error) {
-        lastStatus = 'Gallery ID lookup failed: $error';
-      }
-    }
+    // Reuse the same verified IDs and short-lived metadata as the foreground
+    // clearlogo/first-background lookup; aliases and failures behave consistently.
+    if (projectKey.isEmpty) return result;
+    final ids = await _artistIdsFor(artist, folder, name);
     if (ids.isEmpty) return result;
     final urls = <Uri>[];
-    for (final id in ids.take(2)) {
-      try {
-        final data = await _json(Uri.https('webservice.fanart.tv', '/v3/music/$id', {
-          'api_key': projectKey,
-          if (personalKey.isNotEmpty) 'client_key': personalKey,
-        }));
-        final backgrounds = data['artistbackground'];
-        if (backgrounds is List) {
-          for (final entry in backgrounds) {
-            if (entry is! Map || entry['url'] is! String) continue;
-            final uri = Uri.tryParse(entry['url'] as String);
-            if (uri != null && uri.scheme == 'https' && !urls.contains(uri)) urls.add(uri);
-          }
-        }
-      } catch (_) {}
+    final responses = await _artistMetadata(artist, projectKey, personalKey, ids);
+    for (final data in responses) {
+      final backgrounds = data['artistbackground'];
+      if (backgrounds is! List) continue;
+      for (final entry in backgrounds) {
+        if (entry is! Map) continue;
+        final uri = fanartImageUri(entry['url']);
+        if (uri != null && !urls.contains(uri)) urls.add(uri);
+      }
     }
     // Skip the first URL, which the existing get() method normally caches.
     // Cached gallery images are reusable without another download.
@@ -535,63 +513,81 @@ class ArtistFanartCache {
 
   /// Download Fanart.tv HD music clearlogo, with a persistent offline cache.
   Future<Uint8List?> getClearLogo(String artist, String projectKey,
-      {String personalKey = '', bool cacheChecked = false}) async {
-    if (artist.trim().isEmpty) return null;
+      {String personalKey = '', bool cacheChecked = false}) {
     final key = artist.toLowerCase().trim();
-    final folder = Directory('${(await getApplicationSupportDirectory()).path}/artist_fanart');
-    await folder.create(recursive: true);
-    final name = base64Url.encode(utf8.encode(key)).replaceAll('=', '');
-    final file = File('${folder.path}/$name.clearlogo.png');
-    if (!cacheChecked) {
-      final memory = _logoMemory[key];
-      if (memory != null && memory.isNotEmpty) return memory;
-      if (await file.exists()) {
-        try {
-          final bytes = await file.readAsBytes();
-          if (bytes.isNotEmpty) {
-            _logoMemory[key] = bytes;
-            return bytes;
-          }
-        } catch (_) {}
-      }
-      final restored = await PortableMediaCache.get('clearlogo', key);
-      if (restored != null && restored.isNotEmpty) {
-        _logoMemory[key] = restored;
-        unawaited(file.writeAsBytes(restored).then((_) {},
-            onError: (Object _) {}));
-        return restored;
+    if (key.isEmpty) return Future<Uint8List?>.value(null);
+    final cached = _logoMemory[key];
+    if (cached != null && cached.isNotEmpty) return Future<Uint8List?>.value(cached);
+    final requestKey = '$key|$projectKey|$personalKey';
+    final pending = _logoInFlight[requestKey];
+    if (pending != null) return pending;
+    final future = _getClearLogo(artist, projectKey,
+        personalKey: personalKey, cacheChecked: cacheChecked);
+    _logoInFlight[requestKey] = future;
+    void clear() {
+      if (identical(_logoInFlight[requestKey], future)) {
+        _logoInFlight.remove(requestKey);
       }
     }
-    if (projectKey.isEmpty) return null;
-    // Resolve the artist ID without waiting for artist fanart image bytes.
-    final ids = await _artistIdsFor(artist, folder, name);
-    if (ids.isEmpty) return null;
-    final responses = await _artistMetadata(
-        artist, projectKey, personalKey, ids);
-    final urls = <Uri>[];
-    for (final data in responses) {
+    future.then<void>((_) => clear(), onError: (Object _, StackTrace __) => clear());
+    return future;
+  }
+
+  Future<Uint8List?> _getClearLogo(String artist, String projectKey,
+      {String personalKey = '', bool cacheChecked = false}) async {
+    final key = artist.toLowerCase().trim();
+    try {
+      if (!cacheChecked) {
+        final existing = await getCachedClearLogo(artist);
+        if (existing != null) return existing;
+      }
+      if (projectKey.isEmpty) {
+        clearLogoDiagnostics = 'Clearlogo: $artist — online artwork key unavailable';
+        return null;
+      }
+      final folder = Directory('${(await getApplicationSupportDirectory()).path}/artist_fanart');
+      await folder.create(recursive: true);
+      final name = base64Url.encode(utf8.encode(key)).replaceAll('=', '');
+      final file = File('${folder.path}/$name.clearlogo.png');
+      final ids = await _artistIdsFor(artist, folder, name);
+      if (ids.isEmpty) {
+        clearLogoDiagnostics = 'Clearlogo: $artist — no verified MusicBrainz artist ID; will retry';
+        return null;
+      }
+      final responses = await _artistMetadata(
+          artist, projectKey, personalKey, ids);
+      final urls = <Uri>[];
+      // Prefer HD logos across artist records, then legacy logos as fallback.
       for (final category in <String>['hdmusiclogo', 'musiclogo']) {
-        final entries = data[category];
-        if (entries is! List) continue;
-        for (final entry in entries) {
-          if (entry is! Map || entry['url'] is! String) continue;
-          final uri = Uri.tryParse(entry['url'] as String);
-          if (uri != null && uri.scheme == 'https' && !urls.contains(uri)) {
-            urls.add(uri);
+        for (final data in responses) {
+          final entries = data[category];
+          if (entries is! List) continue;
+          for (final entry in entries) {
+            if (entry is! Map) continue;
+            final uri = fanartImageUri(entry['url']);
+            if (uri != null && !urls.contains(uri)) urls.add(uri);
           }
         }
       }
-    }
-    Uint8List? image = await _firstAvailableImage(urls.take(3).toList());
-    if (image == null && urls.length > 3) {
-      image = await _firstAvailableImage(urls.skip(3).toList());
-    }
-    if (image != null && image.isNotEmpty) {
-      _logoMemory[key] = image;
-      unawaited(file.writeAsBytes(image).then((_) {},
-          onError: (Object _) {}));
-      unawaited(PortableMediaCache.put('clearlogo', key, image));
-      return image;
+      if (urls.isEmpty) {
+        clearLogoDiagnostics = 'Clearlogo: $artist — ${responses.every((data) => data.isEmpty) ? 'Fanart.tv lookup unavailable' : 'no logo returned by Fanart.tv API'}; will retry';
+        return null;
+      }
+      for (var offset = 0; offset < urls.length; offset += 3) {
+        // Limit concurrent CDN downloads even for artists with many logos.
+        final image = await _firstAvailableImage(
+            urls.skip(offset).take(3).toList(), validate: _isUsableClearLogo);
+        if (image != null) {
+          _logoMemory[key] = image;
+          clearLogoDiagnostics = 'Clearlogo: $artist — downloaded and validated (${image.length} bytes)';
+          unawaited(_saveClearLogoFile(file, image));
+          unawaited(PortableMediaCache.put('clearlogo', key, image));
+          return image;
+        }
+      }
+      clearLogoDiagnostics = 'Clearlogo: $artist — ${urls.length} candidate(s), no decodable download; will retry';
+    } catch (error) {
+      clearLogoDiagnostics = 'Clearlogo: $artist — lookup failed (${error.runtimeType}); will retry';
     }
     return null;
   }
@@ -608,14 +604,22 @@ class ArtistFanartCache {
         noteMusicBrainzResponse(res.statusCode, res.headers.value('retry-after'));
       }
       if (res.statusCode != 200) return {};
-      final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 8));
-      if (body.length > 500000) { _requestDetails[uri.host] = 'Response too large'; return {}; }
-      final json = jsonDecode(body);
+      // Artists with large discographies can legitimately exceed 500 KB.
+      // Bound the response while streaming, before allocating a large string.
+      final limit = uri.host == 'webservice.fanart.tv' ? 4 * 1024 * 1024 : 512 * 1024;
+      final data = BytesBuilder(copy: false);
+      await res.forEach((chunk) {
+        if (data.length + chunk.length > limit) {
+          throw const FormatException('Artwork metadata response too large');
+        }
+        data.add(chunk);
+      }).timeout(const Duration(seconds: 8));
+      final json = jsonDecode(utf8.decode(data.takeBytes()));
       if (json is! Map<String, dynamic>) { _requestDetails[uri.host] = 'Unexpected JSON structure'; return {}; }
       _requestDetails[uri.host] = 'HTTP 200, JSON parsed';
       return json;
     } catch (e) {
-      _requestDetails[uri.host] = '${e.runtimeType}: $e';
+      _requestDetails[uri.host] = '${e.runtimeType}';
       rethrow;
     } finally { client.close(force: true); }
   }
@@ -623,7 +627,7 @@ class ArtistFanartCache {
   Future<Uint8List?> _bytes(Uri uri) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
     try {
-      final req = await client.getUrl(uri);
+      final req = await client.getUrl(uri).timeout(const Duration(seconds: 6));
       final res = await req.close().timeout(const Duration(seconds: 7));
       if (res.statusCode != 200) return null;
       final out = BytesBuilder(copy: false);

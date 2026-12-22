@@ -1,3 +1,4 @@
+import 'artist_image_validation.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'portable_media_cache.dart';
@@ -343,7 +344,7 @@ class LocalArtwork {
     }
     for (final entry in matches) {
       final bytes = await _read(entry);
-      if (bytes != null && bytes.isNotEmpty) return bytes;
+      if (bytes != null && await isUsableClearLogo(bytes)) return bytes;
     }
     return null;
   }
