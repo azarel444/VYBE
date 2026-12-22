@@ -12,6 +12,7 @@ import 'genre_fanart.dart';
 import 'lyrics.dart';
 import 'coverflow_queue.dart';
 import 'vybe_link_discovery.dart';
+import 'vybe_direct_recovery.dart';
 import 'local_artwork.dart';
 import 'vybe_link_artist_art_cache.dart';
 
@@ -97,7 +98,7 @@ class VybeLink extends ChangeNotifier {
   Timer? _retry;
   Timer? _connectionWatchdog;
   Timer? _heartbeat;
-  int _lastPeerResponse = 0;
+  final _peerHeartbeat = LinkHeartbeat();
   int _lastWatchdogTick = 0;
   String _localCoverTrack = '';
   bool _localCoverAvailable = false;
@@ -517,7 +518,8 @@ class VybeLink extends ChangeNotifier {
     _directSearchTimer?.cancel();
     directSearchActive = true;
     final epoch = _directEpoch;
-    _directSearchTimer = Timer(const Duration(seconds: 20), () {
+    _directSearchTimer = Timer(Duration(seconds: _savedPhoneAutoRecovery
+        ? SavedPhoneRecovery.discoverySeconds : 20), () {
       if (epoch != _directEpoch || role != 'receiver') return;
       directSearchActive = false;
       if (_socket == null && !_directPairingInProgress && !_directGroupConnected) {
@@ -527,8 +529,13 @@ class VybeLink extends ChangeNotifier {
                 ? 'No phones found; scan again or try system devices'
                 : 'Select a phone from the list';
         if (_canResumeSavedDirect) {
-          _trySavedDirectPeer();
-          if (!_directPairingInProgress) _resumeSavedDirect(immediately: true);
+          if (_savedPhoneAutoRecovery && ++_savedPhoneEmptyScans >= 2) {
+            _savedPhoneEmptyScans = 0;
+            _retrySavedPhoneSoon(fresh: true);
+          } else {
+            _trySavedDirectPeer();
+            if (!_directPairingInProgress) _resumeSavedDirect(immediately: true);
+          }
         }
       }
       notifyListeners();
@@ -546,6 +553,7 @@ class VybeLink extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('link_direct_preferred', true);
     directRawScan = true;
+    _freshPhoneDiscovery = false;
     directPeers = [];
     directRawPeers = [];
     _manualPairDeadlineMs = DateTime.now().millisecondsSinceEpoch + 120000;
@@ -616,6 +624,12 @@ class VybeLink extends ChangeNotifier {
       directBandMode == 'auto' &&
       _directPreferred && role == 'sender' && _hasConfirmedDirectReceiver;
   Timer? _directRecoveryTimer;
+  Timer? _savedPhoneRetry;
+  final _savedPhoneRecovery = SavedPhoneRecovery();
+  bool _freshPhoneDiscovery = false;
+  int _savedPhoneEmptyScans = 0;
+  bool _automaticDirectReset = false;
+  bool _automaticPhonePairing = false;
   bool? _directRadioEnabled;
 
   // Automatically resume only the previously verified Direct pairing.
@@ -624,10 +638,113 @@ class VybeLink extends ChangeNotifier {
       (role == 'sender' ? _hasConfirmedDirectReceiver :
           RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(_savedDirectPhoneId));
 
+  bool get _savedPhoneAutoRecovery => role == 'receiver' &&
+      _canResumeSavedDirect && !directRawScan &&
+      _selectedDirectPhoneCode.isEmpty &&
+      (_selectedDirectPhoneId.isEmpty || _selectedDirectPhoneId == _savedDirectPhoneId);
+
+  void _retrySavedPhoneSoon({bool fresh = false}) {
+    if (!_savedPhoneAutoRecovery || _socket != null) return;
+    if (fresh) {
+      _freshPhoneDiscovery = true;
+      directPeers = [];
+      directSearchActive = false;
+      _directSearchTimer?.cancel();
+      _lastDirectPeerAttemptMs = 0;
+    }
+    if (_savedPhoneRetry?.isActive == true) return;
+    final epoch = _directEpoch;
+    _savedPhoneRetry = Timer(const Duration(milliseconds: 700), () {
+      if (epoch == _directEpoch && _savedPhoneAutoRecovery && _socket == null) {
+        _resumeSavedDirect(immediately: true);
+      }
+    });
+  }
+
+  Future<void> _repairSavedPhoneSession(String reason) async {
+    if (!_savedPhoneAutoRecovery || _socket != null ||
+        !_savedPhoneRecovery.mayReset(DateTime.now().millisecondsSinceEpoch)) return;
+    directPairingDiagnostic = 'Automatic recovery: $reason';
+    await resetDirectSession(restart: true, automaticRecovery: true);
+  }
+
+  /// Ask Android for its real group state, even when a disconnect/radio
+  /// broadcast was missed while the head unit was asleep.
+  Future<bool> _refreshSavedPhoneRoute() async {
+    final epoch = _directEpoch;
+    bool current() => epoch == _directEpoch && _savedPhoneAutoRecovery &&
+        _socket == null;
+    Map<String, dynamic>? state;
+    try {
+      state = await _direct.invokeMapMethod<String, dynamic>('connectionSnapshot')
+          .timeout(const Duration(milliseconds: 2600));
+    } catch (_) {}
+    if (!current()) return false;
+    if (state == null || state['timeout'] == true) {
+      if (_directRadioEnabled != false && _savedPhoneRecovery.snapshotFailed()) {
+        await _repairSavedPhoneSession('Android group query unresponsive');
+      }
+      return false;
+    }
+    if (state['available'] != true) return false; // permissions/framework unavailable
+    _savedPhoneRecovery.snapshotReceived();
+    if (state['radioEnabled'] is bool) {
+      _directRadioEnabled = state['radioEnabled'] == true;
+    }
+    if (_directRadioEnabled == false && state['radioEnabled'] == false) {
+      _directGroupConnected = false;
+      _directGroupOwnerIp = '';
+      _directPairingInProgress = false;
+      _automaticPhonePairing = false;
+      _directPairingStartedMs = 0;
+      directSearchActive = false;
+      _directSearchTimer?.cancel();
+      directPeers = [];
+      _freshPhoneDiscovery = true;
+      return false;
+    }
+    if (state['pending'] == true) return false;
+    if (state['formed'] == true && state['owner'] == false &&
+        (state['host']?.toString() ?? '').isNotEmpty) {
+      final host = state['host']!.toString();
+      if (!_directGroupConnected || _directGroupOwnerIp != host) {
+        _savedPhoneRecovery.routeChanged();
+      }
+      _directGroupConnected = true;
+      directActive = true;
+      _directGroupOwnerIp = host;
+      _directPairingInProgress = false;
+      _automaticPhonePairing = false;
+      _directPairingStartedMs = 0;
+      directSearchActive = false;
+      _directSearchTimer?.cancel();
+      return true;
+    }
+    if (state['formed'] == true) {
+      await _repairSavedPhoneSession('head unit has an incompatible Direct group');
+      return false;
+    }
+    final lostGroup = _directGroupConnected;
+    _directGroupConnected = false;
+    _directGroupOwnerIp = '';
+    if (_directPairingInProgress || lostGroup) {
+      _directPairingInProgress = false;
+      _directPairingStartedMs = 0;
+      _automaticPhonePairing = false;
+      _savedPhoneRecovery.routeChanged();
+      _freshPhoneDiscovery = true;
+      directPeers = [];
+      directSearchActive = false;
+      _directSearchTimer?.cancel();
+      _lastDirectPeerAttemptMs = 0;
+    }
+    return _directRadioEnabled != false;
+  }
+
   void _resumeSavedDirect({bool immediately = false}) {
     if (!_canResumeSavedDirect || _socket != null) return;
     _directRequested = true;
-    if (_directRadioEnabled == false) return;
+    if (_directRadioEnabled == false && !_savedPhoneAutoRecovery) return;
     unawaited(_recoverDirect(immediately: immediately));
   }
 
@@ -655,15 +772,33 @@ class VybeLink extends ChangeNotifier {
   /// Wi-Fi Direct MAC. Only called when TCP is disconnected; never tears down
   /// a working socket, hotspot or manually established LAN connection.
   Future<void> _recoverDirect({bool immediately = false}) async {
-    if (_directRadioEnabled == false) return;
+    if (_directRadioEnabled == false && !_savedPhoneAutoRecovery) return;
     if (!enabled || !_directPreferred || !_directRequested ||
         _directResetInProgress || _directRecoveryBusy || _socket != null ||
         !_directAuthorized()) return;
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (!immediately && now - _lastDirectRecoveryMs < 10000) return;
+    final fast = _savedPhoneAutoRecovery;
+    if (fast && _connecting) return;
+    if (!immediately && now - _lastDirectRecoveryMs <
+        (fast ? SavedPhoneRecovery.retryIntervalMs : 10000)) return;
     _lastDirectRecoveryMs = now;
     _directRecoveryBusy = true;
     try {
+      // Do not let repeated Android "pairing" broadcasts extend a stalled
+      // automatic invitation forever. Native pairing also has a timeout.
+      if (fast && _automaticPhonePairing && _directPairingInProgress &&
+          _directPairingStartedMs > 0 &&
+          now - _directPairingStartedMs > SavedPhoneRecovery.pairingTimeoutMs) {
+        _directPairingInProgress = false;
+        _automaticPhonePairing = false;
+        _directPairingStartedMs = 0;
+        try { await _direct.invokeMethod<bool>('cancelAuto'); } catch (_) {}
+        _retrySavedPhoneSoon(fresh: true);
+        return;
+      }
+      if (fast && !(await _refreshSavedPhoneRoute())) return;
+      if (!enabled || !_directAuthorized() || _socket != null ||
+          !_directRequested || _directResetInProgress) return;
       if (_directGroupConnected) {
         if (role == 'sender') {
           await _openPhoneDirectListener();
@@ -673,10 +808,10 @@ class VybeLink extends ChangeNotifier {
           await _dialPhoneDirect();
         }
       } else {
-        if (role == 'receiver' && !_directPairingInProgress && !directRawScan) {
+        if (role == 'receiver' && !_directPairingInProgress &&
+            !directRawScan && !_freshPhoneDiscovery) {
           _trySavedDirectPeer();
         }
-        // A failed Android negotiation must not keep recovery locked forever.
         if (autoConnect && _directPairingInProgress && _directPairingStartedMs > 0 &&
             now - _directPairingStartedMs > 35000) {
           _directPairingInProgress = false;
@@ -700,16 +835,18 @@ class VybeLink extends ChangeNotifier {
   void _trySavedDirectPeer() {
     if (role != 'receiver' || !enabled || !_directRequested || directRawScan ||
         !_directAuthorized() || _directResetInProgress ||
-        _directGroupConnected || _directPairingInProgress || _socket != null) return;
+        _directGroupConnected || _directPairingInProgress || _socket != null ||
+        _freshPhoneDiscovery) return;
     final id = _selectedDirectPhoneId.isNotEmpty
         ? _selectedDirectPhoneId : _savedDirectPhoneId;
     if (id.isEmpty) return; // New phones must be explicitly selected.
     final matches = directPeers.where((p) => p['id'] == id).toList();
     if (matches.length != 1) return;
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (now - _lastDirectPeerAttemptMs < 12000) return;
+    if (now - _lastDirectPeerAttemptMs < (_savedPhoneAutoRecovery ? 3000 : 12000)) return;
     _lastDirectPeerAttemptMs = now;
-    unawaited(directConnectPeer(matches.single['address'] ?? ''));
+    unawaited(directConnectPeer(matches.single['address'] ?? '',
+        automaticRetry: _savedPhoneAutoRecovery));
   }
 
   Future<void> directInitialize() async {
@@ -734,8 +871,11 @@ class VybeLink extends ChangeNotifier {
             _directPairingStartedMs = 0;
             directPeers = [];
             directStatus = data['message']?.toString() ?? 'Wi-Fi Direct reset finished';
-            final restart = _restartDirectAfterReset && eventType == 'reset_complete';
+            final restart = _restartDirectAfterReset && eventType == 'reset_complete' &&
+                (!_automaticDirectReset || autoConnect);
+            final wasAutomatic = _automaticDirectReset;
             _restartDirectAfterReset = false;
+            _automaticDirectReset = false;
             if (enabled && role == 'receiver' && _server == null && !restart) {
               unawaited(connect(manual: true));
             }
@@ -743,9 +883,16 @@ class VybeLink extends ChangeNotifier {
                 ? 'Restarting Wi-Fi Direct' : 'Ready for manual Wi-Fi Direct setup');
             if (enabled && restart) {
               final epoch = _directEpoch;
-              Future<void>.delayed(const Duration(milliseconds: 1500), () {
-                if (epoch == _directEpoch && enabled && !_directResetInProgress) {
-                  unawaited(_startDirectNetwork());
+              if (wasAutomatic) _freshPhoneDiscovery = true;
+              Future<void>.delayed(Duration(milliseconds: wasAutomatic ? 700 : 1500), () async {
+                if (epoch != _directEpoch || !enabled || _directResetInProgress ||
+                    (wasAutomatic && !autoConnect)) return;
+                if (wasAutomatic) {
+                  if (_connecting) return;
+                  if (_server == null) await connect(manual: true);
+                  if (epoch == _directEpoch) _resumeSavedDirect(immediately: true);
+                } else {
+                  await _startDirectNetwork();
                 }
               });
             }
@@ -788,6 +935,10 @@ class VybeLink extends ChangeNotifier {
             }
             _directPairingInProgress = false;
             _directPairingStartedMs = 0;
+            _automaticPhonePairing = false;
+            if (!_directGroupConnected || _directGroupOwnerIp != host) {
+              _savedPhoneRecovery.routeChanged();
+            }
             _directGroupConnected = true;
             _directGroupOwnerIp = host;
             directSearchActive = false;
@@ -809,6 +960,7 @@ class VybeLink extends ChangeNotifier {
             break;
           case 'disconnected':
           case 'channel_reset':
+            final hadDirectGroup = _directGroupConnected || _tcpConnectedViaDirect;
             _directGroupConnected = false;
             _directGroupOwnerIp = '';
             _phoneAdvertised = false;
@@ -836,22 +988,31 @@ class VybeLink extends ChangeNotifier {
             }
             _tcpConnectedViaDirect = false;
             directStatus = 'Wi-Fi Direct disconnected';
+            if (hadDirectGroup || eventType == 'channel_reset') {
+              _savedPhoneRecovery.routeChanged();
+              _retrySavedPhoneSoon(fresh: true);
+            }
             break;
           case 'channel_recovered':
             directStatus = 'Android Wi-Fi Direct service ready again';
             unawaited(_recoverDirect(immediately: true));
             break;
           case 'pairing':
+            if (!_directPairingInProgress || _directPairingStartedMs == 0) {
+              _directPairingStartedMs = DateTime.now().millisecondsSinceEpoch;
+            }
             _directPairingInProgress = true;
-            _directPairingStartedMs = DateTime.now().millisecondsSinceEpoch;
             directStatus = data['message']?.toString() ?? 'Pairing with VYBE phone';
             break;
           case 'manual':
           case 'pairing_failed':
           case 'pairing_timeout':
+            final wasAutoPairing = _automaticPhonePairing;
+            _automaticPhonePairing = false;
             _directPairingInProgress = false;
             _directPairingStartedMs = 0;
             directStatus = data['message']?.toString() ?? 'Pairing ended; tap to try again';
+            if (wasAutoPairing) _retrySavedPhoneSoon(fresh: true);
             break;
           case 'diagnostic':
             directPairingDiagnostic = data['message']?.toString() ?? '';
@@ -897,7 +1058,7 @@ class VybeLink extends ChangeNotifier {
               _lastDirectRecoveryMs = 0;
               _lastDirectPeerAttemptMs = 0;
               final epoch = _directEpoch;
-              Future<void>.delayed(const Duration(milliseconds: 1500), () {
+              Future<void>.delayed(Duration(milliseconds: _savedPhoneAutoRecovery ? 500 : 1500), () {
                 if (epoch == _directEpoch && _directRadioEnabled == true) {
                   _resumeSavedDirect(immediately: true);
                 }
@@ -905,12 +1066,15 @@ class VybeLink extends ChangeNotifier {
             }
             break;
           case 'error':
+            final failedAutoPairing = _automaticPhonePairing;
+            _automaticPhonePairing = false;
             _directPairingInProgress = false;
             _directPairingStartedMs = 0;
             directStatus = data['message']?.toString() ?? 'Wi-Fi Direct error';
             if (_socket == null && !phoneDirectReady) status = directStatus;
             directSearchActive = false;
             _directSearchTimer?.cancel();
+            if (failedAutoPairing) _retrySavedPhoneSoon(fresh: true);
             break;
           case 'status':
           case 'action':
@@ -984,6 +1148,8 @@ class VybeLink extends ChangeNotifier {
       return;
     }
     directRawScan = false;
+    _freshPhoneDiscovery = false;
+    _savedPhoneEmptyScans = 0;
     directRawPeers = [];
     _selectedDirectPhoneCode = '';
     if (_socket == null && role == 'sender') {
@@ -1035,34 +1201,43 @@ class VybeLink extends ChangeNotifier {
         }
         return;
       }
-      if (!hosting) _startScanTimer();
+      final fresh = !hosting && _freshPhoneDiscovery && _savedPhoneAutoRecovery;
+      if (!hosting) {
+        _freshPhoneDiscovery = false;
+        _startScanTimer();
+      }
       directStatus = hosting ? 'Creating phone Wi-Fi Direct group...'
           : 'Searching only for VYBE phones...';
       notifyListeners();
       final ok = hosting
           ? await _direct.invokeMethod<bool>('host', {
               'receiverId': localDeviceId, 'refreshAdvertisement': manual})
-          : await _direct.invokeMethod<bool>('discover', {'force': manual});
+          : await _direct.invokeMethod<bool>('discover', {
+              'force': manual, 'fresh': fresh, 'automatic': _savedPhoneAutoRecovery});
       if (ok != true) {
         directStatus = 'Android could not start Wi-Fi Direct; tap again';
         status = directStatus; directSearchActive = false;
+        if (fresh) _freshPhoneDiscovery = true;
       }
     } catch (e) { directStatus = 'Wi-Fi Direct setup failed: $e'; }
     notifyListeners();
   }
 
   Future<void> directConnectPeer(String address,
-      {bool remember = true, bool manuallySelected = false}) async {
+      {bool remember = true, bool manuallySelected = false, bool automaticRetry = false}) async {
     if (role != 'receiver' || !enabled || !_directRequested ||
         _directResetInProgress || _directPairingInProgress || address.isEmpty) return;
     final candidates = directPeers.where((p) =>
         p['address'] == address && (p['id'] ?? '').length == 32).toList();
     if (candidates.length != 1) return;
     if (manuallySelected) {
+      _freshPhoneDiscovery = false;
+      _savedPhoneEmptyScans = 0;
       _manualPairDeadlineMs = DateTime.now().millisecondsSinceEpoch + 120000;
     }
     _selectedDirectPhoneCode = '';
     _selectedDirectPhoneId = candidates.single['id']!;
+    _automaticPhonePairing = automaticRetry;
     directSearchActive = false;
     _directSearchTimer?.cancel();
     _directPairingInProgress = true;
@@ -1071,14 +1246,16 @@ class VybeLink extends ChangeNotifier {
     notifyListeners();
     try {
       final ok = await _direct.invokeMethod<bool>('connect',
-          {'address': address, 'bandMode': 'auto'}) ?? false;
+          {'address': address, 'bandMode': 'auto', 'automatic': automaticRetry}) ?? false;
       if (!ok) {
         _directPairingInProgress = false;
-        directStatus = 'Phone no longer available; search again';
+        directStatus = 'Phone no longer available; searching again';
+        if (automaticRetry) _retrySavedPhoneSoon(fresh: true);
       }
     } catch (e) {
       _directPairingInProgress = false;
       directStatus = 'Could not join phone: $e';
+      if (automaticRetry) _retrySavedPhoneSoon(fresh: true);
     }
     notifyListeners();
   }
@@ -1151,7 +1328,7 @@ class VybeLink extends ChangeNotifier {
     _tcpConnectedViaDirect = true;
     _tcpConnectedViaWired = false;
     activeTransport = 'Wi-Fi Direct';
-    _lastPeerResponse = DateTime.now().millisecondsSinceEpoch;
+    _peerHeartbeat.received(DateTime.now().millisecondsSinceEpoch);
     _senderReceiverIdentityVerified = false;
     status = 'Verifying head unit identity...';
     final address = peer.remoteAddress.address;
@@ -1172,7 +1349,7 @@ class VybeLink extends ChangeNotifier {
       try {
         final data = jsonDecode(line);
         if (data is! Map || data['v'] != 2) return;
-        _lastPeerResponse = DateTime.now().millisecondsSinceEpoch;
+        _peerHeartbeat.received(DateTime.now().millisecondsSinceEpoch);
         if (!_senderReceiverIdentityVerified) {
           if (data['kind'] != 'hello') return;
           final id = data['id']?.toString() ?? '';
@@ -1218,6 +1395,7 @@ class VybeLink extends ChangeNotifier {
 
   Future<void> _dialPhoneDirect() async {
     if (_directDialBusy || _socket != null || role != 'receiver' ||
+        (_savedPhoneAutoRecovery && _connecting) ||
         !_directGroupConnected || !_directRequested || !_directAuthorized() ||
         _directGroupOwnerIp.isEmpty) return;
     final code = _selectedDirectPhoneCode;
@@ -1228,21 +1406,24 @@ class VybeLink extends ChangeNotifier {
     final epoch = _directEpoch;
     try {
       final peer = await Socket.connect(_directGroupOwnerIp, port,
-          timeout: const Duration(seconds: 4));
+          timeout: Duration(seconds: _savedPhoneAutoRecovery ? 2 : 4));
       if (epoch != _directEpoch || !enabled || !_directGroupConnected ||
           role != 'receiver' || _socket != null || !_directRequested) {
         peer.destroy(); return;
       }
       _socket = peer;
       _tcpConnectedViaDirect = true;
-      _lastPeerResponse = DateTime.now().millisecondsSinceEpoch;
+      _peerHeartbeat.received(DateTime.now().millisecondsSinceEpoch);
       bool verified = false;
       status = 'Verifying VYBE phone...';
       _helloTimer?.cancel();
-      _helloTimer = Timer(const Duration(seconds: 10), () {
+      _helloTimer = Timer(Duration(seconds: _savedPhoneAutoRecovery ? 5 : 10), () {
         if (identical(peer, _socket) && !verified) {
           _receiverDisconnected(peer); peer.destroy();
           directStatus = 'Phone did not confirm its identity'; notifyListeners();
+          if (_savedPhoneAutoRecovery && _savedPhoneRecovery.routeFailed()) {
+            unawaited(_repairSavedPhoneSession('phone hello timed out'));
+          }
         }
       });
       _socketSub = peer.cast<List<int>>().transform(utf8.decoder)
@@ -1263,6 +1444,10 @@ class VybeLink extends ChangeNotifier {
               unawaited(resetDirectSession()); return;
             }
             verified = true;
+            _peerHeartbeat.received(DateTime.now().millisecondsSinceEpoch);
+            _savedPhoneRecovery.verified();
+            _savedPhoneEmptyScans = 0;
+            _automaticPhonePairing = false;
             _helloTimer?.cancel(); _helloTimer = null;
             _savedDirectPhoneId = id;
             _selectedDirectPhoneId = id;
@@ -1287,6 +1472,12 @@ class VybeLink extends ChangeNotifier {
     } catch (e) {
       directStatus = 'Phone data connection failed: $e';
       notifyListeners();
+      if (epoch == _directEpoch && _savedPhoneAutoRecovery) {
+        if (_savedPhoneRecovery.routeFailed()) {
+          await _repairSavedPhoneSession('saved group cannot reach phone data listener');
+        }
+        _retrySavedPhoneSoon();
+      }
     } finally {
       _directDialBusy = false;
     }
@@ -1640,18 +1831,18 @@ class VybeLink extends ChangeNotifier {
     _lastWatchdogTick = DateTime.now().millisecondsSinceEpoch;
     _connectionWatchdog = Timer.periodic(const Duration(seconds: 3), (_) {
       // A long scheduler pause after switching apps is not evidence the
-      // network socket failed. Give the remote a fresh ping window before
-      // declaring the link dead. Only run the normal timeout after a regular
-      // watchdog interval; never force-reconnect because Android paused Dart.
+      // network socket failed. Give the remote one bounded response window.
+      // Repeated scheduler pauses cannot indefinitely postpone recovery.
       final now = DateTime.now().millisecondsSinceEpoch;
       if (now - _lastWatchdogTick > 6500 && _socket != null) {
-        _lastPeerResponse = now;
+        _peerHeartbeat.allowResumeProbe(now);
       }
       _lastWatchdogTick = now;
       // No USB tethering polling while this mode is disabled.
       final peer = _socket;
       if (peer != null) {
-        if (now - _lastPeerResponse > 11000) {
+        if (_peerHeartbeat.expired(now,
+            timeoutMs: role == 'receiver' && _tcpConnectedViaDirect ? 8000 : 11000)) {
           if (role == 'sender') _senderDisconnected(peer);
           else _receiverDisconnected(peer);
           peer.destroy();
@@ -1756,10 +1947,16 @@ class VybeLink extends ChangeNotifier {
     // Give the existing socket a fresh heartbeat window after Android
     // suspended the UI. A slow resume must not be classified as link loss.
     if (_socket != null) {
-      _lastPeerResponse = DateTime.now().millisecondsSinceEpoch;
+      _peerHeartbeat.allowResumeProbe(DateTime.now().millisecondsSinceEpoch);
       try { _socket?.writeln(jsonEncode({'v': 2, 'kind': 'ping'})); }
       catch (error) {
         debugPrint('VYBE Link resume ping failed: $error');
+        final peer = _socket;
+        if (peer != null) {
+          if (role == 'receiver') _receiverDisconnected(peer);
+          else _senderDisconnected(peer);
+          peer.destroy();
+        }
       }
     }
     if (_canResumeSavedDirect) _directRequested = true;
@@ -1810,10 +2007,16 @@ class VybeLink extends ChangeNotifier {
   /// Recover from a wedged Android pairing without reinstalling VYBE.
   /// Optional Forget clears ONLY the previously trusted receiver identity
   /// and network addresses; the device's own identity is preserved.
-  Future<void> resetDirectSession({bool forgetSaved = false, bool restart = false}) async {
+  Future<void> resetDirectSession({bool forgetSaved = false, bool restart = false,
+      bool automaticRecovery = false}) async {
     if (_directResetInProgress) return;
     _directResetInProgress = true;
     _restartDirectAfterReset = restart;
+    _automaticDirectReset = automaticRecovery;
+    _automaticPhonePairing = false;
+    _savedPhoneRetry?.cancel();
+    _freshPhoneDiscovery = false;
+    _savedPhoneEmptyScans = 0;
     _directRequested = restart;
     _directEpoch++;
     _phoneAdvertised = false;
@@ -1834,7 +2037,7 @@ class VybeLink extends ChangeNotifier {
     _connectPending = false;
     _directPairingInProgress = false;
     _directPairingStartedMs = 0;
-    _manualPairDeadlineMs = restart ? DateTime.now().millisecondsSinceEpoch + 120000 : 0;
+    _manualPairDeadlineMs = restart && !automaticRecovery ? DateTime.now().millisecondsSinceEpoch + 120000 : 0;
     _manualDirectRecoveryAttempts = 0;
     _pendingDirectReceiverId = '';
     _pendingDirectPeerAddress = '';
@@ -1949,6 +2152,8 @@ class VybeLink extends ChangeNotifier {
       _autoPreferenceExplicit = true;
     }
     if (!enabled || disabledAuto) {
+      _savedPhoneRetry?.cancel();
+      _automaticPhonePairing = false;
       _retry?.cancel();
       _retry = null;
       _connectPending = false;
@@ -2125,7 +2330,7 @@ class VybeLink extends ChangeNotifier {
     _retry?.cancel(); _retry = null;
     _sendTimer?.cancel(); _sendTimer = null;
     _helloTimer?.cancel(); _helloTimer = null;
-    _lastPeerResponse = 0;
+    _peerHeartbeat.received(0);
     await _socketSub?.cancel(); _socketSub = null;
     await _responder?.close(); _responder = null;
     _socket?.destroy(); _socket = null;
@@ -2179,7 +2384,7 @@ class VybeLink extends ChangeNotifier {
           _socketSub?.cancel();
           _socket?.destroy();
           _socket = client;
-          _lastPeerResponse = DateTime.now().millisecondsSinceEpoch;
+          _peerHeartbeat.received(DateTime.now().millisecondsSinceEpoch);
           final overUsb = _isWiredDestination(client.remoteAddress.address);
           activeTransport = overUsb ? 'USB tethering' : 'Wi-Fi / LAN';
           if (overUsb) wiredStatus = 'Connected over USB';
@@ -2355,7 +2560,7 @@ class VybeLink extends ChangeNotifier {
       _savedWiredReceiverIp = address;
       wiredStatus = 'Connected over USB';
     }
-    _lastPeerResponse = DateTime.now().millisecondsSinceEpoch;
+    _peerHeartbeat.received(DateTime.now().millisecondsSinceEpoch);
     receiverAddress = address;
     // Persist automatically discovered network addresses for faster next
     // connection; still resolve them anew when the network changes.
@@ -2394,7 +2599,7 @@ class VybeLink extends ChangeNotifier {
       try {
         final data = jsonDecode(line);
         if (data is! Map || data['v'] != 2) return;
-        _lastPeerResponse = DateTime.now().millisecondsSinceEpoch;
+        _peerHeartbeat.received(DateTime.now().millisecondsSinceEpoch);
         if (data['kind'] == 'ping') { peer.writeln(jsonEncode({'v': 2, 'kind': 'pong'})); return; }
         if (data['kind'] == 'playback_control') {
           _receivePlaybackControl(data);
@@ -2498,9 +2703,13 @@ class VybeLink extends ChangeNotifier {
     _helloTimer?.cancel(); _helloTimer = null;
     _tcpConnectedViaDirect = false;
     _socket = null; _model?.setLinkReceiverActive(false);
+    _socketSub?.cancel(); _socketSub = null;
+    client.destroy();
     _remoteWasPlaying = false;
     activeTransport = 'Listening on available networks';
-    status = 'Waiting for sender'; notifyListeners();
+    status = _savedPhoneAutoRecovery ? 'Connection lost; reconnecting to saved phone...' : 'Waiting for sender';
+    notifyListeners();
+    _retrySavedPhoneSoon();
   }
   void _senderDisconnected(Socket client) {
     if (!identical(client, _socket)) return;
@@ -3023,7 +3232,7 @@ class VybeLink extends ChangeNotifier {
     try {
       final data = jsonDecode(line);
       if (data is! Map || data['v'] != 2) return;
-      _lastPeerResponse = DateTime.now().millisecondsSinceEpoch;
+      _peerHeartbeat.received(DateTime.now().millisecondsSinceEpoch);
       if (data['kind'] == 'ping') { _socket?.writeln(jsonEncode({'v': 2, 'kind': 'pong'})); return; }
       if (data['kind'] == 'pong') return;
       final track = data['track'] is String ? data['track'] as String : '';
@@ -3237,7 +3446,7 @@ class VybeLink extends ChangeNotifier {
     _sendTimer?.cancel(); _helloTimer?.cancel();
     _model?.removeListener(_onModel);
     _socketSub?.cancel(); _socket?.destroy(); _server?.close();
-    _directRecoveryTimer?.cancel(); _directSearchTimer?.cancel(); _phoneDirectServer?.close();
+    _directRecoveryTimer?.cancel(); _directSearchTimer?.cancel(); _savedPhoneRetry?.cancel(); _phoneDirectServer?.close();
     _responder?.close();
     super.dispose();
   }

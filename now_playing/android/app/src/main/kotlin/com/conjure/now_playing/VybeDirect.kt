@@ -299,6 +299,84 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
         return true
     }
 
+    /**
+     * Query the framework, not a cached connection broadcast. A parked
+     * Android head unit can miss several broadcasts while its UI sleeps.
+     * Reply once, including on silent vendor drivers, and never interrupt
+     * an invitation or an active group reset to perform this read.
+     */
+    fun connectionSnapshot(result: MethodChannel.Result) {
+        if (!available() || !permitted()) {
+            result.success(mapOf("available" to false))
+            return
+        }
+        if ((p2pChannel == null || !registered) && !start()) {
+            result.success(mapOf("available" to true, "timeout" to true))
+            return
+        }
+        val service = manager
+        val ch = p2pChannel
+        if (service == null || ch == null) {
+            result.success(mapOf("available" to true, "timeout" to true))
+            return
+        }
+        var answered = false
+        fun reply(data: Map<String, Any?>) {
+            if (answered) return
+            answered = true
+            result.success(data)
+        }
+        fun pending() = resettingStaleGroup || connectingAddress != null
+        fun readGroup(radioEnabled: Boolean?) {
+            if (answered) return
+            if (ch !== p2pChannel) {
+                reply(mapOf("available" to true, "timeout" to true))
+                return
+            }
+            if (radioEnabled == false) {
+                reply(mapOf("available" to true, "radioEnabled" to false,
+                    "formed" to false, "pending" to false))
+                return
+            }
+            if (pending()) {
+                reply(mapOf("available" to true, "radioEnabled" to radioEnabled,
+                    "pending" to true))
+                return
+            }
+            service.requestConnectionInfo(ch) { info ->
+                if (answered) return@requestConnectionInfo
+                if (ch !== p2pChannel) {
+                    reply(mapOf("available" to true, "timeout" to true))
+                } else if (pending()) {
+                    reply(mapOf("available" to true, "radioEnabled" to radioEnabled,
+                        "pending" to true))
+                } else {
+                    val formed = info.groupFormed && info.groupOwnerAddress != null
+                    reply(mapOf("available" to true, "formed" to formed,
+                        "owner" to info.isGroupOwner, "host" to info.groupOwnerAddress?.hostAddress,
+                        "radioEnabled" to (radioEnabled ?: if (formed) true else null),
+                        "pending" to false))
+                }
+            }
+        }
+        mainHandler.postDelayed({
+            reply(mapOf("available" to true, "timeout" to true))
+        }, 2100L)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                service.requestP2pState(ch) { state ->
+                    try {
+                        readGroup(state == WifiP2pManager.WIFI_P2P_STATE_ENABLED)
+                    } catch (_: Exception) {
+                        reply(mapOf("available" to true, "timeout" to true))
+                    }
+                }
+            } else readGroup(null)
+        } catch (_: Exception) {
+            reply(mapOf("available" to true, "timeout" to true))
+        }
+    }
+
     private fun action(name: String, invoke: (WifiP2pManager.ActionListener) -> Unit) {
         invoke(object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
@@ -576,6 +654,7 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
         val ch = p2pChannel ?: return
         service.setDnsSdResponseListeners(ch,
             WifiP2pManager.DnsSdServiceResponseListener { instance, serviceType, device ->
+                if (ch !== p2pChannel || resettingStaleGroup || rawDiscovery) return@DnsSdServiceResponseListener
                 // PTR responses aren't enough for pairing. Wait for our
                 // marker and stable ID in the DNS-SD TXT record.
                 if (instance == INSTANCE_NAME &&
@@ -585,6 +664,7 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
                 }
             },
             WifiP2pManager.DnsSdTxtRecordListener { domain, record, device ->
+                if (ch !== p2pChannel || resettingStaleGroup || rawDiscovery) return@DnsSdTxtRecordListener
                 val validDomain = domain.lowercase()
                     .contains("._vybe-link._tcp.")
                 val receiverId = record["id"] ?: ""
@@ -620,7 +700,7 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
      * Saved receiver identity remains in Flutter preferences. Discovered
      * addresses must be refreshed because Android can rotate their MACs.
      */
-    fun discover(force: Boolean = false): Boolean {
+    fun discover(force: Boolean = false, fresh: Boolean = false, automatic: Boolean = false): Boolean {
         if (!start()) return false
         val service = manager ?: return false
         val ch = p2pChannel ?: return false
@@ -632,6 +712,16 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
                 "message" to "Pairing in progress; waiting for Wi-Fi Direct group"))
             return true
         }
+        if (fresh) {
+            // A failed saved-phone invitation must not immediately reuse a
+            // stale randomized MAC or a lost DNS-SD request from an old scan.
+            discoveryPending = false
+            discoveryGeneration++
+            lastDiscoveryStartedMs = 0L
+            verifiedReceivers.clear()
+            verifiedReceiverSeen.clear()
+            publishVerifiedReceivers()
+        }
         if (discoveryPending) {
             event(mapOf("type" to "status", "message" to "VYBE discovery is already starting; waiting for Android"))
             return true
@@ -641,8 +731,8 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
         // the scan finished. The 10-second Flutter recovery loop must not
         // cancel a still-running search by clearing its service request.
         // A user's Find button may explicitly force a fresh scan.
-        if (!force && lastDiscoveryStartedMs != 0L &&
-            now - lastDiscoveryStartedMs < 20000L) return true
+        if (!force && !fresh && lastDiscoveryStartedMs != 0L &&
+            now - lastDiscoveryStartedMs < (if (automatic) 12000L else 20000L)) return true
         lastDiscoveryStartedMs = now
         // Don't erase a valid, just-discovered peer while the user taps it.
         // The old behavior cleared the entire verified list on EVERY scan
@@ -786,7 +876,7 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
         }
 
         val attempt = DiscoveryAttempt()
-        if (force) attempt.stopAndClear()
+        if (force || fresh) attempt.stopAndClear()
         else if (serviceRequest != null) attempt.search()
         else attempt.register()
 
@@ -915,7 +1005,8 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
         return true
     }
 
-    fun connect(address: String, requestedBand: String = "auto", rawSelected: Boolean = false): Boolean {
+    fun connect(address: String, requestedBand: String = "auto", rawSelected: Boolean = false,
+                automatic: Boolean = false): Boolean {
         if (!start()) return false
         val service = manager ?: return false
         val ch = p2pChannel ?: return false
@@ -927,7 +1018,7 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
             it.value["address"] == address
         }?.key
         val known = knownId != null &&
-            now - (verifiedReceiverSeen[knownId] ?: 0L) < 60000L
+            now - (verifiedReceiverSeen[knownId] ?: 0L) < (if (automatic) 20000L else 60000L)
         if (!known && !(rawSelected && rawDiscovery && rawPeers.containsKey(address))) {
             event(mapOf("type" to "error",
                 "message" to "Receiver address is no longer verified; scan for VYBE phones again"))
@@ -973,6 +1064,12 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
             return false
         }
         rawDiscovery = false
+        // The connect request ends discovery. Invalidate in-flight discovery
+        // callbacks now, otherwise discoveryPending can remain latched after
+        // the invitation fails and block every subsequent automatic scan.
+        discoveryPending = false
+        discoveryGeneration++
+        lastDiscoveryStartedMs = 0L
         connectingAddress = address
         connectPreflightPassed = false
         val generation = ++connectAttemptGeneration
@@ -1077,7 +1174,7 @@ class VybeDirect(private val activity: Activity, private val channel: MethodChan
                 event(mapOf("type" to "pairing_timeout",
                     "message" to "Wi-Fi Direct group not formed; refresh VYBE discovery"))
             }
-        }, 25000L)
+        }, if (automatic) 15000L else 25000L)
 
         // A P2P group can survive app restarts. If the phone is already a
         // CLIENT, first try its live group-owner IP and verify the head unit

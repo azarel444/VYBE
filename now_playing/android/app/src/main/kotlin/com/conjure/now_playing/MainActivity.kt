@@ -858,6 +858,7 @@ open class MainActivity : FlutterActivity() {
                 "available" -> result.success(direct.available())
                 "bandCapabilities" -> result.success(direct.bandCapabilities())
                 "refreshBandInfo" -> result.success(direct.refreshBandInfo())
+                "connectionSnapshot" -> direct.connectionSnapshot(result)
                 "permission" -> result.success(direct.permission())
                 "requestPermission" -> {
                     val permission = direct.permission()
@@ -873,11 +874,14 @@ open class MainActivity : FlutterActivity() {
                 "publishHost" -> result.success(direct.publishHost(call.argument<String>("receiverId") ?: ""))
                 "discoverRaw" -> result.success(direct.discoverRaw())
                 "discover" -> result.success(direct.discover(
-                    call.argument<Boolean>("force") ?: false))
+                    call.argument<Boolean>("force") ?: false,
+                    call.argument<Boolean>("fresh") ?: false,
+                    call.argument<Boolean>("automatic") ?: false))
                 "connect" -> result.success(direct.connect(
                     call.argument<String>("address") ?: "",
                     call.argument<String>("bandMode") ?: "auto",
-                    call.argument<Boolean>("rawSelected") ?: false))
+                    call.argument<Boolean>("rawSelected") ?: false,
+                    call.argument<Boolean>("automatic") ?: false))
                 "cancelAuto" -> result.success(direct.cancelAutomaticPairing())
                 "resetGroup" -> result.success(direct.resetStaleGroup())
                 "resetSession" -> result.success(direct.resetSession())
