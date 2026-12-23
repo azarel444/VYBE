@@ -1136,7 +1136,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // Avoid continuously issuing playback commands to native video decoders.
       _nextMusicUpdate = _time + .32;
       final bpm = model.musicBpm;
-      final target = ((bpm ?? 120) / 120).clamp(.5, 1.5).toDouble();
+      final target = bpm == null ? _musicRate.value : (bpm / 120).clamp(.33, 2.0).toDouble();
       final delta = target - _musicRate.value;
       if (delta.abs() > .02 || (bpm == null && delta != 0)) {
         _musicRate.value = delta.abs() < .065
