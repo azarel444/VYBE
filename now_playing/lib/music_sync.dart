@@ -97,7 +97,7 @@ class MusicSync {
       }
     }
     if (lag == 0 || best < .30) return;
-    final candidate = lag * 50.0;
+    final candidate = _normalizePeriod(lag * 50.0);
     if (_period == null || now >= _expires) {
       _period = candidate;
       _anchor = _lastTransient ?? now;
@@ -107,6 +107,14 @@ class MusicSync {
       return;
     }
     _expires = now + 4500;
+  }
+
+  // Resolve octave ambiguity consistently: prefer the 80–160 BPM
+  // metrical range for inferred tempos, not explicitly tagged tempos.
+  double _normalizePeriod(double period) {
+    while (period > 750) { period /= 2; }
+    while (period < 375) { period *= 2; }
+    return period;
   }
 
   double? bpmAt(int now) =>
@@ -152,7 +160,11 @@ class MusicSync {
       bool aligned(int n) => _hits.any((t) =>
           (now - t - interval * n).abs() <= 40 + interval * .045);
       if (aligned(1) && aligned(2)) {
-        _period = interval;
+        final candidate = _normalizePeriod(interval);
+        if (current != null && (candidate - current).abs() > current * .12) {
+          continue;
+        }
+        _period = current == null ? candidate : current * .9 + candidate * .1;
         _anchor = now;
         _expires = now + 2250;
         return;
