@@ -14,13 +14,31 @@ void main() {
         }
         sync.frame(t, bands, ++frame);
       }
-      final metricalBpm = bpm < 80 ? bpm * 2 : bpm > 160 ? bpm / 2 : bpm;
-      expect(sync.bpmAt(6000), closeTo(metricalBpm, 6));
+      expect(sync.bpmAt(6000), closeTo(bpm, 6));
       // The rolling estimator can retain confidence for 4500 ms.
       expect(sync.bpmAt(11000), isNull);
       expect(sync.pulseAt(11000), 0);
     });
   }
+  test('published tempo requires consensus and remains fixed', () {
+    final sync = MusicSync();
+    for (var t = 0; t <= 12000; t += 50) {
+      final bands = Uint8List(96);
+      if (t % 500 == 100) bands.fillRange(5, 30, 200);
+      sync.frame(t, bands, t);
+      if (t < 2500) expect(sync.stableBpm, isNull);
+    }
+    expect(sync.stableBpm, closeTo(120, 3));
+    final locked = sync.stableBpm;
+    for (var t = 12050; t <= 20000; t += 50) {
+      final bands = Uint8List(96);
+      if (t % 350 == 100) bands.fillRange(5, 30, 200);
+      sync.frame(t, bands, t);
+    }
+    expect(sync.stableBpm, locked);
+    sync.reset();
+    expect(sync.stableBpm, isNull);
+  });
   test('waits for confidence, bridges a missed kick and clears on reset', () {
     final sync = MusicSync();
     [0, 500, 1000].forEach(sync.onset);
