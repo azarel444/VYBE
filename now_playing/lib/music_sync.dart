@@ -1,10 +1,16 @@
 import 'dart:typed_data';
 
-import 'effects.dart' show RippleState;
+import 'dart:math' as math;
 
 /// All times are monotonic milliseconds on the device doing the rendering.
 class MusicSync {
-  RippleState _detector = RippleState();
+  List<double>? _previous;
+  int? _serial;
+  int? _lastTransient;
+  final _fluxHistory = <double>[];
+  double _lastFlux = 0;
+  int _lastFrameTime = 0;
+  int _lastAttack = -10000;
   final _hits = <int>[];
   double? _period;
   int _anchor = 0;
@@ -13,20 +19,61 @@ class MusicSync {
   void reset() {
     _hits.clear();
     _period = null;
-    _detector = RippleState();
+    _previous = null;
+    _serial = null;
+    _lastTransient = null;
+    _fluxHistory.clear();
+    _lastFlux = 0;
+    _lastFrameTime = 0;
+    _lastAttack = -10000;
   }
 
   void frame(int now, Uint8List bands, int serial) {
-    final before = _detector.detectedOnsets;
-    _detector.update(now / 1000, bands, serial, true);
-    if (_detector.detectedOnsets != before) onset(now);
+    if (_serial == serial || bands.isEmpty) return;
+    _serial = serial;
+    final current = List<double>.generate(bands.length,
+        (i) => math.log(1 + bands[i] / 8));
+    final previous = _previous;
+    _previous = current;
+    if (previous == null || previous.length != current.length) return;
+    // Independently normalize low, middle and high frequency novelty.
+    final flux = List<double>.filled(3, 0);
+    final counts = List<int>.filled(3, 0);
+    for (var i = 1; i < current.length; i++) {
+      final group = i < current.length / 3 ? 0 :
+          i < current.length * 2 / 3 ? 1 : 2;
+      flux[group] += math.max(0.0, current[i] - previous[i]);
+      counts[group]++;
+    }
+    final novelty = List<double>.generate(3,
+        (i) => flux[i] / math.max(1, counts[i]));
+    final value = novelty.reduce(math.max);
+    final sorted = [..._fluxHistory]..sort();
+    final median = sorted.isEmpty ? 0.0 : sorted[sorted.length ~/ 2];
+    final threshold = math.max(.045, median * 2.2 + .025);
+    // Pick local peaks rather than every frame of a sustained attack.
+    if (_lastFlux > threshold && _lastFlux >= value &&
+        _lastFrameTime - _lastAttack >= 150) {
+      _lastAttack = _lastFrameTime;
+      _lastTransient = _lastFrameTime;
+      onset(_lastFrameTime);
+    }
+    _fluxHistory.add(value);
+    if (_fluxHistory.length > 48) _fluxHistory.removeAt(0);
+    _lastFlux = value;
+    _lastFrameTime = now;
   }
 
   double? bpmAt(int now) =>
       _period == null || now >= _expires ? null : 60000 / _period!;
 
   double pulseAt(int now) {
-    if (bpmAt(now) == null) return 0;
+    if (bpmAt(now) == null) {
+      final hit = _lastTransient;
+      if (hit == null) return 0;
+      final p = (1 - (now - hit) / 210).clamp(0.0, 1.0);
+      return (p * p).toDouble();
+    }
     final age = (now - _anchor) % _period!;
     final intensity = (1 - age / 210).clamp(0.0, 1.0);
     return (intensity * intensity).toDouble();
@@ -36,6 +83,7 @@ class MusicSync {
     if (_hits.isNotEmpty && now - _hits.last < 215) return;
     _hits.removeWhere((t) => now - t > 6500);
     _hits.add(now);
+    _lastTransient = now;
     if (_hits.length > 10) _hits.removeAt(0);
     final current = _period;
     if (current != null && now < _expires) {
