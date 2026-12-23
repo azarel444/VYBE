@@ -1522,7 +1522,7 @@ class NowPlayingModel extends ChangeNotifier {
     fftFrame++;
     if (active && playing) {
       _localMusic.frame(_musicClock.elapsedMilliseconds, e, fftFrame);
-      final detected = _localMusic.bpmAt(_musicClock.elapsedMilliseconds);
+      final detected = _localMusic.stableBpm;
       final now = _musicClock.elapsedMilliseconds;
       if (detected != null && !isLinkReceiver && _heldBpm == null &&
           now >= _nextTempoVote) {
@@ -1695,7 +1695,10 @@ class NowPlayingModel extends ChangeNotifier {
     if (active && playing) {
       _phoneMusic.receive(remoteTiming, _musicClock.elapsedMilliseconds,
           DateTime.now().millisecondsSinceEpoch);
-      _heldBpm ??= _phoneMusic.bpmAt(_musicClock.elapsedMilliseconds);
+      final remoteBpm = remoteTiming is Map ? remoteTiming['bpm'] : null;
+      if (remoteBpm is num && remoteBpm.isFinite && remoteBpm >= 40 && remoteBpm <= 240) {
+        _heldBpm = remoteBpm.toDouble();
+      }
     }
     durationMs = duration; _posMs = position; _stamp = DateTime.now();
     _trackKey = key; _albumKey = '${artist.toLowerCase()}|${album.toLowerCase()}';
