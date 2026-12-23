@@ -35,6 +35,7 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
   ColorFilter? _recolor;
   static const _originalScenes = <String>{
     'golden_hour', 'neon_ribbons', 'club_stage', 'lightstorm', 'neon_club',
+    'ocean_abyss', 'electric_storm',
   };
   bool get _originalResolution => _originalScenes.contains(
       widget.asset.replaceFirst(RegExp(r'_(?:portrait|landscape)\.mp4$'), ''));

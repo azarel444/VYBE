@@ -1,4 +1,3 @@
-#define SCENE 1
 #include <flutter/runtime_effect.glsl>
 uniform vec2 uSize;
 uniform float uTime;
@@ -7,162 +6,306 @@ uniform vec3 uB;
 uniform vec3 uC;
 uniform float uBass;
 out vec4 fragColor;
-float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
-float fog(vec3 p,float t){return .50*noise(p.xz*.36+vec2(t*.045,-t*.022))+.3*noise(p.xy*.85+vec2(t*.06,0.))+.2*noise(p.yz*1.8);}
-float gauss(float x,float w){return exp(-x*x/(w*w));}
-vec3 pal(float x){return x<.34?mix(uA,uB,x*2.94):mix(uB,uC,(x-.34)*1.51);}
-vec3 tone(vec3 c){return pow(vec3(1.)-exp(-max(c,vec3(0.))*1.3),vec3(.88));}
-void main(){
- vec2 uv=FlutterFragCoord().xy/uSize;
- vec2 p=(uv-.5)*vec2(uSize.x/uSize.y,1.);
- float t=uTime, bass=clamp(uBass,0.,1.);
- vec3 col=vec3(.003,.004,.014);
-#if SCENE == 0 || SCENE == 2
- // Stage: fixed audience camera, grounded perspective floor and overhead rig.
- vec3 ro=vec3(0.,1.65,6.8),rd=normalize(vec3(p.x*1.6,p.y*-1.22,-2.25));
- float floorD=(-ro.y)/min(rd.y,-.0001);
- if(rd.y<-.02&&floorD>0.){
-  vec3 hit=ro+rd*floorD;
-  float grain=noise(hit.xz*4.);
-  float grid=pow(1.-smoothstep(.015,.035,min(fract(hit.x*.72),fract(hit.z*.72))),1.5);
-  col+=vec3(.014,.013,.027)+grain*.014+grid*.009;
- }
- // Distinct physical spot fixtures above the stage, panning independently.
- for(int i=0;i<9;i++){
-  float fi=float(i);
-  float x=(fi-4.)*.82;
-  float side=mod(fi,2.)<.5?1.:-1.;
-  vec3 origin=vec3(x,4.8,-3.2-.7*mod(fi,3.));
-  vec3 target=vec3(x*.35+side*sin(t*(.27+.035*fi)+fi)*2.6,
-                   .0,-3.7+cos(t*.22+fi*1.9)*1.6);
-  vec3 axis=normalize(target-origin);
-  // Closest approach of camera ray to a finite beam axis.
-  vec3 w=ro-origin;
-  float ab=dot(rd,axis),den=max(.0001,1.-ab*ab);
-  float rayT=max(0.,(ab*dot(w,axis)-dot(w,rd))/den);
-  vec3 sampleP=ro+rd*rayT;
-  float beamT=dot(sampleP-origin,axis);
-  float radial=length(sampleP-origin-axis*beamT);
-  float spread=.065+max(0.,beamT)*.16;
-  float within=smoothstep(0.,.45,beamT)*(1.-smoothstep(6.3,8.3,beamT));
-  float cone=exp(-pow(radial/spread,2.)*1.65)*within;
-  float mist=.32+.9*fog(sampleP,t);
-  float pulse=.68+.35*sin(t*.85+fi*1.4)+bass*.75;
-  vec3 tint=pal(fract(fi*.385));
-  col+=tint*cone*mist*pulse*.45;
-  // Fixture hot spots: lens glow and controlled bloom.
-  vec3 lightDir=normalize(origin-ro);
-  float sparkle=gauss(length(rd-lightDir),.018);
-  col+=tint*sparkle*1.8+vec3(1.)*pow(sparkle,3.)*.65;
-  // Floor pools respond to beam target rather than screen-space painting.
-  if(rd.y<-.02&&floorD>0.){
-    vec3 hit=ro+rd*floorD;
-    float dist=length((hit-target).xz);
-    float pool=exp(-dist*dist*.55)*(.35+.65*bass);
-    col+=tint*pool*.25;
+// The approved 3-D camera is authored in bottom-left GL coordinates.
+vec2 scenePixel(){
+    vec2 p=FlutterFragCoord().xy;
+    return vec2(p.x,uSize.y-p.y);
+}
+// Preserve the approved lighting exactly in Original Colors mode.
+vec3 sceneGrade(vec3 c){
+  vec3 delta=(uA-vec3(0.15686275,0.49803922,1.00000000))*.45+(uB-vec3(1.00000000,0.13333333,0.06274510))*.32+(uC-vec3(0.77647059,0.89803922,1.00000000))*.23;
+  float change=clamp(length(delta)*1.6,0.,1.);
+  vec3 desired=mix(uA,mix(uB,uC,.42),.5);
+  float brightness=max(c.r,max(c.g,c.b));
+  float neutral=min(c.r,min(c.g,c.b));
+  vec3 target=vec3(neutral)+(brightness-neutral)*desired/max(max(desired.r,max(desired.g,desired.b)),.12);
+  return clamp(mix(c,target,change)* (1.+.10*clamp(uBass,0.,1.)),0.,1.);
+}
+const float PI=3.14159265359;
+const float WALL=1.36;
+const float PITCH=2.0;
+const float OFFSET=1.58;
+const float FAR=32.;
+float sat(float x){return clamp(x,0.,1.);}
+float g(float x,float w){return exp(-x*x/max(w*w,.000001));}
+float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
+float roundBox(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,q.y),0.)-r;}
+float crossR(vec3 p){return max(abs(p.x),abs(p.y));}
+float section(float z){return floor((z-OFFSET)/PITCH+.5);}
+float localZ(float z){return z-(OFFSET+section(z)*PITCH);}
+float wave(float id){return id*1.13+uTime*4.*PI/6.66666667;}
+float level(float id){return .005+2.15*pow(.5+.5*cos(wave(id)),3.6);}
+vec3 hue(float id){return mix(vec3(1.,.010,.005),vec3(.10,.50,1.),smoothstep(-.24,.24,cos(wave(id)*.5)));}
+vec3 core(float id){return mix(vec3(1.,.085,.012),vec3(.84,.96,1.),smoothstep(-.24,.24,cos(wave(id)*.5)));}
+vec2 wallUV(vec3 p){return abs(p.x)>abs(p.y)?vec2(p.y,p.z):vec2(p.x,p.z);}
+vec3 planeNormal(vec3 p){return abs(p.x)>abs(p.y)?vec3(-sign(p.x),0,0):vec3(0,-sign(p.y),0);}
+float wallPattern(vec2 q){
+  // Differently sized, moulded metal cavities. This is a continuous height field.
+  vec2 a=q*vec2(7.9,7.1);
+  a.x+=.75*sin(q.y*2.15+q.x*1.9)+.34*sin(q.y*8.9);
+  a.y+=.68*sin(q.x*5.9-q.y*1.6)+.24*sin(q.x*15.);
+  float f=sin(a.x)*cos(a.y)+.35*sin(a.x*.58+a.y*.62)+.19*cos(a.x*1.65-a.y*.41);
+  return .027*smoothstep(-.18,.5,f)+.008*sin(q.x*16.+q.y*11.)*cos(q.y*19.-q.x*6.);
+}
+float map(vec3 p){
+  float r=crossR(p);
+  float z=localZ(p.z);
+  // Thick physical bulkhead with rounded cross-section.
+  float frame=roundBox(vec2(r-1.265,z),vec2(.158,.108),.032);
+  // Floor/wall/ceiling are continuous, with two raised longitudinal corner rails.
+  vec2 corner=abs(abs(p.xy)-vec2(1.30));
+  float rail=length(corner)-.048;
+  float wallDist=WALL-r;
+  if(wallDist<.095){
+    float relief=wallPattern(wallUV(p))-.009;
+    wallDist=(wallDist+relief)*.76;
   }
- }
- // Atmospheric backdrop with stage edge.
- float stage=gauss(p.y+.14,.009)*smoothstep(.8,.35,abs(p.x));
- col+=pal(.46)*stage*.18;
-#if SCENE == 2
- // Rave: foreground crowd silhouettes at staggered depths, with heads,
- // shoulders and raised arms. They remain opaque against the stage.
- for(int i=0;i<21;i++){
-  float fi=float(i),seed=hash(vec2(fi,6.));
-  float x=(fi/20.-.5)*2.25+(.5-seed)*.09;
-  float height=.18+.18*hash(vec2(fi,2.));
-  float baseY=.62+.065*hash(vec2(fi,4.));
-  float head=length((p-vec2(x,baseY-height*.77))*vec2(1.,1.28));
-  float body=length((p-vec2(x,baseY+.10))*vec2(.75,1.2));
-  float silhouette=max(1.-smoothstep(.045,.052,head),1.-smoothstep(.095,.16,body));
-  float handX=x+(.13+.1*seed)*sin(fi*3.);
-  float arm=length(p-vec2(handX,baseY-height*.86-.08*sin(t*.8+fi)));
-  silhouette=max(silhouette,1.-smoothstep(.023,.036,arm));
-  col=mix(col,vec3(.001,.001,.006),silhouette*.98);
- }
-#endif
-#elif SCENE == 1
- // Lightstorm: perspective radial tunnel, streaks and blazing moving fixtures.
- vec2 van=vec2(.10*sin(t*.09),.07*cos(t*.13));
- vec2 q=p-van;
- float r=length(q),a=atan(q.y,q.x);
- float depth=1./max(.10,r);
- float phase=depth*2.5-t*.95;
- float ribs=pow(max(0.,cos(a*22.+sin(depth*.7)*.4)),22.);
- float rings=pow(max(0.,cos(phase*4.)),30.);
- col+=pal(fract(a/6.283+.5))*ribs*(.08+.48*rings)*(.25+.75*exp(-r*.75));
- for(int i=0;i<90;i++){
-  float fi=float(i);
-  float ang=fi*2.39996;
-  float z=fract(fi*.618+t*(.055+.015*hash(vec2(fi,2.))));
-  float depthSize=.035/(.09+z);
-  vec2 pos=van+vec2(cos(ang),sin(ang))*(.045+z*z*1.55);
-  vec2 axis=vec2(cos(ang),sin(ang));
-  vec2 delta=p-pos;
-  float across=dot(delta,vec2(-axis.y,axis.x))/(.002+.003*z);
-  // Outside four Gaussian widths the contribution is below 1e-7.
-  if(abs(across)<4.){
-    float along=dot(delta,axis)/(depthSize*2.);
-    if(abs(along)<4.){
-      float streak=exp(-along*along-across*across);
-      col+=pal(fract(fi*.27))*streak*(.07+.33*z);
+  return min(min(wallDist,frame),rail);
+}
+// Sphere tracing returns physically occluding geometry, not nested 2D outlines.
+float march(vec3 ro,vec3 rd,float maxD){
+  float t=.020;
+  for(int i=0;i<96;i++){
+    vec3 p=ro+rd*t;
+    float d=map(p);
+    if(d<.0010)return t;
+    t+=max(.0015,d*.91);
+    if(t>maxD)break;
+  }
+  return maxD;
+}
+vec3 normalAt(vec3 p){
+  const vec2 e=vec2(.002,0.);
+  return normalize(vec3(map(p+e.xyy)-map(p-e.xyy),map(p+e.yxy)-map(p-e.yxy),map(p+e.yyx)-map(p-e.yyx)));
+}
+float portalSDF(vec3 p){return roundBox(vec2(crossR(p)-1.265,localZ(p.z)),vec2(.158,.108),.032);}
+float emitter(vec3 p,vec3 n,float footprint){
+  float r=crossR(p),z=localZ(p.z);
+  // Luminous strips are recessed in actual front and inside faces of the gantry.
+  float edge=smoothstep(.02,.08,abs(n.z));
+  float front=1.-smoothstep(.016,.032+footprint,abs(r-1.18));
+  float front2=1.-smoothstep(.004,.014+footprint,abs(r-1.265));
+  float inside=1.-smoothstep(.022,.044+footprint,abs(z));
+  return max(edge*max(front,.48*front2),(1.-edge)*inside*.94);
+}
+vec3 portalEmission(vec3 p,vec3 n,float fp){
+  float id=section(p.z);
+  float e=emitter(p,n,fp);
+  return (2.0*core(id)+1.1*hue(id))*level(id)*e;
+}
+vec3 bumped(vec3 p,vec3 n){
+  vec2 q=wallUV(p);
+  float ep=.005;
+  float a=(wallPattern(q+vec2(ep,0))-wallPattern(q-vec2(ep,0)))/(2.*ep);
+  float b=(wallPattern(q+vec2(0,ep))-wallPattern(q-vec2(0,ep)))/(2.*ep);
+  vec3 tangent=abs(p.x)>abs(p.y)?vec3(0,1,0):vec3(1,0,0);
+  return normalize(n+a*tangent+b*vec3(0,0,1));
+}
+vec3 directLight(vec3 p,vec3 n,vec3 v,float rough){
+  float id=section(p.z);
+  vec3 result=vec3(0.);
+  for(int j=-1;j<=1;j++){
+    float i=id+float(j);
+    float z=OFFSET+i*PITCH;
+    // Each bulkhead contains four real linear fixtures; light falls onto
+    // the surface from a position on the gantry, not from the camera.
+    vec3 a=vec3(p.x*.59,p.y*.59,z);
+    if(abs(p.x)>abs(p.y))a.x=sign(p.x)*1.105;
+    else a.y=sign(p.y)*1.105;
+    vec3 lp=a-p;
+    float d2=dot(lp,lp);
+    vec3 l=normalize(lp);
+    float ndl=max(dot(n,l),0.);
+    vec3 halfv=normalize(l+v);
+    float ndh=max(dot(n,halfv),0.);
+    float diffuse=ndl/(.15+d2);
+    float spec=pow(ndh,mix(70.,15.,rough))/(.13+d2);
+    vec3 tint=hue(i);
+    result+=(tint*diffuse*.095+mix(tint,core(i),.28)*spec*.46)*level(i);
+  }
+  return result;
+}
+vec3 traceReflection(vec3 p,vec3 n,vec3 rd,float rough){
+  vec3 r=reflect(rd,n);
+  vec3 start=p+n*.020;
+  float t=march(start,r,21.);
+  vec3 reflection=vec3(0.);
+  // Integrated glossy area-light reflections: use the actual reflected ray
+  // direction but spread the reflected lamp over a roughness-dependent lobe.
+  // Unlike a single hard mirror sample, this avoids sparkling aliasing.
+  float base=section(start.z);
+  float signZ=r.z>0.?1.:-1.;
+  for(int j=-1;j<6;j++){
+    float i=base+float(j)*signZ;
+    float z=OFFSET+i*PITCH;
+    float lt=(z-start.z)/r.z;
+    if(lt>.005 && lt<t+.65 && lt<21.){
+      vec3 q=start+r*lt;
+      float dist=abs(crossR(q)-1.145);
+      float w=.038+.058*sqrt(lt)+rough*.18;
+      float visibility=1.-smoothstep(t-.04,t+.65,lt);
+      reflection+= (hue(i)*g(dist,w*2.6)*.74+core(i)*g(dist,w)*1.22)*level(i)*visibility*exp(-lt*.12);
     }
   }
- }
- for(int i=0;i<4;i++){
-  float fi=float(i);
-  vec2 pos=vec2(.47*sin(fi*2.2+t*.15),.3*cos(fi*1.7+t*.21));
-  float d=length(p-pos);
-  float core=gauss(d,.014);
-  float halo=gauss(d,.16);
-  float cross=gauss(p.x-pos.x,.004)*gauss(p.y-pos.y,.16)+gauss(p.y-pos.y,.004)*gauss(p.x-pos.x,.16);
-  col+=pal(fract(fi*.37))*(core*3.+halo*.18+cross*.26)*(1.+bass*.9);
- }
-#elif SCENE == 3
- // Neon Club: ray-plane intersection for 3D floor, side walls and ceiling.
- vec3 ro=vec3(0.,1.7,0.);
- vec3 rd=normalize(vec3(p.x*1.7,-p.y*1.22,-1.9));
- float nearT=1000.;vec3 hit=vec3(0.);float face=0.;
- if(rd.y<-.0001){float d=-ro.y/rd.y;if(d>0.&&d<nearT){nearT=d;hit=ro+rd*d;face=1.;}}
- if(rd.y>.0001){float d=(4.-ro.y)/rd.y;if(d>0.&&d<nearT){nearT=d;hit=ro+rd*d;face=2.;}}
- if(rd.x<-.0001){float d=(-3.8-ro.x)/rd.x;if(d>0.&&d<nearT){nearT=d;hit=ro+rd*d;face=3.;}}
- if(rd.x>.0001){float d=(3.8-ro.x)/rd.x;if(d>0.&&d<nearT){nearT=d;hit=ro+rd*d;face=4.;}}
- if(nearT<1000.&&hit.z<-.1){
-   vec2 tile=face<2.5?vec2(hit.x,hit.z):vec2(hit.z,hit.y);
-   float forward=-tile.y+t*.62;
-   vec2 cell=floor(vec2(tile.x*2.2,forward*1.6));
-   vec2 edge=abs(fract(vec2(tile.x*2.2,forward*1.6))-.5);
-   float panel=1.-smoothstep(.43,.49,max(edge.x,edge.y));
-   float seed=hash(cell);
-   float wave=.5+.5*sin(t*1.1+cell.x*.9+cell.y*.45);
-   vec3 light=pal(fract(seed*.8+floor(t*.12)*.07));
-   float focus=abs(nearT-6.);
-   // Depth-aware lens approximation: distance attenuates and softens panels.
-   float dof=clamp(focus*.026,0.,.25);
-   float softPanel=1.-smoothstep(.36-dof,.48+dof,max(edge.x,edge.y));
-   float brightness=(.16+.72*wave+bass*.55)*step(.22,seed);
-   col+=light*softPanel*brightness*(face==1.? .72:.42);
-   col+=vec3(.008,.009,.018);
-   col+=light*panel*.045;
-   float fogAmt=exp(-nearT*.055);
-   col*=fogAmt;
- }
- // Far tunnel lights and cross-beams through the center.
- for(int i=0;i<7;i++){
-   float fi=float(i);
-   vec2 pos=vec2(.48*sin(fi*1.9+t*.19),-.2+.28*cos(fi*2.1+t*.23));
-   float d=length(p-pos);
-   float halo=gauss(d,.19),core=gauss(d,.022);
-   vec3 tint=pal(fract(fi*.37));
-   col+=tint*(halo*.13+core*1.45)*(1.+bass*.6);
-   float beam=gauss(p.x-pos.x-.3*(p.y-pos.y),.045)*gauss(p.y-pos.y,.36);
-   col+=tint*beam*.16;
- }
-#endif
- // Filmic vignette, distant haze and highlight roll-off.
- float vignette=1.-.45*smoothstep(.3,1.7,dot(p,p));
- col*=vignette;
- fragColor=vec4(tone(col),1.);
+  if(t<20.99){
+    vec3 q=start+r*t;
+    float j=section(q.z);
+    float dz=localZ(q.z);
+    reflection+=hue(j)*level(j)*(.14*g(dz,.27)+.040*g(dz,.85))*exp(-t*.12);
+  }
+  return reflection;
+}
+// Light Storm's original energy field, rebuilt in corridor world space.
+// Analytic closest approach to a finite 3D segment; geometry depth occludes it.
+vec3 segmentLight(vec3 ro,vec3 rd,float surfaceD,vec3 a,vec3 b,
+                  vec3 tint,float radius,float power,float taper){
+  vec3 delta=b-a;
+  float len=max(length(delta),.001);
+  vec3 ax=delta/len;
+  vec3 w=ro-a;
+  float k=dot(rd,ax);
+  float along=clamp((dot(w,ax)-k*dot(w,rd))/max(.0001,1.-k*k),0.,len);
+  vec3 c=a+ax*along;
+  float t=dot(c-ro,rd);
+  if(t<.05 || t>surfaceD+.10)return vec3(0.);
+  float rad=length(ro+rd*t-c);
+  float pos=along/len;
+  float fade=smoothstep(0.,.14,pos)*(1.-smoothstep(.86,1.,pos));
+  float sz=mix(radius*.38,radius,pos);
+  float pix=t/uSize.y*.9;
+  float width=max(sz,pix);
+  float visibility=(1.-smoothstep(surfaceD-.035,surfaceD+.08,t))*exp(-t*.055);
+  float conserve=min(1.,sz/max(pix,.0001));
+  float e=g(rad,width)*1.2+g(rad,width*2.9)*.38+g(rad,width*7.)*.08;
+  vec3 white=mix(tint,vec3(.88,.94,1.),.43);
+  return (tint*e+white*g(rad,width*.43)*.57)*power*visibility*conserve*mix(1.,fade,taper);
+}
+vec3 flowFX(vec3 ro,vec3 rd,float surfaceD,float t){
+  vec3 col=vec3(0.);
+  // Long, sparse luminous streams. Each has a distinct radial lane and
+  // smoothly flowing packet. They shrink naturally as they move away.
+  for(int i=0;i<17;i++){
+    float fi=float(i);
+    float seed=h(vec2(fi+5.,17.));
+    float phase=fract(fi*.6180339+t*(1.+step(.70,seed)));
+    float z=.45+phase*9.0+phase*phase*9.0;
+    float angle=fi*2.399963+sin(t*2.*PI+fi*1.3)*.13;
+    float radial=.52+.52*h(vec2(fi,8.));
+    vec2 xy=vec2(cos(angle),sin(angle))*radial;
+    // Slight 3D bends rather than rigid screen-space radial lines.
+    float lengthZ=.90+2.45*h(vec2(fi,24.));
+    vec2 bend=vec2(-sin(angle),cos(angle))*.09*sin(t*2.*PI+fi*.83);
+    vec3 a=vec3(xy-bend,max(.22,z-lengthZ));
+    vec3 b=vec3(xy+bend,z);
+    float lifecycle=smoothstep(0.,.075,phase)*(1.-smoothstep(.76,1.,phase));
+    vec3 cool=vec3(.19,.53,1.);
+    vec3 hot=vec3(1.,.035,.009);
+    vec3 tint=mix(hot,cool,step(.47,seed));
+    float power=(.40+.88*seed)*lifecycle;
+    float radius=.005+.009*h(vec2(fi,31.));
+    col+=segmentLight(ro,rd,surfaceD,a,b,tint,radius,power,1.);
+  }
+  // Smaller interleaved sparks with true 3D spacing, varied lengths,
+  // different travel speeds and a very small orbital drift.
+  for(int i=0;i<96;i++){
+    float fi=float(i);
+    float s=h(vec2(fi,11.));
+    float s2=h(vec2(fi,23.));
+    float phase=fract(fi*.754877666+t*(1.+floor(s*2.99)));
+    float z=.42+phase*10.+phase*phase*9.;
+    float angle=fi*2.399963+.08*sin(t*2.*PI+fi);
+    float radial=.22+.80*sqrt(s2);
+    vec2 xy=vec2(cos(angle),sin(angle))*radial;
+    float tail=mix(.002,.025+.20*pow(s,2.),step(.44,s));
+    float life=smoothstep(0.,.045,phase)*(1.-smoothstep(.80,1.,phase));
+    vec3 tint=mix(vec3(1.,.095,.018),vec3(.28,.63,1.),step(.54,s2));
+    float width=.004+.011*pow(s,2.)+.003*step(s,.44);
+    col+=segmentLight(ro,rd,surfaceD,vec3(xy,max(.18,z-tail)),
+                       vec3(xy,z),tint,width,(.38+.90*s)*life,.2);
+  }
+  return col;
+}
+vec3 render(vec2 p){
+  float time=uTime*2.*PI/6.66666667;
+  // Very slight optical float, rather than flat screen-axis movement.
+  vec3 ro=vec3(.070*sin(time),.045*sin(time*2.),.20*cos(time));
+  float tilt=.012*sin(time);
+  p=mat2(cos(tilt),sin(tilt),-sin(tilt),cos(tilt))*p;
+  vec3 rd=normalize(vec3(p*.84,1.));
+  float d=march(ro,rd,FAR);
+  vec3 col=vec3(.0006,.001,.002);
+  if(d>=FAR-.01)return col+flowFX(ro,rd,d,uTime/6.66666667);
+  vec3 hit=ro+rd*d;
+  vec3 n=normalAt(hit);
+  float pf=abs(portalSDF(hit));
+  float frame=1.-smoothstep(.004,.025,pf);
+  float wall=smoothstep(1.327,1.349,crossR(hit))*(1.-frame);
+  float depth=hit.z;
+  vec2 uv=wallUV(hit);
+  float fp=clamp(d/uSize.y*1.6,.001,.065);
+  vec3 surfN=normalize(mix(n,bumped(hit,planeNormal(hit)),wall*.52));
+  float pat=wallPattern(uv);
+  float grime=noise(uv*vec2(25.,30.));
+  float rough=mix(.26,.22+.21*grime,wall);
+  // Raised, solid graphite frame and dark chrome wall material.
+  float seam=1.-smoothstep(.008,.016,abs(fract(uv.x*1.6+.5)-.5));
+  float base=.002+.004*grime+.009*pat/.035;
+  vec3 material=mix(vec3(.005,.007,.011),vec3(base*.69,base*.8,base),wall);
+  material*=1.-.8*seam*wall;
+  float facing=sat(dot(surfN,-rd));
+  float fresnel=.23+.77*pow(1.-facing,3.);
+  vec3 reflected=traceReflection(hit,surfN,rd,rough);
+  vec3 direct=directLight(hit,surfN,-rd,rough);
+  float cr=1.-smoothstep(.03,.15,abs(abs(uv.x)-1.27));
+  float ao=1.-wall*(.40*g(localZ(depth),.17)+.32*cr);
+  col=material*ao+(direct*mix(.40,.72,wall))*ao;
+  float metalCavity=mix(.42,1.,smoothstep(-.002,.019,pat));
+  col+=reflected*(.49+.48*fresnel)*mix(.39,.86*metalCavity,wall)*ao;
+  // Broad reflected energy wraps around the embossed surface; lit bevels
+  // retain visible modeling even between direct reflected highlights.
+  float ji=section(depth);
+  float zloc=localZ(depth);
+  float neighbor=ji+sign(zloc);
+  float waveSpill=g(zloc,.76);
+  float spill2=g(depth-OFFSET-neighbor*PITCH,.76);
+  float relief=wallPattern(uv);
+  float accent=.055+.30*pow(sat(relief/.030),1.4);
+  col+=wall*accent*ao*(hue(ji)*level(ji)*waveSpill+hue(neighbor)*level(neighbor)*spill2);
+  col+=portalEmission(hit,n,fp)*frame;
+  // Small embedded diode indicator chips with tiny hot cores.
+  vec2 dc=fract(uv*vec2(4.0,2.7))-.5;
+  float enabled=step(.74,h(floor(uv*vec2(4.,2.7))));
+  col+=vec3(1.,.018,.004)*wall*enabled*(g(dc.x,.028)*g(dc.y,.028)*2.1+g(dc.x,.065)*g(dc.y,.065)*.1);
+  // Atmospheric extinction isolates foreground, middle, and distant geometry.
+  col*=exp(-d*.045);
+  // Integrate directional glow through thin air along the view ray at
+  // consecutive light gates, giving visible halos in front of solid objects.
+  for(int j=0;j<9;j++){
+    float id=float(j);
+    float z=OFFSET+id*PITCH;
+    float lt=(z-ro.z)/rd.z;
+    vec3 s=ro+rd*lt;
+    float r=crossR(s);
+    float dist=abs(r-1.112);
+    float occl=1.-smoothstep(d-.13,d+.65,lt);
+    float haze=.70*g(dist,.07)+.40*g(dist,.22)+.10*g(dist,.55);
+    col+=hue(id)*level(id)*haze*.49*occl*exp(-lt*.07);
+  }
+  // Local optical glow at the nearest illuminated frame, softened at depth.
+  float iz=section(depth);
+  float outGlow=g(localZ(depth),.16);
+  col+=hue(iz)*level(iz)*outGlow*.14*exp(-d*.08);
+  col+=flowFX(ro,rd,d,uTime/6.66666667);
+  return col;
+}
+void main(){
+  vec2 p=(2.*scenePixel()-uSize)/uSize.y;
+  // Photographic exposure and edge rolloff; center remains crisp.
+  vec3 c=render(p);
+  float vign=1.-.31*smoothstep(.52,2.,length(p));
+  c*=vign;
+  c=1.-exp(-max(c,vec3(0.))*1.24);
+  c=pow(c,vec3(.87));
+  fragColor=vec4(sceneGrade(c),1.);
 }

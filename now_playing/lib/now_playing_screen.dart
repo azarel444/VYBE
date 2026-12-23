@@ -1087,6 +1087,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (key == _lastTrack) return;
     final hadTrack = _lastTrack.isNotEmpty;
     _lastTrack = key;
+    // New songs start at neutral speed until a reliable track tempo is held.
+    _musicRate.value = 1;
+    _nextMusicUpdate = 0;
     if (hadTrack &&
         key.isNotEmpty &&
         _tapeOverlayOn &&
@@ -2296,17 +2299,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       ArtPalette(Color(0xFFFFC76B), Color(0xFFFF8A35), Color(0xFFFFE0A1)),
       ArtPalette(Color(0xFF00E7FF), Color(0xFFFF36A8), Color(0xFF665CFF)),
       ArtPalette(Color(0xFF00AFFF), Color(0xFFFF2B70), Color(0xFF83E9FF)),
-      ArtPalette(Color(0xFF436BFF), Color(0xFFFF214F), Color(0xFFAD4CFF)),
+      ArtPalette(Color(0xFF287FFF), Color(0xFFFF2210), Color(0xFFC6E5FF)),
       ArtPalette(Color(0xFFFFB836), Color(0xFFE843EE), Color(0xFF18DEFF)),
       ArtPalette(Color(0xFFE6F1FF), Color(0xFF6D8CAC), Color(0xFF26394E)),
       ArtPalette(Color(0xFF22F6A0), Color(0xFF8955F6), Color(0xFF39B9FF)),
       ArtPalette(Color(0xFFFF3DA7), Color(0xFF3766FF), Color(0xFF9A4DFF)),
-      ArtPalette(Color(0xFF80C5FF), Color(0xFF3858DB), Color(0xFFD7E8FF)),
+      ArtPalette(Color(0xFF38FF26), Color(0xFF087D26), Color(0xFFB7FFBC)),
       ArtPalette(Color(0xFF45CFFF), Color(0xFFB768FF), Color(0xFFFFB34C)),
       ArtPalette(Color(0xFFFF7926), Color(0xFFD23416), Color(0xFFFFD07A)),
       ArtPalette(Color(0xFF39BFFF), Color(0xFF3845FF), Color(0xFFA664FF)),
       ArtPalette(Color(0xFF00E7C6), Color(0xFF247BFF), Color(0xFF8CEFFF)),
-      ArtPalette(Color(0xFF35DFFF), Color(0xFF126EB9), Color(0xFF9CF5FF)),
+      ArtPalette(Color(0xFFFFB342), Color(0xFFFF6210), Color(0xFFFFECD0)),
       ArtPalette(Color(0xFF21F5A0), Color(0xFF008F9B), Color(0xFF8CFFE6)),
     ];
     // Use the decoded artwork's palette, regardless of the UI accent palette.

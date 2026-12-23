@@ -23,10 +23,17 @@ jobs:
       - uses: actions/checkout@v5
       # Separate quality-first cache; never reuse a build #1067 compressed clip.
       - name: Restore quality-first scene render
+        if: ${{ !contains(fromJSON('["lightstorm","ocean_abyss","electric_storm"]'), matrix.scene) }}
         uses: actions/cache@v5
         with:
           path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
           key: background-hq-v1-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_background_loop.py', 'now_playing/tools/render_extended_background_loop.py', 'now_playing/tools/render_golden_hour_loop.py', 'now_playing/tools/background_video_encoding.py', 'now_playing/assets/backgrounds/club_stage_plate.webp') }}
+      - name: Restore approved 3D scene render
+        if: ${{ contains(fromJSON('["lightstorm","ocean_abyss","electric_storm"]'), matrix.scene) }}
+        uses: actions/cache@v5
+        with:
+          path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
+          key: background-approved-v1-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_approved_scene.py', 'now_playing/tools/approved_scene_post/*.frag', 'now_playing/tools/background_video_encoding.py') }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -38,17 +45,21 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y ffmpeg
           fi
+          RENDERER=tools/render_extended_background_loop.py
+          case "$SCENE" in
+            lightstorm|ocean_abyss|electric_storm) RENDERER=tools/render_approved_scene.py ;;
+          esac
           if [ ! -s "$FILE" ]; then
             sudo apt-get update
-            sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
+            sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri libgles2
             python3 -m pip install --quiet --only-binary=:all: moderngl==5.12.0 glcontext==3.0.0 pillow
             if [ "$SCENE" = golden_hour ] && [ "$ORIENTATION" = landscape ]; then
               LIBGL_ALWAYS_SOFTWARE=1 python3 tools/render_golden_hour_loop.py
             else
-              LIBGL_ALWAYS_SOFTWARE=1 python3 tools/render_extended_background_loop.py --scene "$SCENE" --orientation "$ORIENTATION"
+              LIBGL_ALWAYS_SOFTWARE=1 python3 "$RENDERER" --scene "$SCENE" --orientation "$ORIENTATION"
             fi
           fi
-          python3 tools/render_extended_background_loop.py --scene "$SCENE" --orientation "$ORIENTATION" --verify-only
+          python3 "$RENDERER" --scene "$SCENE" --orientation "$ORIENTATION" --verify-only
       - uses: actions/upload-artifact@v4
         with:
           name: background-loop-${{ matrix.scene }}-${{ matrix.orientation }}
@@ -308,7 +319,11 @@ jobs:
           fi
           for scene in golden_hour neon_ribbons club_stage lightstorm neon_club liquid_chrome aurora deep_space electric_storm prism ember hyperspace bioluminescence ocean_abyss digital_rain; do
             for orientation in landscape portrait; do
-              python3 tools/render_extended_background_loop.py --scene "$scene" --orientation "$orientation" --verify-only
+              case "$scene" in
+                lightstorm|ocean_abyss|electric_storm) renderer=tools/render_approved_scene.py ;;
+                *) renderer=tools/render_extended_background_loop.py ;;
+              esac
+              python3 "$renderer" --scene "$scene" --orientation "$orientation" --verify-only
             done
           done
           echo '### All fifteen backgrounds: dedicated landscape and portrait H.264 loops verified' >> "$GITHUB_STEP_SUMMARY"

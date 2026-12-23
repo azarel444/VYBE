@@ -165,16 +165,16 @@ class AppSettings extends ChangeNotifier {
   // Every available premium scene has a dedicated offline video loop.
   static const premiumVideoSceneIds = premiumSceneIds;
   static const premiumSceneNames = <String>[
-    'Golden Hour', 'Neon Ribbons', 'Club Stage', 'Lightstorm', 'Neon Club',
+    'Golden Hour', 'Neon Ribbons', 'Club Stage', 'Neon Corridor', 'Neon Club',
     'Liquid Chrome',
     'Aurora',
     'Deep Space',
-    'Electric Storm',
+    'Pulse Pyramid',
     'Prism',
     'Ember',
     'Hyperspace',
     'Bioluminescence',
-    'Ocean Abyss',
+    'Golden Cascade',
     'Digital Rain',
   ];
   int cinematicPalette = 15;

@@ -1496,22 +1496,24 @@ class NowPlayingModel extends ChangeNotifier {
   double? _heldBpm;
   final _tempoVotes = <double>[];
   int _nextTempoVote = 0;
-  final _tempoVotes = <double>[];
-  int _nextTempoVote = 0;
   double? get musicBpm => active && playing
       ? _heldBpm : null;
   double get musicPulse => active && playing
       ? _music.pulseAt(_musicClock.elapsedMilliseconds) : 0.0;
-  Map<String, num>? get musicTiming => active && playing && !isLinkReceiver
-      ? _localMusic.packet(_musicClock.elapsedMilliseconds,
-          DateTime.now().millisecondsSinceEpoch) : null;
+  Map<String, num>? get musicTiming {
+    if (!active || !playing || isLinkReceiver) return null;
+    final phase = _localMusic.packet(_musicClock.elapsedMilliseconds,
+        DateTime.now().millisecondsSinceEpoch);
+    // Only share the track-level consensus, never provisional FFT estimates.
+    final packet = <String, num>{...?phase}..remove('bpm');
+    if (_heldBpm != null) packet['bpm'] = _heldBpm!;
+    return packet.isEmpty ? null : packet;
+  }
 
   void _resetMusic() {
     _localMusic.reset();
     _phoneMusic.reset();
     _heldBpm = null;
-    _tempoVotes.clear();
-    _nextTempoVote = 0;
     _tempoVotes.clear();
     _nextTempoVote = 0;
   }
@@ -1538,9 +1540,11 @@ class NowPlayingModel extends ChangeNotifier {
         if (sorted.length >= 8 && agreeing.length >= 7 &&
             agreeing.length / sorted.length >= .75) {
           _heldBpm = agreeing[agreeing.length ~/ 2].roundToDouble();
-        if (_trackKey.isNotEmpty) {
-          _trackTempos[_trackKey] = _heldBpm!;
-          if (_trackTempos.length > 500) _trackTempos.remove(_trackTempos.keys.first);
+          if (_trackKey.isNotEmpty) {
+            _trackTempos[_trackKey] = _heldBpm!;
+            if (_trackTempos.length > 500) {
+              _trackTempos.remove(_trackTempos.keys.first);
+            }
           }
         }
       }
@@ -1696,7 +1700,7 @@ class NowPlayingModel extends ChangeNotifier {
       _phoneMusic.receive(remoteTiming, _musicClock.elapsedMilliseconds,
           DateTime.now().millisecondsSinceEpoch);
       final remoteBpm = remoteTiming is Map ? remoteTiming['bpm'] : null;
-      if (remoteBpm is num && remoteBpm.isFinite && remoteBpm >= 40 && remoteBpm <= 240) {
+      if (_heldBpm == null && remoteBpm is num && remoteBpm.isFinite && remoteBpm >= 40 && remoteBpm <= 240) {
         _heldBpm = remoteBpm.toDouble();
       }
     }
@@ -1910,7 +1914,7 @@ class NowPlayingModel extends ChangeNotifier {
       _heldBpm = _trackTempos[key];
     }
     final suppliedBpm = double.tryParse(m['bpm']?.toString() ?? '');
-    if (suppliedBpm != null && suppliedBpm.isFinite &&
+    if (_heldBpm == null && suppliedBpm != null && suppliedBpm.isFinite &&
         suppliedBpm >= 40 && suppliedBpm <= 240) {
       _heldBpm = suppliedBpm;
     }
