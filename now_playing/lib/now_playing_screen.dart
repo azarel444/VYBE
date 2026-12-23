@@ -46,7 +46,6 @@ import 'music_video_theme.dart';
 import 'riot_fixed_spacing.dart';
 import 'riot_approved_spacing.dart';
 import 'riot_spacing_store.dart';
-import 'riot_spacing_editor.dart';
 import 'artist_logo_shader.dart';
 import 'laser_tunnel_background.dart';
 import 'fx_composite.dart';
@@ -1285,27 +1284,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   void _openSettings() {
     unawaited(_pushOpaqueMenu((_) => SettingsScreen(settings: settings,
-        model: model, onOpenRiotEditor: _openRiotSpacingEditor), label: 'Settings'));
+        model: model), label: 'Settings'));
   }
 
   void _onRiotSpacingChanged() {
     // Both rendering and wrapping use the same saved measurements.
     _artistWidthCache.clear();
     if (mounted) setState(() {});
-  }
-
-  void _openRiotSpacingEditor() {
-    Widget editor(BuildContext _) => RiotSpacingEditor(
-        initialText: model.active && model.artist.trim().isNotEmpty
-            ? model.artist : 'A.B, C 2026',
-        previewBuilder: (text, size) => _artistText(
-          size, letteringOverride: text, color: Colors.white,
-          logoTreatment: false));
-    if (_sceneCovered) {
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: editor));
-    } else {
-      unawaited(_pushOpaqueMenu(editor));
-    }
   }
 
   /// Customize is hidden until the floating button is tapped. The bottom
@@ -1350,10 +1335,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 onOpenFx: () {
                   Navigator.of(sheetContext).pop();
                   unawaited(_pushOpaqueMenu((_) => FxLibraryScreen(settings: settings), label: 'FX library'));
-                },
-                onOpenRiotEditor: () {
-                  Navigator.of(sheetContext).pop();
-                  _openRiotSpacingEditor();
                 },
               ),
             ),
@@ -4321,7 +4302,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final lineBoxFactor = settings.artistFont == 0
         ? 1.45 * _riotWordInitialScale * 1.07
         : _artistRowHeight(baseSize) / baseSize * 1.12;
-    final linePitchRatio = settings.artistFont == 0 ? .82 : 1.0;
+    final linePitchRatio = settings.artistFont == 0 ? .82 : .80;
 
     double fittingSize(List<String> lines) {
       final widthAtBase = lines.map((line) =>
@@ -6894,8 +6875,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   double _artistFxPadY(double size) => settings.artistLogoFx == 3
       ? math.max(13.0, size * 1.45 * .27) : 13.0;
 
-  String get _artistLettering => settings.artistFont == 0
-      ? _artistStr.toUpperCase() : _artistStr;
+  String get _artistLettering => _artistStr.toUpperCase();
 
   TextStyle _alternateArtistStyle(double size) => TextStyle(
     fontFamily: settings.artistFontFamily,
@@ -6947,7 +6927,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   Widget _artistText(double size, {Color? color, String? letteringOverride,
       bool logoTreatment = true}) {
     if (settings.artistFont != 0) {
-      return _alternateArtistText(letteringOverride ?? _artistLettering,
+      return _alternateArtistText((letteringOverride ?? _artistLettering).toUpperCase(),
           size, color, logoTreatment);
     }
     final lettering = (letteringOverride ?? _artistStr).toUpperCase();
@@ -7098,7 +7078,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final effectPadding = settings.artistFont != 0 && settings.artistLogoFx > 0 && model.active
         ? 2 * _artistFxPadY(size) : 0.0;
     final rowHeight = lineHeight + effectPadding;
-    final lineStep = settings.artistFont == 0 ? lineHeight * .47 : rowHeight * .95;
+    // Deftone's uppercase descenders need clearance, but most of the
+    // previous gap was font leading and transparent GPU effect padding.
+    final lineStep = settings.artistFont == 0 ? lineHeight * .47 :
+        lineHeight * .89 + effectPadding * .20;
     return SizedBox(
       height: rowHeight + lineStep * (lines.length - 1),
       child: Stack(clipBehavior: Clip.none, children: [
@@ -7551,7 +7534,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       final rowHeight = _artistRowHeight(fontSize);
       final fxHeight = settings.artistLogoFx > 0 && model.active ? 2 * _artistFxPadY(fontSize) : 0.0;
       final twoRowsHeight = settings.artistFont == 0
-          ? rowHeight * 1.47 + fxHeight : (rowHeight + fxHeight) * 1.95;
+          ? rowHeight * 1.47 + fxHeight : rowHeight * 1.89 + fxHeight * 1.20;
       if (!wrapWithoutMarquee && _textPortrait && lines.length > 1 &&
           box.maxHeight.isFinite &&
           twoRowsHeight > box.maxHeight - 2.0) {

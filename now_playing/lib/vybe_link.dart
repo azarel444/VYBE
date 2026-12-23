@@ -2807,7 +2807,7 @@ class VybeLink extends ChangeNotifier {
     final videoPlaying = hasEmbed ? _embedPlaying : model.playing;
     final videoPosition = hasEmbed ? _embedPosition : model.positionMs;
     final genreStatus = manualGenre ? 'Manual phone selection' : model.genreLinkStatus;
-    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying|$genreValue|$manualGenre|$genreStatus|$genreFamilyKey|$_genreAllAssociated|$_genreRotate|$_genreRotationSeconds|${model.musicBpm != null}';
+    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying|$genreValue|$manualGenre|$genreStatus|$genreFamilyKey|$_genreAllAssociated|$_genreRotate|$_genreRotationSeconds|${model.musicBpm}';
     if (changed || state != _lastMetadataState ||
         now - _lastMetadataSentAt >= 2000) {
       final payload = jsonEncode({

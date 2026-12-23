@@ -29,10 +29,9 @@ const bool _showDiagnostics = true;
 class SettingsScreen extends StatelessWidget {
   final AppSettings settings;
   final NowPlayingModel model;
-  final VoidCallback? onOpenRiotEditor;
 
   const SettingsScreen({super.key, required this.settings,
-    required this.model, this.onOpenRiotEditor});
+    required this.model});
 
   static const _tabNames = [
     'General',
@@ -524,31 +523,13 @@ class SettingsScreen extends StatelessWidget {
     final isFanartTheme = s.theme == AppSettings.tCinematic ||
         s.theme == AppSettings.tEditorial;
     return [
-      _section('Artist typography'),
-      _choices('Artist font', AppSettings.artistFontNames, s.artistFont,
-        (i) => s.update(() {
-          s.artistFont = i;
-          s.useArtistClearLogo = false;
-        })),
-      if (onOpenRiotEditor != null && s.artistFont == 0) ...[
-        _section('VYBE Riot typography'),
-        _action('Riot Spacing Editor',
-          'Adjust uppercase letters, numbers, punctuation and symbols. '
-          'Tune pair spacing and each character\'s horizontal/vertical '
-          'placement. Original font and artwork stay unchanged.',
-          'Open editor', onOpenRiotEditor!),
-      ],
       _section('Artist Logo FX'),
-      const Text('GPU surface materials for the generated artist name. '
-          'These effects do not alter downloaded clearlogos or the selected font. '
-          'Each visual theme remembers its own font and finish.'),
+      const Text('Choose a finish for the Deftone Stylus wordmark. '
+          'Clearlogos remain enabled when selected; the finish applies to the '
+          'fallback artist name.'),
       _choices('Artist wordmark material',
-        s.artistFont == 0 ? AppSettings.artistLogoFxNames :
-            ['Original', ...AppSettings.artistLogoFxNames.skip(1)], s.artistLogoFx,
-        (i) => s.update(() {
-          s.artistLogoFx = i;
-          if (i > 0) s.useArtistClearLogo = false;
-        })),
+        ['Original', ...AppSettings.artistLogoFxNames.skip(1)], s.artistLogoFx,
+        (i) => s.update(() => s.artistLogoFx = i)),
       if (s.artistLogoFx > 0) ...[
         _slider('Relief / emboss depth',
           '${(s.artistLogoDepth * 100).round()}%',
@@ -575,8 +556,6 @@ class SettingsScreen extends StatelessWidget {
           'Modulate subtle highlights with real FFT bass transients',
           s.artistLogoBeat, (v) => s.update(() => s.artistLogoBeat = v)),
       ],
-      const Text('Selecting a material hides downloaded clearlogos for '
-          'testing. You can re-enable Clearlogo from Quick Customize.'),
       _section('Backgrounds & visual effects'),
       const Text('Choose a theme in the Theme Library on the playback controls. Use Customize for the most common adjustments; these advanced visual settings remain available here.'),
       // Animation colors and speed are adjusted from floating Customize.

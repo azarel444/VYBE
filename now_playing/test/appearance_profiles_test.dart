@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:now_playing/settings.dart';
@@ -105,6 +106,42 @@ void main() {
     expect(restored.bgBlur, 13);
     expect(restored.userProfiles.map((p) => p.name), containsAll(['Default', 'Evening']));
     expect(restored.userProfiles.any((p) => p.name == 'Partner'), false);
+  });
+
+  test('Deftone is the only artist font without changing clearlogo or finish', () async {
+    disk.addAll({
+      'theme': 0,
+      'themeAppearancesV1': jsonEncode({
+        '0': {'artistFont': 3, 'artistFontDefaultV2': true,
+          'useArtistClearLogo': true, 'artistLogoFx': 2},
+        '10': {'artistFont': 1, 'artistFontDefaultV2': true,
+          'useArtistClearLogo': false, 'artistLogoFx': 3},
+      }),
+    });
+    final settings = AppSettings();
+    await settings.load();
+    expect(settings.artistFont, AppSettings.defaultArtistFont);
+    expect(settings.artistFontFamily, 'VYBEDeftoneStylus');
+    expect(settings.useArtistClearLogo, isTrue);
+    expect(settings.artistLogoFx, 2);
+    settings.update(() => settings.artistLogoFx = 4);
+    expect(settings.useArtistClearLogo, isTrue);
+    await settings.save();
+    settings.update(() => settings.theme = 10);
+    expect(settings.artistFont, AppSettings.defaultArtistFont);
+    expect(settings.useArtistClearLogo, isFalse);
+    expect(settings.artistLogoFx, 3);
+    await settings.save();
+
+    final restored = AppSettings();
+    await restored.load();
+    expect(restored.artistFont, AppSettings.defaultArtistFont);
+    expect(restored.useArtistClearLogo, isFalse);
+    restored.update(() => restored.theme = 0);
+    expect(restored.artistFont, AppSettings.defaultArtistFont);
+    expect(restored.useArtistClearLogo, isTrue);
+    expect(restored.artistLogoFx, 4);
+    await restored.save();
   });
 
   test('a stale second engine cannot overwrite the active profile', () async {

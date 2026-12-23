@@ -14,7 +14,6 @@ class QuickCustomizeSheet extends StatefulWidget {
   final Color accent;
   final bool headUnit;
   final VoidCallback onOpenFx;
-  final VoidCallback onOpenRiotEditor;
 
   const QuickCustomizeSheet({
     super.key,
@@ -23,7 +22,6 @@ class QuickCustomizeSheet extends StatefulWidget {
     required this.accent,
     this.headUnit = false,
     required this.onOpenFx,
-    required this.onOpenRiotEditor,
   });
 
   @override
@@ -447,6 +445,34 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                     style: const TextStyle(
                       color: Colors.white60, fontSize: 12)),
                   const SizedBox(height: 8),
+                  Wrap(spacing: widget.headUnit ? 14 : 10, runSpacing: widget.headUnit ? 10 : 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      FilterChip(
+                        label: const Text('Clearlogo'),
+                        selected: s.useArtistClearLogo,
+                        onSelected: (v) =>
+                            s.update(() => s.useArtistClearLogo = v),
+                        visualDensity: widget.headUnit ? VisualDensity.standard : VisualDensity.compact),
+                      FilterChip(
+                        label: const Text('VYBE palette'),
+                        selected: s.useVybePalette,
+                        onSelected: (v) =>
+                            s.update(() => s.useVybePalette = v),
+                        visualDensity: widget.headUnit ? VisualDensity.standard : VisualDensity.compact),
+                      OutlinedButton.icon(
+                        onPressed: widget.onOpenFx,
+                        icon: const Icon(Icons.auto_awesome, size: 17),
+                        label: const Text('FX Library'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          minimumSize: widget.headUnit ? const Size(64, 56) : null,
+                          visualDensity: widget.headUnit ? VisualDensity.standard : VisualDensity.compact,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 14, color: Colors.white24),
                   Row(children: [
                     const Text('Background', style: TextStyle(
                       fontWeight: FontWeight.w600, fontSize: 13)),
@@ -469,10 +495,9 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                   _optionRow('Music Sync', const ['Manual', 'BPM Sync', 'Beat Sync'],
                     s.musicSyncMode, (i) => s.update(() => s.musicSyncMode = i)),
                   if (s.musicSyncMode != 0)
-                    Text(s.templateBackgroundMotion == 0 ? 'Base speed is zero'
-                        : widget.model?.playing != true ? 'Waiting for playback'
+                    Text(widget.model?.playing != true ? 'Waiting for playback'
                         : widget.model?.musicBpm == null
-                            ? 'Using base speed until a steady beat is detected'
+                            ? 'Detecting BPM (last known speed or manual fallback)'
                             : '${widget.model?.musicBpm?.round()} BPM  •  ${s.musicSyncMode == 2 ? "Speed and accents" : "Speed only"}',
                       style: const TextStyle(color: Colors.white70, fontSize: 12)),
                   _optionRow('Animation colors', const ['Default', 'Use album colors'],
@@ -517,31 +542,6 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                       color: Color(0xFFFF6BB5))),
                   Row(children: [
                     const SizedBox(width: 98,
-                      child: Text('Artist font', style: TextStyle(fontSize: 13))),
-                    Expanded(child: DropdownButton<int>(
-                      value: s.artistFont,
-                      isExpanded: true,
-                      itemHeight: widget.headUnit ? 60 : 48,
-                      dropdownColor: const Color(0xFF1B1F2D),
-                      items: [
-                        for (var i = 0; i < AppSettings.artistFontNames.length; i++)
-                          DropdownMenuItem<int>(value: i,
-                            child: Text(AppSettings.artistFontNames[i],
-                              maxLines: 1, overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontFamily: AppSettings.artistFontFamilies[i],
-                                fontSize: 20))),
-                      ],
-                      onChanged: (i) {
-                        if (i == null) return;
-                        s.update(() {
-                          s.artistFont = i;
-                          s.useArtistClearLogo = false;
-                        });
-                      },
-                    )),
-                  ]),
-                  Row(children: [
-                    const SizedBox(width: 98,
                       child: Text('Logo finish', style: TextStyle(fontSize: 13))),
                     Expanded(child: DropdownButton<int>(
                       value: s.artistLogoFx,
@@ -559,12 +559,7 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                       ],
                       onChanged: (i) {
                         if (i == null) return;
-                        s.update(() {
-                          s.artistLogoFx = i;
-                          // Show the synthetic Riot logo rather than the
-                          // downloaded clearlogo while comparing treatments.
-                          if (i > 0) s.useArtistClearLogo = false;
-                        });
+                        s.update(() => s.artistLogoFx = i);
                       },
                     )),
                   ]),
@@ -604,49 +599,6 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                       onChanged: (v) => s.update(() => s.artistLogoBeat = v),
                     ),
                   ],
-                  const Text(
-                    'Selecting a font or FX finish turns Clearlogo off so the '
-                    'generated artist wordmark is visible. Turn Clearlogo back '
-                    'on below to restore downloaded artist logos.',
-                    style: TextStyle(color: Colors.white54, fontSize: 11)),
-                  const Divider(height: 14, color: Colors.white24),
-                  Wrap(spacing: widget.headUnit ? 14 : 10, runSpacing: widget.headUnit ? 10 : 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      FilterChip(
-                        label: const Text('Clearlogo'),
-                        selected: s.useArtistClearLogo,
-                        onSelected: (v) =>
-                            s.update(() => s.useArtistClearLogo = v),
-                        visualDensity: widget.headUnit ? VisualDensity.standard : VisualDensity.compact),
-                      FilterChip(
-                        label: const Text('VYBE palette'),
-                        selected: s.useVybePalette,
-                        onSelected: (v) =>
-                            s.update(() => s.useVybePalette = v),
-                        visualDensity: widget.headUnit ? VisualDensity.standard : VisualDensity.compact),
-                      OutlinedButton.icon(
-                        onPressed: widget.onOpenFx,
-                        icon: const Icon(Icons.auto_awesome, size: 17),
-                        label: const Text('FX Gallery'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          minimumSize: widget.headUnit ? const Size(64, 56) : null,
-                          visualDensity: widget.headUnit ? VisualDensity.standard : VisualDensity.compact,
-                        ),
-                      ),
-                      if (s.artistFont == 0) OutlinedButton.icon(
-                        onPressed: widget.onOpenRiotEditor,
-                        icon: const Icon(Icons.text_fields, size: 17),
-                        label: const Text('Riot Spacing Editor'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          minimumSize: widget.headUnit ? const Size(64, 56) : null,
-                          visualDensity: widget.headUnit ? VisualDensity.standard : VisualDensity.compact,
-                        ),
-                      ),
-                    ],
-                  ),
                 ],
               ),
             ),

@@ -138,11 +138,11 @@ class AppSettings extends ChangeNotifier {
   // GPU-treated Riot artist wordmark, distinct from downloaded clearlogos.
   // 0 original, 1 chrome, 2 neon, 3 extruded 3D, 4 emboss,
   // 5 electric, 6 holographic. Each theme saves its own treatment.
-  static const int defaultArtistFont = 3; // Hot Ink
-  int artistFont = defaultArtistFont; // Per-theme generated artist wordmark font.
-  static const artistFontNames = <String>['Riot', 'Agamtoh', 'Deftone Stylus', 'Hot Ink'];
-  static const artistFontFamilies = <String>['VYBERiot', 'VYBEAgamtoh', 'VYBEDeftoneStylus', 'VYBEHotInk'];
-  String get artistFontFamily => artistFontFamilies[artistFont];
+  // Keep the original Deftone ID so existing saved profiles remain compatible.
+  // It is the sole generated artist wordmark font in this build.
+  static const int defaultArtistFont = 2;
+  int get artistFont => defaultArtistFont;
+  String get artistFontFamily => 'VYBEDeftoneStylus';
   int artistLogoFx = 0;
   double artistLogoDepth = 0.65;
   double artistLogoEdge = 0.75;
@@ -687,7 +687,6 @@ class AppSettings extends ChangeNotifier {
     genreMatchIntensity = number('genreMatchIntensity', .65, 0.0, 1.0);
     useArtistClearLogo = flag('useArtistClearLogo', true);
     artistLogoScale = number('artistLogoScale', 1.0, 0.5, 2.0);
-    artistFont = integer('artistFont', defaultArtistFont, 0, artistFontNames.length - 1);
     artistLogoFx = integer('artistLogoFx', 0, 0, artistLogoFxNames.length - 1);
     artistLogoDepth = number('artistLogoDepth', .65, 0.0, 1.0);
     artistLogoEdge = number('artistLogoEdge', .75, 0.0, 1.0);
@@ -858,15 +857,13 @@ class AppSettings extends ChangeNotifier {
       ..addAll(stored ?? _decodeAppearances(
           preferences.getString(_appearanceProfilesKey)));
     _dirtyAppearanceThemes.clear();
-    // The comparison build defaulted to Riot. Move those old default
-    // selections to Hot Ink once, preserving other explicit font choices.
-    // Subsequent user selections, including Riot, remain saved normally.
+    // Migrate all saved theme appearances to the one supported artist font.
+    // Preserve Clearlogo, finish, and every unrelated preference.
     for (final entry in _appearanceProfiles.entries) {
       final profile = entry.value;
-      if (profile['artistFontDefaultV2'] != true) {
-        if (profile['artistFont'] == null || profile['artistFont'] == 0) {
-          profile['artistFont'] = defaultArtistFont;
-        }
+      if (profile['artistFont'] != defaultArtistFont ||
+          profile['artistFontDefaultV2'] != true) {
+        profile['artistFont'] = defaultArtistFont;
         profile['artistFontDefaultV2'] = true;
         _dirtyAppearanceThemes.add(entry.key);
       }
@@ -960,10 +957,6 @@ class AppSettings extends ChangeNotifier {
     genreMatchIntensity = (p.getDouble('genreMatchIntensity') ?? .65).clamp(0.0, 1.0).toDouble();
     useArtistClearLogo = p.getBool('useArtistClearLogo') ?? true;
     artistLogoScale = (p.getDouble('artistLogoScale') ?? 1.0).clamp(0.5, 2.0).toDouble();
-    artistFont = _int(p, 'artistFont', defaultArtistFont, 0, artistFontNames.length - 1);
-    if (p.getBool('artistFontDefaultV2') != true && artistFont == 0) {
-      artistFont = defaultArtistFont;
-    }
     artistLogoFx = (p.getInt('artistLogoFx') ?? 0)
         .clamp(0, artistLogoFxNames.length - 1).toInt();
     artistLogoDepth = (p.getDouble('artistLogoDepth') ?? .65)

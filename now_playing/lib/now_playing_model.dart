@@ -1479,6 +1479,7 @@ class NowPlayingModel extends ChangeNotifier {
 
   void start() {
     unawaited(_loadYtMusicSongReleases());
+    unawaited(_loadTrackTempos());
     _sub = _events.receiveBroadcastStream().listen(_onEvent, onError: (_) {});
     _fftSub =
         _fftEvents.receiveBroadcastStream().listen(_onFft, onError: (_) {});
@@ -1492,10 +1493,59 @@ class NowPlayingModel extends ChangeNotifier {
   MusicSync get _music => isLinkReceiver &&
           _phoneMusic.bpmAt(_musicClock.elapsedMilliseconds) != null
       ? _phoneMusic : _localMusic;
+  static const _trackTempoCacheKey = 'vybe_track_tempos_v1';
+  static const _trackTempoCacheLimit = 500;
   final _trackTempos = <String, double>{};
   double? _heldBpm;
-  final _tempoVotes = <double>[];
-  int _nextTempoVote = 0;
+
+  Future<void> _loadTrackTempos() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = jsonDecode(prefs.getString(_trackTempoCacheKey) ?? '{}');
+      if (_disposed || stored is! Map) return;
+      for (final entry in stored.entries) {
+        final key = entry.key;
+        final bpm = entry.value;
+        if (key is String && key.isNotEmpty && bpm is num &&
+            bpm.isFinite && bpm >= 40 && bpm <= 240) {
+          _trackTempos.putIfAbsent(key, () => bpm.toDouble());
+        }
+      }
+      while (_trackTempos.length > _trackTempoCacheLimit) {
+        _trackTempos.remove(_trackTempos.keys.first);
+      }
+      // Startup metadata may have arrived before the async cache read.
+      if (active && _heldBpm == null && !isSpotifyAdvertisement) {
+        final cached = _trackTempos[_trackKey];
+        if (cached != null) {
+          _heldBpm = cached;
+          notifyListeners();
+        }
+      }
+    } catch (error) {
+      debugPrint('VYBE: BPM cache read skipped: $error');
+    }
+  }
+
+  void _rememberTrackTempo(String key, double bpm) {
+    if (key.isEmpty || title.trim().isEmpty || artist.trim().isEmpty ||
+        isSpotifyAdvertisement || _trackTempos[key] == bpm) return;
+    _trackTempos.remove(key);
+    _trackTempos[key] = bpm;
+    while (_trackTempos.length > _trackTempoCacheLimit) {
+      _trackTempos.remove(_trackTempos.keys.first);
+    }
+    unawaited(_saveTrackTempos());
+  }
+
+  Future<void> _saveTrackTempos() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_trackTempoCacheKey, jsonEncode(_trackTempos));
+    } catch (error) {
+      debugPrint('VYBE: BPM cache write skipped: $error');
+    }
+  }
   double? get musicBpm => active && playing
       ? _heldBpm : null;
   double get musicPulse => active && playing
@@ -1514,8 +1564,6 @@ class NowPlayingModel extends ChangeNotifier {
     _localMusic.reset();
     _phoneMusic.reset();
     _heldBpm = null;
-    _tempoVotes.clear();
-    _nextTempoVote = 0;
   }
 
   void _onFft(dynamic e) {
@@ -1525,28 +1573,19 @@ class NowPlayingModel extends ChangeNotifier {
     if (active && playing) {
       _localMusic.frame(_musicClock.elapsedMilliseconds, e, fftFrame);
       final detected = _localMusic.stableBpm;
-      final now = _musicClock.elapsedMilliseconds;
       if (detected != null && !isLinkReceiver && _heldBpm == null &&
-          now >= _nextTempoVote) {
-        _nextTempoVote = now + 750;
+          !isSpotifyAdvertisement) {
+        // MusicSync has already locked from six agreeing correlation votes.
+        // Its stable result is frozen until reset. Voting on that same
+        // frozen value eight more times only adds seconds of latency.
         var candidate = detected;
         while (candidate < 80) { candidate *= 2; }
         while (candidate > 160) { candidate /= 2; }
-        _tempoVotes.add(candidate);
-        if (_tempoVotes.length > 12) _tempoVotes.removeAt(0);
-        final sorted = [..._tempoVotes]..sort();
-        final median = sorted[sorted.length ~/ 2];
-        final agreeing = sorted.where((v) => (v - median).abs() <= median * .035).toList();
-        if (sorted.length >= 8 && agreeing.length >= 7 &&
-            agreeing.length / sorted.length >= .75) {
-          _heldBpm = agreeing[agreeing.length ~/ 2].roundToDouble();
-          if (_trackKey.isNotEmpty) {
-            _trackTempos[_trackKey] = _heldBpm!;
-            if (_trackTempos.length > 500) {
-              _trackTempos.remove(_trackTempos.keys.first);
-            }
-          }
-        }
+        _heldBpm = candidate.roundToDouble();
+        _rememberTrackTempo(_trackKey, _heldBpm!);
+        // Send the newly locked tempo to Connect immediately rather than
+        // waiting for its next two-second metadata heartbeat.
+        notifyListeners();
       }
     }
     var sum = 0;
@@ -1696,12 +1735,15 @@ class NowPlayingModel extends ChangeNotifier {
     _linkVideoStamp = DateTime.now();
     active = isActive; playing = isPlaying;
     if (changed || !active) _resetMusic();
+    if (active && _heldBpm == null) _heldBpm = _trackTempos[key];
     if (active && playing) {
       _phoneMusic.receive(remoteTiming, _musicClock.elapsedMilliseconds,
           DateTime.now().millisecondsSinceEpoch);
       final remoteBpm = remoteTiming is Map ? remoteTiming['bpm'] : null;
-      if (_heldBpm == null && remoteBpm is num && remoteBpm.isFinite && remoteBpm >= 40 && remoteBpm <= 240) {
+      // A valid phone lock is authoritative over a previously cached tempo.
+      if (remoteBpm is num && remoteBpm.isFinite && remoteBpm >= 40 && remoteBpm <= 240) {
         _heldBpm = remoteBpm.toDouble();
+        _rememberTrackTempo(key, _heldBpm!);
       }
     }
     durationMs = duration; _posMs = position; _stamp = DateTime.now();
@@ -1917,6 +1959,7 @@ class NowPlayingModel extends ChangeNotifier {
     if (_heldBpm == null && suppliedBpm != null && suppliedBpm.isFinite &&
         suppliedBpm >= 40 && suppliedBpm <= 240) {
       _heldBpm = suppliedBpm;
+      _rememberTrackTempo(key, suppliedBpm);
     }
     final suppliedGenre = (m['genre'] as String?) ?? '';
     if (changed) {
