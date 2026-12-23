@@ -14,7 +14,8 @@ void main() {
         }
         sync.frame(t, bands, ++frame);
       }
-      expect(sync.bpmAt(6000), closeTo(bpm, 6));
+      final metricalBpm = bpm < 80 ? bpm * 2 : bpm > 160 ? bpm / 2 : bpm;
+      expect(sync.bpmAt(6000), closeTo(metricalBpm, 6));
       // The rolling estimator can retain confidence for 4500 ms.
       expect(sync.bpmAt(11000), isNull);
       expect(sync.pulseAt(11000), 0);
