@@ -31,14 +31,14 @@ void main() {
     sync.reset();
     expect(sync.bpmAt(2500), isNull);
   });
-  test('no tempo from silence or midrange alone', () {
+  test('detects rhythm from midrange without bass', () {
     final sync = MusicSync();
     for (var i = 0; i < 100; i++) {
       final bands = Uint8List(96);
       if (i % 10 == 1) bands.fillRange(32, 60, 255);
       sync.frame(i * 50, bands, i);
     }
-    expect(sync.bpmAt(5000), isNull);
+    expect(sync.bpmAt(5000), closeTo(120, 6));
   });
   test('Connect translates beat phase, expires and handles legacy peers', () {
     final phone = MusicSync(), car = MusicSync();
