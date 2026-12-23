@@ -1495,7 +1495,7 @@ class NowPlayingModel extends ChangeNotifier {
   final _trackTempos = <String, double>{};
   double? _heldBpm;
   double? get musicBpm => active && playing
-      ? (_music.bpmAt(_musicClock.elapsedMilliseconds) ?? _heldBpm) : null;
+      ? _heldBpm : null;
   double get musicPulse => active && playing
       ? _music.pulseAt(_musicClock.elapsedMilliseconds) : 0.0;
   Map<String, num>? get musicTiming => active && playing && !isLinkReceiver
@@ -1515,7 +1515,7 @@ class NowPlayingModel extends ChangeNotifier {
     if (active && playing) {
       _localMusic.frame(_musicClock.elapsedMilliseconds, e, fftFrame);
       final detected = _localMusic.bpmAt(_musicClock.elapsedMilliseconds);
-      if (detected != null && !isLinkReceiver) {
+      if (detected != null && !isLinkReceiver && _heldBpm == null) {
         _heldBpm = detected;
         if (_trackKey.isNotEmpty) {
           _trackTempos[_trackKey] = detected;
@@ -1673,7 +1673,7 @@ class NowPlayingModel extends ChangeNotifier {
     if (active && playing) {
       _phoneMusic.receive(remoteTiming, _musicClock.elapsedMilliseconds,
           DateTime.now().millisecondsSinceEpoch);
-      _heldBpm = _phoneMusic.bpmAt(_musicClock.elapsedMilliseconds) ?? _heldBpm;
+      _heldBpm ??= _phoneMusic.bpmAt(_musicClock.elapsedMilliseconds);
     }
     durationMs = duration; _posMs = position; _stamp = DateTime.now();
     _trackKey = key; _albumKey = '${artist.toLowerCase()}|${album.toLowerCase()}';
