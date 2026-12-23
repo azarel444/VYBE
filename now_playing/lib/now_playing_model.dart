@@ -1492,8 +1492,10 @@ class NowPlayingModel extends ChangeNotifier {
   MusicSync get _music => isLinkReceiver &&
           _phoneMusic.bpmAt(_musicClock.elapsedMilliseconds) != null
       ? _phoneMusic : _localMusic;
+  final _trackTempos = <String, double>{};
+  double? _heldBpm;
   double? get musicBpm => active && playing
-      ? _music.bpmAt(_musicClock.elapsedMilliseconds) : null;
+      ? (_music.bpmAt(_musicClock.elapsedMilliseconds) ?? _heldBpm) : null;
   double get musicPulse => active && playing
       ? _music.pulseAt(_musicClock.elapsedMilliseconds) : 0.0;
   Map<String, num>? get musicTiming => active && playing && !isLinkReceiver
@@ -1503,6 +1505,7 @@ class NowPlayingModel extends ChangeNotifier {
   void _resetMusic() {
     _localMusic.reset();
     _phoneMusic.reset();
+    _heldBpm = null;
   }
 
   void _onFft(dynamic e) {
@@ -1511,6 +1514,14 @@ class NowPlayingModel extends ChangeNotifier {
     fftFrame++;
     if (active && playing) {
       _localMusic.frame(_musicClock.elapsedMilliseconds, e, fftFrame);
+      final detected = _localMusic.bpmAt(_musicClock.elapsedMilliseconds);
+      if (detected != null && !isLinkReceiver) {
+        _heldBpm = detected;
+        if (_trackKey.isNotEmpty) {
+          _trackTempos[_trackKey] = detected;
+          if (_trackTempos.length > 500) _trackTempos.remove(_trackTempos.keys.first);
+        }
+      }
     }
     var sum = 0;
     for (final b in e) {
@@ -1658,10 +1669,11 @@ class NowPlayingModel extends ChangeNotifier {
     _linkVideoPositionMs = remoteVideoPosition < 0 ? 0 : remoteVideoPosition;
     _linkVideoStamp = DateTime.now();
     active = isActive; playing = isPlaying;
-    if (changed || !active || !playing) _resetMusic();
+    if (changed || !active) _resetMusic();
     if (active && playing) {
       _phoneMusic.receive(remoteTiming, _musicClock.elapsedMilliseconds,
           DateTime.now().millisecondsSinceEpoch);
+      _heldBpm = _phoneMusic.bpmAt(_musicClock.elapsedMilliseconds) ?? _heldBpm;
     }
     durationMs = duration; _posMs = position; _stamp = DateTime.now();
     _trackKey = key; _albumKey = '${artist.toLowerCase()}|${album.toLowerCase()}';
@@ -1791,7 +1803,6 @@ class NowPlayingModel extends ChangeNotifier {
     _idleTimer = null;
     active = true;
 
-    final previousMusicPosition = positionMs;
     playing = m['playing'] == true;
     // Snapshot the music-side album cover before YouTube Music switches its
     // MediaSession to an artistless Video version of the very same track.
@@ -1869,8 +1880,15 @@ class NowPlayingModel extends ChangeNotifier {
     // left out of the key: it must not count as a track change.
     final key = '$title|$artist|$album';
     final changed = key != _trackKey;
-    if (changed || !playing ||
-        (_posMs - previousMusicPosition).abs() > 1500) _resetMusic();
+    if (changed) {
+      _resetMusic();
+      _heldBpm = _trackTempos[key];
+    }
+    final suppliedBpm = double.tryParse(m['bpm']?.toString() ?? '');
+    if (suppliedBpm != null && suppliedBpm.isFinite &&
+        suppliedBpm >= 40 && suppliedBpm <= 240) {
+      _heldBpm = suppliedBpm;
+    }
     final suppliedGenre = (m['genre'] as String?) ?? '';
     if (changed) {
       _resetGenreLookup();
