@@ -368,6 +368,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
   double _time = 0;
   final _musicRate = ValueNotifier<double>(1);
+  bool _hasMusicRate = false;
   final _beatLight = ValueNotifier<double>(0);
   double _nextMusicUpdate = 0;
   double _artistLogoPhase = 0; // integrated, continuous when speed changes
@@ -1087,8 +1088,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (key == _lastTrack) return;
     final hadTrack = _lastTrack.isNotEmpty;
     _lastTrack = key;
-    // New songs start at neutral speed until a reliable track tempo is held.
-    _musicRate.value = 1;
+    // Hold the last valid tempo across track changes.
     _nextMusicUpdate = 0;
     if (hadTrack &&
         key.isNotEmpty &&
@@ -1133,20 +1133,25 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     dt = dt.clamp(0.0, 0.1).toDouble();
     _time += dt;
     final sync = settings.musicSyncMode;
-    if (sync == 0 || !model.playing) {
-      _musicRate.value = 1;
-    } else if (_time >= _nextMusicUpdate) {
+    if (sync != 0 && model.playing && _time >= _nextMusicUpdate) {
       // Avoid continuously issuing playback commands to native video decoders.
       _nextMusicUpdate = _time + .32;
       final bpm = model.musicBpm;
-      final target = bpm == null ? _musicRate.value : (bpm / 120).clamp(.33, 2.0).toDouble();
-      final delta = target - _musicRate.value;
-      if (delta.abs() > .02 || (bpm == null && delta != 0)) {
-        _musicRate.value = delta.abs() < .065
+      if (bpm != null && bpm.isFinite && bpm > 0) {
+        final target = (bpm / 120).clamp(.33, 2.0).toDouble();
+        final first = !_hasMusicRate;
+        _hasMusicRate = true;
+        final delta = target - _musicRate.value;
+        final next = first || delta.abs() < .065
             ? target : _musicRate.value + delta * .48;
+        if (first && next == _musicRate.value) {
+          // Notify the scene even when the first tempo is exactly 120 BPM.
+          _musicRate.value = next + .000001;
+        }
+        _musicRate.value = next;
       }
     }
-    _beatLight.value = sync == 2 && settings.templateBackgroundMotion > 0
+    _beatLight.value = sync == 2
         ? (model.musicPulse * 24).round() / 24 : 0;
     if (_standby) {
       final speed = settings.cinematicAnimationSpeed;
@@ -2247,7 +2252,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // Shared real-FFT kick impulse. When audio capture is unavailable,
   // Beat Pulse is still rather than synthesizing a phantom drum.
   double _sampleKick() => settings.musicSyncMode == 0 ? _kickPulse
-      : settings.musicSyncMode == 2 && settings.templateBackgroundMotion > 0
+      : settings.musicSyncMode == 2
           ? model.musicPulse : 0.0;
   double get _kickPulse => model.playing && model.realActive
       ? ripples.pulseAt(_time) : 0.0;
@@ -2270,7 +2275,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       ValueListenableBuilder<double>(
         valueListenable: _musicRate,
         builder: (_, rate, child) => _buildPremiumScene(
-            motion * (settings.musicSyncMode == 0 ? 1.0 : rate)),
+            settings.musicSyncMode == 0 || !_hasMusicRate ? motion : rate),
       );
 
   Widget _buildPremiumScene(double motion) {
