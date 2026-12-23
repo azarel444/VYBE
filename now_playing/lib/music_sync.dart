@@ -10,6 +10,9 @@ class MusicSync {
   final _fluxHistory = <double>[];
   final _rhythm = <int, double>{};
   int _nextEstimate = 0;
+  final _votes = <double>[];
+  double? _stablePeriod;
+  double? get stableBpm => _stablePeriod == null ? null : 60000 / _stablePeriod!;
   double _lastFlux = 0;
   int _lastFrameTime = 0;
   int _lastAttack = -10000;
@@ -20,6 +23,8 @@ class MusicSync {
 
   void reset() {
     _hits.clear();
+    _votes.clear();
+    _stablePeriod = null;
     _period = null;
     _previous = null;
     _serial = null;
@@ -98,6 +103,32 @@ class MusicSync {
     }
     if (lag == 0 || best < .30) return;
     final candidate = _normalizePeriod(lag * 50.0);
+    if (_stablePeriod == null && best >= .45) {
+      // Refine the coarse correlation lag using the actual attack timestamps.
+      final intervals = <double>[];
+      for (var i = 1; i < _hits.length; i++) {
+        final gap = (_hits[i] - _hits[i-1]).toDouble();
+        final beats = (gap / candidate).round();
+        if (beats >= 1 && beats <= 3 &&
+            (gap / beats - candidate).abs() < candidate * .15) {
+          intervals.add(gap / beats);
+        }
+      }
+      intervals.sort();
+      final refined = intervals.length >= 3
+          ? intervals[intervals.length ~/ 2] : candidate;
+      _votes.add(refined);
+      if (_votes.length > 12) _votes.removeAt(0);
+      if (_votes.length >= 6) {
+        final sorted = [..._votes]..sort();
+        final center = sorted[sorted.length ~/ 2];
+        final agreeing = sorted.where((v) =>
+            (v - center).abs() <= center * .045).toList();
+        if (agreeing.length >= 6 && agreeing.length >= _votes.length * .75) {
+          _stablePeriod = agreeing.reduce((a,b) => a+b) / agreeing.length;
+        }
+      }
+    }
     if (_period == null) {
       _period = candidate;
       _anchor = _lastTransient ?? now;
@@ -182,6 +213,7 @@ class MusicSync {
   // clock differences outside the small expected network delay window.
   Map<String, num>? packet(int now, int wall) => bpmAt(now) == null ? null : {
     'period': _period!, 'age': now - _anchor, 'sent': wall,
+    if (stableBpm != null) 'bpm': stableBpm!,
   };
 
   void receive(Object? data, int now, int wall) {
