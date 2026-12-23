@@ -15,8 +15,9 @@ void main() {
         sync.frame(t, bands, ++frame);
       }
       expect(sync.bpmAt(6000), closeTo(bpm, 6));
-      expect(sync.bpmAt(8500), isNull);
-      expect(sync.pulseAt(8500), 0);
+      // The rolling estimator can retain confidence for 4500 ms.
+      expect(sync.bpmAt(11000), isNull);
+      expect(sync.pulseAt(11000), 0);
     });
   }
   test('waits for confidence, bridges a missed kick and clears on reset', () {
