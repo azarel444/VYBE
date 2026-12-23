@@ -98,7 +98,7 @@ class MusicSync {
     }
     if (lag == 0 || best < .30) return;
     final candidate = _normalizePeriod(lag * 50.0);
-    if (_period == null || now >= _expires) {
+    if (_period == null) {
       _period = candidate;
       _anchor = _lastTransient ?? now;
     } else if ((candidate - _period!).abs() < _period! * .18) {
@@ -109,11 +109,17 @@ class MusicSync {
     _expires = now + 4500;
   }
 
-  // Resolve octave ambiguity consistently: prefer the 80–160 BPM
-  // metrical range for inferred tempos, not explicitly tagged tempos.
+  // Keep the established metrical octave, including genuine slow and
+  // fast tracks. A later half/double-time candidate is not a tempo change.
   double _normalizePeriod(double period) {
-    while (period > 750) { period /= 2; }
-    while (period < 375) { period *= 2; }
+    final current = _period;
+    if (current == null) return period;
+    for (final factor in [0.5, 2.0]) {
+      final alternative = period * factor;
+      if ((alternative - current).abs() < current * .12) {
+        return alternative;
+      }
+    }
     return period;
   }
 
