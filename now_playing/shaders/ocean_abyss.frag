@@ -93,10 +93,10 @@ vec3 fiberLayer(Hit hit,float layer,float time){
   float rate=2.+floor(seed2*3.);
   float chase=.50+.50*sin(2.*PI*(s*.37-time*rate+seed));
   float bright=.62+1.12*chase*chase;
-  float patch=.50+.50*sin(x*.79+layer*1.6+s*.16);
+  float fiberPatch=.50+.50*sin(x*.79+layer*1.6+s*.16);
   float cluster=.38+.62*noise(vec2(x*.83,layer*1.7));
   float attenuation=exp(-max(0.,dist-3.)*.045)*exp(-layer*.17);
-  float energy=enabled*(.36+.79*seed)*(.67+.59*patch)*attenuation*cluster;
+  float energy=enabled*(.36+.79*seed)*(.67+.59*fiberPatch)*attenuation*cluster;
   vec3 tint=amber(.22+.72*seed2);
   vec3 col=(tint*(filament*3.05+glow*.74+aura*.11)+core(seed2)*gauss(dx,w*.38)*1.9)
              *strength*energy*bright;

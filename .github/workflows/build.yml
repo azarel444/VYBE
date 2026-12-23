@@ -28,12 +28,24 @@ jobs:
         with:
           path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
           key: background-hq-v1-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_background_loop.py', 'now_playing/tools/render_extended_background_loop.py', 'now_playing/tools/render_golden_hour_loop.py', 'now_playing/tools/background_video_encoding.py', 'now_playing/assets/backgrounds/club_stage_plate.webp') }}
+      # Reuse the verified Golden Cascade clips from #1089 only for the
+      # byte-exact identifier-only compiler fix. Future visual edits cannot
+      # restore these old renders.
+      - name: Check identical Golden Cascade render inputs
+        id: cascade-cache
+        if: ${{ matrix.scene == 'ocean_abyss' }}
+        run: |
+          fingerprint="$(sha256sum shaders/ocean_abyss.frag tools/render_approved_scene.py tools/approved_scene_post/*.frag tools/background_video_encoding.py | sha256sum | cut -d' ' -f1)"
+          if [ "$fingerprint" = "a7bd2d355db67cbacdd83ccddd50dcd56a15fc4d7491744a380af49a1c5e496f" ]; then
+            echo "restore=background-approved-v1-ocean_abyss-${ORIENTATION}-2d529145e5bbb5ab1cc79ec570aaf13469468e52fa74e4afd960d098eb9e1c78" >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore approved 3D scene render
         if: ${{ contains(fromJSON('["lightstorm","ocean_abyss","electric_storm"]'), matrix.scene) }}
         uses: actions/cache@v5
         with:
           path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
           key: background-approved-v1-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_approved_scene.py', 'now_playing/tools/approved_scene_post/*.frag', 'now_playing/tools/background_video_encoding.py') }}
+          restore-keys: ${{ steps.cascade-cache.outputs.restore }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
