@@ -1496,6 +1496,8 @@ class NowPlayingModel extends ChangeNotifier {
   double? _heldBpm;
   final _tempoVotes = <double>[];
   int _nextTempoVote = 0;
+  final _tempoVotes = <double>[];
+  int _nextTempoVote = 0;
   double? get musicBpm => active && playing
       ? _heldBpm : null;
   double get musicPulse => active && playing
@@ -1508,6 +1510,8 @@ class NowPlayingModel extends ChangeNotifier {
     _localMusic.reset();
     _phoneMusic.reset();
     _heldBpm = null;
+    _tempoVotes.clear();
+    _nextTempoVote = 0;
     _tempoVotes.clear();
     _nextTempoVote = 0;
   }
