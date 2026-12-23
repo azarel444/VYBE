@@ -2807,7 +2807,7 @@ class VybeLink extends ChangeNotifier {
     final videoPlaying = hasEmbed ? _embedPlaying : model.playing;
     final videoPosition = hasEmbed ? _embedPosition : model.positionMs;
     final genreStatus = manualGenre ? 'Manual phone selection' : model.genreLinkStatus;
-    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying|$genreValue|$manualGenre|$genreStatus|$genreFamilyKey|$_genreAllAssociated|$_genreRotate|$_genreRotationSeconds';
+    final state = '${model.active}|${model.playing}|$videoId|$videoPlaying|$genreValue|$manualGenre|$genreStatus|$genreFamilyKey|$_genreAllAssociated|$_genreRotate|$_genreRotationSeconds|${model.musicBpm != null}';
     if (changed || state != _lastMetadataState ||
         now - _lastMetadataSentAt >= 2000) {
       final payload = jsonEncode({
@@ -2818,6 +2818,7 @@ class VybeLink extends ChangeNotifier {
         'genreRotate': _genreRotate, 'genreRotationSeconds': _genreRotationSeconds,
         'playing': model.playing, 'active': model.active,
         'duration': model.durationMs, 'position': model.positionMs,
+        'musicTiming': model.musicTiming,
         'videoId': videoId, 'videoPlaying': videoPlaying,
         'videoPosition': videoPosition,
       });
@@ -3295,6 +3296,7 @@ class VybeLink extends ChangeNotifier {
         }
         _remoteWasPlaying = remotePlaying;
         _model?.applyLinkMetadata(
+          remoteTiming: data['musicTiming'],
           titleValue: data['title'] is String ? data['title'] : '',
           artistValue: data['artist'] is String ? data['artist'] : '',
           albumValue: data['album'] is String ? data['album'] : '',

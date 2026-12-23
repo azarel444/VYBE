@@ -63,6 +63,10 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
     super.initState();
     s.addListener(_refresh);
     _genreStatusClock = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && s.musicSyncMode != 0) {
+        setState(() {});
+        return;
+      }
       if (mounted && _usingFanart && s.genreFanartSelection == 0 &&
           (widget.model?.genreLookupStatus.contains('Auto retry') ?? false)) setState(() {});
     });
@@ -382,7 +386,7 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
             ? 'Off' : s.cinematicAnimationSpeed.toStringAsFixed(1) + 'x',
         (v) => s.cinematicAnimationSpeed = v),
       // Shader scenes retain their independent animation clock and speed.
-      _compactSlider('Animated speed', s.templateBackgroundMotion, 0, 1,
+      _compactSlider(s.musicSyncMode == 0 ? 'Animated speed' : 'Base speed', s.templateBackgroundMotion, 0, 1,
         s.templateBackgroundMotion == 0
             ? 'Off' : (s.templateBackgroundMotion * 100).round().toString() + '%',
         (v) => s.templateBackgroundMotion = v),
@@ -462,6 +466,15 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                   ],
                   if (_backgroundChoice == 2 || (_usingFanart && s.fanartFallbackSource == 1))
                     _animatedSceneDropdown(),
+                  _optionRow('Music Sync', const ['Manual', 'BPM Sync', 'Beat Sync'],
+                    s.musicSyncMode, (i) => s.update(() => s.musicSyncMode = i)),
+                  if (s.musicSyncMode != 0)
+                    Text(s.templateBackgroundMotion == 0 ? 'Base speed is zero'
+                        : widget.model?.playing != true ? 'Waiting for playback'
+                        : widget.model?.musicBpm == null
+                            ? 'Using base speed until a steady beat is detected'
+                            : '${widget.model?.musicBpm?.round()} BPM  •  ${s.musicSyncMode == 2 ? "Speed and accents" : "Speed only"}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12)),
                   _optionRow('Animation colors', const ['Default', 'Use album colors'],
                     s.animationUseAlbumColors ? 1 : 0,
                     (i) => s.update(() => s.animationUseAlbumColors = i == 1)),

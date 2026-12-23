@@ -367,6 +367,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     }
   }
   double _time = 0;
+  final _musicRate = ValueNotifier<double>(1);
+  final _beatLight = ValueNotifier<double>(0);
+  double _nextMusicUpdate = 0;
   double _artistLogoPhase = 0; // integrated, continuous when speed changes
   final _artworkMotionPhase = ValueNotifier<double>(0);
   double _slowAcc = 0;
@@ -496,6 +499,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           'fanartOverride': settings.fanartOverride,
           'fallback': settings.fanartFallbackSource,
           'motion': settings.templateBackgroundMotion,
+      'musicSyncMode': settings.musicSyncMode,
+      'musicBpm': model.musicBpm,
+      'musicRate': _musicRate.value,
           'quality': settings.fxPerformanceMode,
           'tier': _fxTier,
           'sceneRenderScale': _sceneRenderScale,
@@ -656,6 +662,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     settings.removeListener(_onSettings);
     RiotSpacingStore.instance.removeListener(_onRiotSpacingChanged);
     _ticker.dispose();
+    _musicRate.dispose();
+    _beatLight.dispose();
     _hideTimer?.cancel();
     _brightnessChannel.invokeMethod<void>('setNight', false).catchError((Object _) {});
     _clockTimer?.cancel();
@@ -1002,6 +1010,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // Recompute wrap/marquee measurements so no old widths are reused.
     _artistWidthCache.clear();
     final wantsRealAudio = settings.visualizer ||
+        (settings.musicSyncMode != 0 && !model.isLinkReceiver) ||
         (settings.extraFx['Bass Shockwave'] ?? false);
     if (model.visualizerEnabled != wantsRealAudio) {
       model.setVisualizer(wantsRealAudio);
@@ -1120,6 +1129,22 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     _last = elapsed;
     dt = dt.clamp(0.0, 0.1).toDouble();
     _time += dt;
+    final sync = settings.musicSyncMode;
+    if (sync == 0 || !model.playing) {
+      _musicRate.value = 1;
+    } else if (_time >= _nextMusicUpdate) {
+      // Avoid continuously issuing playback commands to native video decoders.
+      _nextMusicUpdate = _time + .32;
+      final bpm = model.musicBpm;
+      final target = ((bpm ?? 120) / 120).clamp(.5, 1.5).toDouble();
+      final delta = target - _musicRate.value;
+      if (delta.abs() > .02 || (bpm == null && delta != 0)) {
+        _musicRate.value = delta.abs() < .065
+            ? target : _musicRate.value + delta * .48;
+      }
+    }
+    _beatLight.value = sync == 2 && settings.templateBackgroundMotion > 0
+        ? (model.musicPulse * 24).round() / 24 : 0;
     if (_standby) {
       final speed = settings.cinematicAnimationSpeed;
       if (speed > 0) _artworkMotionPhase.value += dt * speed.clamp(0.0, 3.0).toDouble();
@@ -2218,7 +2243,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// preserve Neon Club's ID (19) instead of shifting all saved choices.
   // Shared real-FFT kick impulse. When audio capture is unavailable,
   // Beat Pulse is still rather than synthesizing a phantom drum.
-  double _sampleKick() => _kickPulse;
+  double _sampleKick() => settings.musicSyncMode == 0 ? _kickPulse
+      : settings.musicSyncMode == 2 && settings.templateBackgroundMotion > 0
+          ? model.musicPulse : 0.0;
   double get _kickPulse => model.playing && model.realActive
       ? ripples.pulseAt(_time) : 0.0;
 
@@ -2236,7 +2263,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     return _fxTier == 0 ? .38 : _fxTier == 1 ? .60 : 1.0;
   }
 
-  Widget _premiumAnimatedBackground(double motion) {
+  Widget _premiumAnimatedBackground(double motion) =>
+      ValueListenableBuilder<double>(
+        valueListenable: _musicRate,
+        builder: (_, rate, child) => _buildPremiumScene(
+            motion * (settings.musicSyncMode == 0 ? 1.0 : rate)),
+      );
+
+  Widget _buildPremiumScene(double motion) {
+    final syncedPause = settings.musicSyncMode != 0 && !model.playing;
     const sceneAssets = <String>[
       'shaders/golden_hour.frag',
       'shaders/neon_ribbons.frag',
@@ -2294,7 +2329,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       time: _time,
       motion: motion,
       palette: settings.animationUseAlbumColors ? albumPalette : scenePalettes[sceneIndex],
-      bass: _kickPulse,
+      bass: _sampleKick(),
       // Read real kick transients at each GPU repaint, not smoothed or
       // simulated visualizer bass at the last widget rebuild.
       bassSample: _sampleKick,
@@ -2302,25 +2337,32 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       adaptive: _autoQualityRequested,
       renderStats: _premiumSceneStats,
       frameIntervalMs: (_headUnitControls || settings.headUnitDevice) && _sceneRenderScale < .99 ? 42 : 34,
-      paused: _diagnosticThemes || _sceneCovered || (!_appResumed && !widget.driveHost),
+      paused: syncedPause || _diagnosticThemes || _sceneCovered || (!_appResumed && !widget.driveHost),
       lightOrigin: sceneIndex == 0 ? _goldenHourLightOrigin() : null,
       shaderAsset: sceneAssets[sceneIndex],
       onVideoFallback: canUseVideo && watch ? (reason) => _useSceneVideo(scene, reason) : null,
     );
+    Widget accented(Widget child) => CustomPaint(
+      foregroundPainter: settings.musicSyncMode == 2 && motion > 0
+          ? _MusicAccent(_beatLight, scene,
+              (settings.animationUseAlbumColors ? albumPalette : scenePalettes[sceneIndex]).a)
+          : null,
+      child: RepaintBoundary(child: child),
+    );
     if (preferVideo) {
-      return RepaintBoundary(child: GoldenHourVideo(
+      return accented(GoldenHourVideo(
         key: ValueKey(clip),
         asset: clip,
         portrait: portrait,
         originalPalette: scenePalettes[sceneIndex],
         albumPalette: settings.animationUseAlbumColors ? albumPalette : null,
         motion: motion,
-        paused: _diagnosticThemes || _sceneCovered || !_appResumed,
+        paused: syncedPause || _diagnosticThemes || _sceneCovered || !_appResumed,
         renderStats: _premiumSceneStats,
         fallback: () => live(watch: false),
       ));
     }
-    return RepaintBoundary(child: live());
+    return accented(live());
   }
 
   /// Only one cached photo and a simple transform while nothing is playing.
@@ -8702,4 +8744,60 @@ class _VybeLowerEdgeClipper extends CustomClipper<Rect> {
       Rect.fromLTWH(0, size.height * .70, size.width, size.height * .30);
   @override
   bool shouldReclip(covariant _VybeLowerEdgeClipper oldClipper) => false;
+}
+
+/// Keep the decoder texture isolated while lighting the background on beats.
+class _MusicAccent extends CustomPainter {
+  final ValueNotifier<double> light;
+  final String scene;
+  final Color color;
+  _MusicAccent(this.light, this.scene, this.color) : super(repaint: light);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = light.value;
+    if (p <= 0 || size.isEmpty) return;
+    final w = size.width, h = size.height;
+    final paint = Paint();
+    void glow(double x, double y, double radius, double strength) {
+      final center = Offset(w * x, h * y);
+      final r = size.longestSide * radius;
+      paint.shader = ui.Gradient.radial(center, r,
+          [color.withOpacity(strength * p), color.withOpacity(0)]);
+      canvas.drawCircle(center, r, paint);
+    }
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    switch (scene) {
+      case 'club_stage':
+      case 'neon_club':
+      case 'lightstorm':
+        glow(.18, .18, .38, .30);
+        glow(.82, .18, .38, .30);
+        break;
+      case 'ember':
+        glow(.5, 1, .46, .18);
+        paint.shader = null;
+        paint.color = color.withOpacity(p * .8);
+        for (var i = 0; i < 22; i++) {
+          canvas.drawCircle(Offset(w * ((i * 37 % 101) / 101),
+              h * (1 - (1 - p) * (.09 + i % 7 * .042))), 1 + p, paint);
+        }
+        break;
+      case 'electric_storm':
+        glow(.54, .12, .52, .33);
+        break;
+      case 'aurora':
+        glow(.35, .34, .55, .17);
+        glow(.72, .24, .32, .12);
+        break;
+      default:
+        glow(.5, .5, .49, .20);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_MusicAccent old) =>
+      old.color != color || old.scene != scene || old.light != light;
 }

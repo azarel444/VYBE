@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'lyrics.dart';
+import 'music_sync.dart';
 import 'net.dart';
 import 'media_cache.dart';
 import 'local_artwork.dart';
@@ -1484,10 +1485,33 @@ class NowPlayingModel extends ChangeNotifier {
     if (visualizerEnabled) startVisualizer();
   }
 
+  final _musicClock = Stopwatch()..start();
+  final _localMusic = MusicSync();
+  final _phoneMusic = MusicSync();
+
+  MusicSync get _music => isLinkReceiver &&
+          _phoneMusic.bpmAt(_musicClock.elapsedMilliseconds) != null
+      ? _phoneMusic : _localMusic;
+  double? get musicBpm => active && playing
+      ? _music.bpmAt(_musicClock.elapsedMilliseconds) : null;
+  double get musicPulse => active && playing
+      ? _music.pulseAt(_musicClock.elapsedMilliseconds) : 0.0;
+  Map<String, num>? get musicTiming => active && playing && !isLinkReceiver
+      ? _localMusic.packet(_musicClock.elapsedMilliseconds,
+          DateTime.now().millisecondsSinceEpoch) : null;
+
+  void _resetMusic() {
+    _localMusic.reset();
+    _phoneMusic.reset();
+  }
+
   void _onFft(dynamic e) {
     if (e is! Uint8List) return;
     fft = e;
     fftFrame++;
+    if (active && playing) {
+      _localMusic.frame(_musicClock.elapsedMilliseconds, e, fftFrame);
+    }
     var sum = 0;
     for (final b in e) {
       sum += b;
@@ -1532,7 +1556,10 @@ class NowPlayingModel extends ChangeNotifier {
     _linkDisconnectTimer?.cancel();
     _linkDisconnectTimer = null;
     if (on) {
-      if (!_linkReceiverActive) _resetGenreLookup();
+      if (!_linkReceiverActive) {
+        _resetGenreLookup();
+        _resetMusic();
+      }
       _linkReceiverActive = true;
       _linkInactiveTimer?.cancel();
       _linkInactiveTimer = null;
@@ -1547,6 +1574,7 @@ class NowPlayingModel extends ChangeNotifier {
       _linkDisconnectTimer = null;
       if (!_linkReceiverActive) return;
       _linkReceiverActive = false;
+      _resetMusic();
       resetLinkPrefetch();
       _linkInactiveTimer?.cancel();
       _linkInactiveTimer = null;
@@ -1572,6 +1600,7 @@ class NowPlayingModel extends ChangeNotifier {
       int? remoteGenreRotationSeconds,
       String remoteGenreStatus = '', bool remoteGenreManual = false, Uint8List? artwork,
       String remoteVideoId = '', bool remoteVideoPlaying = false,
+      Object? remoteTiming,
       int remoteVideoPosition = 0}) {
     if (!_linkReceiverActive) return;
 
@@ -1629,6 +1658,11 @@ class NowPlayingModel extends ChangeNotifier {
     _linkVideoPositionMs = remoteVideoPosition < 0 ? 0 : remoteVideoPosition;
     _linkVideoStamp = DateTime.now();
     active = isActive; playing = isPlaying;
+    if (changed || !active || !playing) _resetMusic();
+    if (active && playing) {
+      _phoneMusic.receive(remoteTiming, _musicClock.elapsedMilliseconds,
+          DateTime.now().millisecondsSinceEpoch);
+    }
     durationMs = duration; _posMs = position; _stamp = DateTime.now();
     _trackKey = key; _albumKey = '${artist.toLowerCase()}|${album.toLowerCase()}';
     if (changed) {
@@ -1757,6 +1791,7 @@ class NowPlayingModel extends ChangeNotifier {
     _idleTimer = null;
     active = true;
 
+    final previousMusicPosition = positionMs;
     playing = m['playing'] == true;
     // Snapshot the music-side album cover before YouTube Music switches its
     // MediaSession to an artistless Video version of the very same track.
@@ -1834,6 +1869,8 @@ class NowPlayingModel extends ChangeNotifier {
     // left out of the key: it must not count as a track change.
     final key = '$title|$artist|$album';
     final changed = key != _trackKey;
+    if (changed || !playing ||
+        (_posMs - previousMusicPosition).abs() > 1500) _resetMusic();
     final suppliedGenre = (m['genre'] as String?) ?? '';
     if (changed) {
       _resetGenreLookup();
@@ -2088,6 +2125,7 @@ class NowPlayingModel extends ChangeNotifier {
   }
 
   void _clearAll() {
+    _resetMusic();
     sourceTrackTitle = '';
     sourceTrackArtist = '';
     sourceVideoId = '';

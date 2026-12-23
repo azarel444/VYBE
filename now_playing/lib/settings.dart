@@ -225,6 +225,7 @@ class AppSettings extends ChangeNotifier {
   int clubBlendMode = 0; // 0 Normal, 1 Add, 2 Screen, 3 Lighten, 4 Overlay, 5 Soft light, 6 Difference, 7 Exclusion, 8 Color dodge, 9 Hard light
   int backgroundSource = 0; // 0 artwork, 1 palette, 2 club, 3 album + club, 4 laser tunnel, 5 album + tunnel
   bool animatedTemplateBackground = false; // alternative to blurred album art
+  int musicSyncMode = 0; // Manual, BPM Sync, Beat Sync
   double templateBackgroundMotion = 0.65; // animated scene playback speed (0 = still)
   bool bgEffects = true; // slow drift + beat pulse
   bool particles = false;
@@ -602,6 +603,7 @@ class AppSettings extends ChangeNotifier {
     'artworkMotionType': artworkMotionType,
     'clubBlendMode': clubBlendMode,
     'templateBackgroundMotion': templateBackgroundMotion,
+    'musicSyncMode': musicSyncMode,
     'bgOverlay': bgOverlay,
     'bgBlur': bgBlur,
     'bgContrast': bgContrast,
@@ -711,6 +713,7 @@ class AppSettings extends ChangeNotifier {
     clubBlendMode = integer('clubBlendMode', 0, 0, 9);
     templateBackgroundMotion =
         number('templateBackgroundMotion', 0.65, 0.0, 1.0);
+    musicSyncMode = integer('musicSyncMode', 0, 0, 2);
     bgOverlay = number('bgOverlay', 0.30, 0.0, 1.0);
     bgBlur = number('bgBlur', 6.0, 0.0, 18.0);
     bgContrast = number('bgContrast', 1.4, 1.0, 2.0);
@@ -1036,6 +1039,7 @@ class AppSettings extends ChangeNotifier {
     clubBlendMode = (p.getInt('clubBlendMode') ?? 0).clamp(0, 9).toInt();
     backgroundSource = (p.getInt('backgroundSource') ?? (animatedTemplateBackground ? 1 : 0)).clamp(0, 6).toInt();
     templateBackgroundMotion = (p.getDouble('templateBackgroundMotion') ?? 0.65).clamp(0.0, 1.0).toDouble();
+    musicSyncMode = _int(p, 'musicSyncMode', 0, 0, 2);
     bgEffects = p.getBool('bgEffects') ?? true;
     particles = p.getBool('particles') ?? false;
     fxNebula = p.getBool('fxNebula') ?? false;
@@ -1248,6 +1252,7 @@ class AppSettings extends ChangeNotifier {
     await p.setInt('backgroundSource', backgroundSource);
     await p.setInt('clubBlendMode', clubBlendMode);
     await p.setDouble('templateBackgroundMotion', templateBackgroundMotion);
+    await p.setInt('musicSyncMode', musicSyncMode);
     await p.setBool('bgEffects', bgEffects);
     await p.setBool('particles', particles);
     await p.setBool('fxNebula', fxNebula);
