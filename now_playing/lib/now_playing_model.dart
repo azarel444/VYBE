@@ -1494,6 +1494,8 @@ class NowPlayingModel extends ChangeNotifier {
       ? _phoneMusic : _localMusic;
   final _trackTempos = <String, double>{};
   double? _heldBpm;
+  final _tempoVotes = <double>[];
+  int _nextTempoVote = 0;
   double? get musicBpm => active && playing
       ? _heldBpm : null;
   double get musicPulse => active && playing
@@ -1506,6 +1508,8 @@ class NowPlayingModel extends ChangeNotifier {
     _localMusic.reset();
     _phoneMusic.reset();
     _heldBpm = null;
+    _tempoVotes.clear();
+    _nextTempoVote = 0;
   }
 
   void _onFft(dynamic e) {
@@ -1515,11 +1519,25 @@ class NowPlayingModel extends ChangeNotifier {
     if (active && playing) {
       _localMusic.frame(_musicClock.elapsedMilliseconds, e, fftFrame);
       final detected = _localMusic.bpmAt(_musicClock.elapsedMilliseconds);
-      if (detected != null && !isLinkReceiver && _heldBpm == null) {
-        _heldBpm = detected;
+      final now = _musicClock.elapsedMilliseconds;
+      if (detected != null && !isLinkReceiver && _heldBpm == null &&
+          now >= _nextTempoVote) {
+        _nextTempoVote = now + 750;
+        var candidate = detected;
+        while (candidate < 80) { candidate *= 2; }
+        while (candidate > 160) { candidate /= 2; }
+        _tempoVotes.add(candidate);
+        if (_tempoVotes.length > 12) _tempoVotes.removeAt(0);
+        final sorted = [..._tempoVotes]..sort();
+        final median = sorted[sorted.length ~/ 2];
+        final agreeing = sorted.where((v) => (v - median).abs() <= median * .035).toList();
+        if (sorted.length >= 8 && agreeing.length >= 7 &&
+            agreeing.length / sorted.length >= .75) {
+          _heldBpm = agreeing[agreeing.length ~/ 2].roundToDouble();
         if (_trackKey.isNotEmpty) {
-          _trackTempos[_trackKey] = detected;
+          _trackTempos[_trackKey] = _heldBpm!;
           if (_trackTempos.length > 500) _trackTempos.remove(_trackTempos.keys.first);
+          }
         }
       }
     }
