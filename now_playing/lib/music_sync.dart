@@ -8,6 +8,8 @@ class MusicSync {
   int? _serial;
   int? _lastTransient;
   final _fluxHistory = <double>[];
+  final _rhythm = <int, double>{};
+  int _nextEstimate = 0;
   double _lastFlux = 0;
   int _lastFrameTime = 0;
   int _lastAttack = -10000;
@@ -23,6 +25,8 @@ class MusicSync {
     _serial = null;
     _lastTransient = null;
     _fluxHistory.clear();
+    _rhythm.clear();
+    _nextEstimate = 0;
     _lastFlux = 0;
     _lastFrameTime = 0;
     _lastAttack = -10000;
@@ -62,6 +66,47 @@ class MusicSync {
     if (_fluxHistory.length > 48) _fluxHistory.removeAt(0);
     _lastFlux = value;
     _lastFrameTime = now;
+    final bin = now ~/ 50;
+    _rhythm[bin] = math.max(_rhythm[bin] ?? 0.0, value);
+    _rhythm.removeWhere((k, v) => k < bin - 160);
+    if (now >= _nextEstimate) {
+      _nextEstimate = now + 500;
+      _estimate(bin, now);
+    }
+  }
+
+  void _estimate(int bin, int now) {
+    if (_rhythm.length < 35) return;
+    final first = _rhythm.keys.first;
+    if (bin - first < 45) return;
+    double best = 0;
+    int lag = 0;
+    for (var k = 6; k <= 21; k++) {
+      double xy = 0, xx = 0, yy = 0;
+      for (var i = first + k; i <= bin; i++) {
+        final a = _rhythm[i] ?? 0;
+        final b = _rhythm[i-k] ?? 0;
+        xy += a * b;
+        xx += a * a;
+        yy += b * b;
+      }
+      final score = xx * yy > 0 ? xy / math.sqrt(xx * yy) : 0.0;
+      if (score > best + .035) {
+        best = score;
+        lag = k;
+      }
+    }
+    if (lag == 0 || best < .30) return;
+    final candidate = lag * 50.0;
+    if (_period == null || now >= _expires) {
+      _period = candidate;
+      _anchor = _lastTransient ?? now;
+    } else if ((candidate - _period!).abs() < _period! * .18) {
+      _period = _period! * .7 + candidate * .3;
+    } else {
+      return;
+    }
+    _expires = now + 4500;
   }
 
   double? bpmAt(int now) =>
