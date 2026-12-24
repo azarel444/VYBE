@@ -343,7 +343,7 @@ jobs:
       - run: flutter pub get
 
       - name: Verify profile migration, genre catalog and artwork rotation
-        run: flutter test test/appearance_profiles_test.dart test/genre_fanart_test.dart test/vybe_direct_recovery_test.dart test/fanart_metadata_cache_test.dart test/music_sync_test.dart
+        run: flutter test test/appearance_profiles_test.dart test/genre_fanart_test.dart test/vybe_direct_recovery_test.dart test/fanart_metadata_cache_test.dart test/music_sync_test.dart test/ambient_sync_recovery_test.dart
 
       # A permanent certificate plus a monotonically increasing Android
       # versionCode permits normal update installs without deleting app data.

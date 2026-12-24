@@ -72,10 +72,16 @@ class AmbientLights(private val activity: Activity) {
     private var inFlight: IntArray? = null
     private var lastColorPacket: ByteArray? = null
     private var lastColorResult = "No color write yet"
-    private var lastAttempt = -20000L
+    // A saved connection is an intent, not the lifetime of one GATT client.
+    // All retry and callback state is confined to the main handler.
+    private var desiredColor: IntArray? = null
     private var closed = false
     private var reconnectPending = false
     private var connectGeneration = 0
+    private var retryAttempt = 0
+    private var nextRetryAt = 0L
+    private var lastFailure = ""
+    private val retryDelays = longArrayOf(1200L, 2500L, 5000L, 8000L, 12000L)
 
     private fun permissions(): Array<String> = if (Build.VERSION.SDK_INT >= 31)
         arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
@@ -89,6 +95,8 @@ class AmbientLights(private val activity: Activity) {
     private fun status(includeColorDiagnostics: Boolean = false): Map<String, Any> = mapOf(
         "state" to state, "detail" to detail, "ready" to ready,
         "scanning" to (scan != null), "address" to address, "mtu" to mtu,
+        "reconnecting" to reconnectPending,
+        "retryInMs" to (if (reconnectPending) (nextRetryAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L) else 0L),
         "devices" to devices.values.toList(), "productId" to productId, "bleVersion" to bleVersion,
         "controllerFamily" to family(productId), "actualSections" to actualSections, "ledsPerSection" to ledsPerSection,
         "discoveryReport" to (if (!includeColorDiagnostics) discoveryReport else
@@ -147,6 +155,18 @@ class AmbientLights(private val activity: Activity) {
                     } else connect(a, p, true)
                     result.success(status())
                 }
+                // Silent and idempotent: the Flutter heartbeat restores saved
+                // zones even while playback is paused or no palette is known.
+                "ensureConnection" -> {
+                    val a = call.argument<String>("address") ?: ""
+                    val p = call.argument<String>("protocol") ?: "symphony"
+                    if (permitted()) connect(a, p, false)
+                    else if (a.isNotEmpty()) {
+                        state = "Bluetooth permission required"
+                        detail = "Use Connect saved to grant permission."
+                    }
+                    result.success(status())
+                }
                 "color" -> {
                     val a = call.argument<String>("address") ?: ""
                     val p = call.argument<String>("protocol") ?: "symphony"
@@ -179,6 +199,9 @@ class AmbientLights(private val activity: Activity) {
                             // Compare with the in-flight command first. If A
                             // is acknowledged, B is in flight and A is requested
                             // again, A must remain queued as the newest target.
+                            // Retain the latest requested output across the
+                            // loss of a GATT client, even if it was acknowledged.
+                            desiredColor = rgb
                             val effective = inFlight ?: lastSent
                             if (manual) lastSent = null
                             pending = if (!manual && effective?.contentEquals(rgb) == true) null else rgb
@@ -201,7 +224,12 @@ class AmbientLights(private val activity: Activity) {
         scan = null
         try { if (cb != null) scanner?.stopScan(cb) } catch (_: Exception) {}
         scanner = null
-        if (state == "Scanning") state = "Scan complete"
+        if (state == "Scanning") state = when {
+            ready -> "Connected"
+            reconnectPending -> "Reconnecting"
+            gatt != null -> "Connecting"
+            else -> "Scan complete"
+        }
     }
 
     private fun startScan() {
@@ -262,10 +290,13 @@ class AmbientLights(private val activity: Activity) {
         main.postDelayed({ if (scan === cb) stopScan() }, 10000)
     }
 
-    private fun disconnect() {
+    // Release only the transport. Delayed callbacks from a closed client
+    // must never affect its replacement. Keep the saved address and last
+    // desired color until an explicit disconnect or controller change.
+    private fun releaseGatt() {
         connectGeneration++
         reconnectPending = false
-        stopScan()
+        nextRetryAt = 0L
         val old = gatt
         gatt = null
         writer = null
@@ -282,81 +313,129 @@ class AmbientLights(private val activity: Activity) {
         pending = null
         lastSent = null
         inFlight = null
-        address = ""
         mtu = 23
-        state = "Disconnected"
         try { old?.disconnect() } catch (_: Exception) {}
         try { old?.close() } catch (_: Exception) {}
+    }
+
+    private fun disconnect() {
+        address = ""
+        desiredColor = null
+        retryAttempt = 0
+        lastFailure = ""
+        releaseGatt()
+        stopScan()
+        state = "Disconnected"
+        detail = ""
     }
 
     private fun fail(connection: BluetoothGatt, message: String) {
         if (gatt !== connection) return
         lastColorResult = message
-        val oldAddress = address
-        val oldReply = stateReply
-        val oldSections = actualSections
-        val oldLeds = ledsPerSection
-        disconnect()
-        address = oldAddress
-        stateReply = oldReply
-        actualSections = oldSections
-        ledsPerSection = oldLeds
+        retryAfterFailure(message)
+    }
+
+    private fun retryAfterFailure(message: String) {
+        val failedPhase = state
+        releaseGatt()
+        lastFailure = "$message during $failedPhase"
+        // Preserve the latest requested target, never just an older in-flight
+        // fade step. A fresh client must resend it after service negotiation.
+        pending = desiredColor
         state = message
-        detail = "Connection released. Connect saved to retry."
-        discoveryReport += "\nResult: " + message
+        if (closed || address.isEmpty()) return
+        val delay = retryDelays[retryAttempt.coerceAtMost(retryDelays.lastIndex)]
+        retryAttempt = (retryAttempt + 1).coerceAtMost(retryDelays.size)
+        detail = "Automatic reconnect in ${(delay + 999) / 1000}s."
+        discoveryReport = (discoveryReport + "\nRecovery: $lastFailure; reconnect in ${delay}ms").takeLast(12000)
+        scheduleAttempt(delay)
+    }
+
+    private fun scheduleAttempt(delayMs: Long) {
+        if (closed || address.isEmpty() || gatt != null || reconnectPending) return
+        val generation = connectGeneration
+        reconnectPending = true
+        nextRetryAt = SystemClock.elapsedRealtime() + delayMs
+        main.postDelayed({
+            if (closed || generation != connectGeneration || address.isEmpty()) return@postDelayed
+            reconnectPending = false
+            nextRetryAt = 0L
+            // Never cancel a user's discovery scan just to reconnect a saved
+            // device. Resume promptly once the scan ends.
+            if (scan != null) {
+                scheduleAttempt(750L)
+                return@postDelayed
+            }
+            beginConnection()
+        }, delayMs)
     }
 
     private fun connect(a: String, p: String, explicit: Boolean) {
         if (closed || !BluetoothAdapter.checkBluetoothAddress(a) || p !in listOf("symphony", "segment", "palette")) return
-        if (!permitted()) return
-        if (gatt != null && address == a && protocol == p &&
-            (ready || !explicit)) return
-        if (!explicit && (reconnectPending || scan != null)) return
-        val now = SystemClock.elapsedRealtime()
-        if (!explicit && now - lastAttempt < 12000) return
-        lastAttempt = now
-        disconnect()
-        val ad = adapter
-        if (ad == null || !ad.isEnabled) { state = "Bluetooth unavailable or off"; return }
-        address = a
-        protocol = p
+        if (!permitted() || (!explicit && scan != null)) return
+        val sameTarget = address == a && protocol == p
+        if (sameTarget && gatt != null) return
+        if (sameTarget && reconnectPending && !explicit) return
+
+        if (!sameTarget) {
+            disconnect()
+            address = a
+            protocol = p
+        } else if (explicit) {
+            // Connect saved accelerates a waiting retry; it must not abort
+            // an in-progress discovery or discard queued lighting output.
+            releaseGatt()
+            stopScan()
+            retryAttempt = 0
+        }
+        pending = desiredColor
+        state = "Connecting"
+        detail = ""
+        // Some vendor Bluetooth stacks need a short settle interval even
+        // on recent Android releases before reopening a closed GATT client.
+        scheduleAttempt(if (Build.VERSION.SDK_INT <= 29) 600L else 350L)
+    }
+
+    private fun beginConnection() {
+        if (closed || address.isEmpty()) return
+        val a = address
+        val p = protocol
+        if (!permitted()) {
+            retryAfterFailure("Bluetooth permission required")
+            return
+        }
+        val ad = runCatching { adapter?.takeIf { it.isEnabled } }.getOrNull()
+        if (ad == null) {
+            retryAfterFailure("Bluetooth unavailable or off")
+            return
+        }
         seq = 0
         val identity = devices[a]
         productId = identity?.get("productId") as? Int ?: -1
         bleVersion = identity?.get("bleVersion") as? Int ?: -1
         identitySource = identity?.get("identitySource")?.toString() ?: "Unknown"
         state = "Connecting"
-        detail = ""
+        detail = if (lastFailure.isNotEmpty()) "Reconnecting to saved controller" else ""
         discoveryReport = "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\nAndroid SDK: " + Build.VERSION.SDK_INT + "\nController: " + a + "\nProtocol: " + p + "\nConnecting with TRANSPORT_LE"
         discoveryReport += "\nAdvertised identity: $productId, BLE $bleVersion, $identitySource; ${identity?.get("advertisement") ?: "not captured"}"
+        if (lastFailure.isNotEmpty()) discoveryReport += "\nPrevious connection failure: $lastFailure"
         if (fallbackReport.isNotEmpty() && skipStateQueryFor == a) discoveryReport += "\nPrevious optional handshake: " + fallbackReport
-        val generation = connectGeneration
-        reconnectPending = true
-        // Older vendor Bluetooth stacks need time to release a closed GATT
-        // client before a fresh connection. Manual retry bypasses backoff.
-        main.postDelayed({
-            if (closed || generation != connectGeneration) return@postDelayed
-            reconnectPending = false
-            try {
-                val dev = ad.getRemoteDevice(a)
-                gatt = if (Build.VERSION.SDK_INT >= 23)
-                    dev.connectGatt(activity.applicationContext, false, callback, BluetoothDevice.TRANSPORT_LE)
-                else dev.connectGatt(activity.applicationContext, false, callback)
-                val connection = gatt
-                if (connection == null) {
-                    state = "Connection could not start — retry"
-                    pending = null
-                } else main.postDelayed({
-                    if (gatt === connection && !ready)
-                        fail(connection, "Connection timed out")
-                }, 15000)
-            } catch (e: Exception) {
-                state = "Connection failed — retry"
-                detail = e.javaClass.simpleName + ": " + (e.message ?: "")
-                pending = null
-                discoveryReport += "\n" + detail
-            }
-        }, if (Build.VERSION.SDK_INT <= 29) 600L else 0L)
+        pending = desiredColor
+        try {
+            val dev = ad.getRemoteDevice(a)
+            gatt = if (Build.VERSION.SDK_INT >= 23)
+                dev.connectGatt(activity.applicationContext, false, callback, BluetoothDevice.TRANSPORT_LE)
+            else dev.connectGatt(activity.applicationContext, false, callback)
+            val connection = gatt
+            if (connection == null) {
+                retryAfterFailure("Connection could not start")
+            } else main.postDelayed({
+                if (gatt === connection && !ready)
+                    fail(connection, "Connection timed out")
+            }, 15000L)
+        } catch (e: Exception) {
+            retryAfterFailure("Connection failed: " + e.javaClass.simpleName + ": " + (e.message ?: ""))
+        }
     }
 
     private val callback = object : BluetoothGattCallback() {
@@ -369,15 +448,15 @@ class AmbientLights(private val activity: Activity) {
                 }
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     state = "Discovering services"
-                    // Some older vendor BLE stacks report CONNECTED before
-                    // their GATT database is ready. Leave modern Android alone.
-                    if (Build.VERSION.SDK_INT <= 29) {
-                        discoveryReport += "\nLegacy Android: wait 800 ms before discovery"
-                        main.postDelayed({
-                            if (gatt === g && !ready && !g.discoverServices())
-                                fail(g, "Service discovery could not start")
-                        }, 800L)
-                    } else if (!g.discoverServices()) fail(g, "Service discovery could not start")
+                    // Head-unit vendor BLE stacks may report CONNECTED before
+                    // their GATT database is ready, including on Android 13.
+                    val settle = if (Build.VERSION.SDK_INT <= 29) 800L else 350L
+                    discoveryReport += "\nWait ${settle}ms before service discovery"
+                    main.postDelayed({
+                        if (gatt === g && !ready &&
+                            !runCatching { g.discoverServices() }.getOrDefault(false))
+                            fail(g, "Service discovery could not start")
+                    }, settle)
                 }
             }
         }
@@ -525,15 +604,11 @@ class AmbientLights(private val activity: Activity) {
 
     private fun fallbackHandshake(g: BluetoothGatt, reason: String) {
         if (gatt !== g || ready) return
-        val a = address
-        val p = protocol
-        val latest = pending
-        skipStateQueryFor = a
+        skipStateQueryFor = address
         fallbackReport = reason + "\n" + discoveryReport
         // Do not reuse a GATT client with an outstanding write. Reconnect
-        // once without the optional handshake, retaining the latest color.
-        connect(a,p,true)
-        pending = latest
+        // without the optional handshake after the normal settle/backoff.
+        retryAfterFailure(reason)
     }
 
     private fun receiveState(g: BluetoothGatt, bytes: ByteArray) {
@@ -581,6 +656,14 @@ class AmbientLights(private val activity: Activity) {
         state = "Connected"
         detail = "Ready for color test ($protocol, MTU $mtu)"
         discoveryReport += "\nResult: " + detail
+        // Only reset backoff after a stable connection. Rapid connect/drop
+        // loops must slow down rather than hammering a powered-down controller.
+        main.postDelayed({
+            if (gatt === g && ready) {
+                retryAttempt = 0
+                lastFailure = ""
+            }
+        }, 20000L)
         flush()
     }
 

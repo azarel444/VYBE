@@ -76,6 +76,7 @@ class AmbientSync {
   Color fixed = const Color(0xFFFF005E);
   final List<AmbientZone> zones = [AmbientZone(0)];
   bool _loaded = false, _playing = false, _night = false, _configuring = false;
+  bool _checkingConnections = false;
   Future<void>? _loading;
   List<Color>? _art, _waveform;
   Timer? _retry, _coalesce, _fade;
@@ -238,7 +239,9 @@ class AmbientSync {
       _target.remove(z.id); _origin.remove(z.id); _last.remove(z.id); _started.remove(z.id);
       await call('removeZone',{'zone':z.id});
     }
-    await save(); _schedule();
+    await save();
+    if (value && enabled) unawaited(_ensureSavedConnections());
+    _schedule();
   }
 
   bool _sameColors(List<Color>? a, List<Color>? b) {
@@ -265,21 +268,49 @@ class AmbientSync {
     if (_staticSource) _schedule();
   }
   void _updateRetry() {
-    if (!_loaded || !enabled || !_active) {
+    if (!_loaded || !enabled) {
       _retry?.cancel(); _retry=null; return;
     }
-    _retry ??= Timer.periodic(const Duration(seconds:10), (_) {
-      if (!_active) { _stopMotion(); _updateRetry(); return; }
-      // Verify saved sessions only on the heartbeat, never on a render frame.
-      for (final z in zones.where((z)=>z.enabled && z.address.isNotEmpty)) {
-        unawaited(status(z).then<void>((s) {
-          if (!enabled || !_active || !z.enabled || !zones.contains(z)) return;
-          if (s['scanning']==true) return;
-          if (s['ready']!=true) _last.remove(z.id);
-          _schedule();
-        }).catchError((Object _) {}));
-      }
+    // Restoring connections must not depend on playback, a resolved album
+    // palette, or a track change. Native BLE owns the shorter retry/backoff.
+    if (_retry!=null) return;
+    _retry=Timer.periodic(const Duration(seconds:5), (_) {
+      unawaited(_ensureSavedConnections());
     });
+    unawaited(_ensureSavedConnections());
+  }
+
+  Future<void> _ensureSavedConnections() async {
+    if (!_loaded || !enabled || _configuring || _checkingConnections) return;
+    _checkingConnections=true;
+    try {
+      // Snapshot the zones because settings can be edited across an await.
+      for (final z in List<AmbientZone>.of(zones)) {
+        if (!enabled || _configuring) break;
+        if (!z.enabled || z.address.isEmpty || !zones.contains(z)) continue;
+        final address=z.address, protocol=z.protocol;
+        try {
+          final s=await call('ensureConnection',{
+            'zone':z.id,'address':address,'protocol':protocol,
+          });
+          if (!enabled || _configuring || !z.enabled || !zones.contains(z) ||
+              z.address!=address || z.protocol!=protocol) continue;
+          if (s['scanning']==true) continue;
+          if (s['ready']!=true) {
+            _last.remove(z.id);
+          }
+          if (s['ready']==true || s['reconnecting']==true) {
+            _writeRetryAt.remove(z.id);
+          }
+        } catch (_) {
+          // A missing activity/adapter is retried at the next heartbeat.
+          // Never tear down other zones for this failure.
+        }
+      }
+      _schedule();
+    } finally {
+      _checkingConnections=false;
+    }
   }
   void _stopMotion() {
     _coalesce?.cancel(); _coalesce=null;
@@ -425,10 +456,10 @@ class AmbientSync {
         _writeRetryAt.remove(z.id);
       } else {
         _last.remove(z.id);
-        _writeRetryAt[z.id] = DateTime.now().add(const Duration(seconds: 10));
+        _writeRetryAt[z.id] = DateTime.now().add(const Duration(seconds: 2));
       }
     } catch (_) {
-      _writeRetryAt[z.id] = DateTime.now().add(const Duration(seconds: 10));
+      _writeRetryAt[z.id] = DateTime.now().add(const Duration(seconds: 2));
       _last.remove(z.id); // Never treat a rejected command as delivered.
     }
     finally { _sending.remove(z.id); }
