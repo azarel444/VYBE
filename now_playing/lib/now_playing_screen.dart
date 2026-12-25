@@ -6875,7 +6875,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   double _artistFxPadY(double size) => settings.artistLogoFx == 3
       ? math.max(13.0, size * 1.45 * .27) : 13.0;
 
-  String get _artistLettering => _artistStr.toUpperCase();
+  String get _artistLettering => settings.artistFont == 0
+      ? _artistStr.toUpperCase() : _artistStr;
 
   TextStyle _alternateArtistStyle(double size) => TextStyle(
     fontFamily: settings.artistFontFamily,
@@ -6927,7 +6928,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   Widget _artistText(double size, {Color? color, String? letteringOverride,
       bool logoTreatment = true}) {
     if (settings.artistFont != 0) {
-      return _alternateArtistText((letteringOverride ?? _artistLettering).toUpperCase(),
+      return _alternateArtistText(letteringOverride ?? _artistLettering,
           size, color, logoTreatment);
     }
     final lettering = (letteringOverride ?? _artistStr).toUpperCase();
