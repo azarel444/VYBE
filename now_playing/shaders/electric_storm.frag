@@ -11,15 +11,17 @@ vec2 scenePixel(){
     vec2 p=FlutterFragCoord().xy;
     return vec2(p.x,uSize.y-p.y);
 }
-// Preserve the approved lighting exactly in Original Colors mode.
+// The original palette is the marker also used by the offline loop renderer.
+bool albumMode(){
+  return distance(uA,vec3(56.,255.,38.)/255.)+
+         distance(uB,vec3(8.,125.,38.)/255.)+
+         distance(uC,vec3(183.,255.,188.)/255.)>.002;
+}
+vec3 lampColor(vec3 c){
+  return c/max(.01,max(c.r,max(c.g,c.b)));
+}
 vec3 sceneGrade(vec3 c){
-  vec3 delta=(uA-vec3(0.21960784,1.00000000,0.14901961))*.45+(uB-vec3(0.03137255,0.49019608,0.14901961))*.32+(uC-vec3(0.71764706,1.00000000,0.73725490))*.23;
-  float change=clamp(length(delta)*1.6,0.,1.);
-  vec3 desired=mix(uA,mix(uB,uC,.42),.5);
-  float brightness=max(c.r,max(c.g,c.b));
-  float neutral=min(c.r,min(c.g,c.b));
-  vec3 target=vec3(neutral)+(brightness-neutral)*desired/max(max(desired.r,max(desired.g,desired.b)),.12);
-  return clamp(mix(c,target,change)* (1.+.10*clamp(uBass,0.,1.)),0.,1.);
+  return clamp(c*(1.+.10*clamp(uBass,0.,1.)),0.,1.);
 }
 const float PI=3.14159265359;
 const float APEX=1.50;
@@ -40,6 +42,7 @@ vec3 hue(float h){
 }
 vec3 tint(float t){
  // A twelve second continuous hue wheel, saturated at the diode edges.
+ if(albumMode())return lampColor(uA);
  float h=.84+phase()+t;
  return mix(vec3(.045,.025,.07),hue(h),.97);
 }
@@ -128,7 +131,7 @@ vec3 face(vec3 p,vec3 n,vec3 rd,float dist,float reflection){
  float shade=max(0.,.44+.56*(1.-r*.85)+.15*q.x-.13*q.y);
  float glass=.12*g(length(q-vec2(-.08,.10)),.13);
  vec3 diode=c*disk*strength*3.1*shade;
- diode+=mix(c,vec3(1.),.78)*core*strength*1.8;
+ diode+=mix(c,vec3(1.),albumMode()?.035:.78)*core*strength*1.8;
  diode+=c*glass*strength;
  vec3 pkg=c*housing*(.028+.09*strength)*lip;
  vec3 glow=c*strength*(.075*g(r,.59)+.19*g(r,.39))*(1.-smoothstep(.38,.50,max(abs(q.x),abs(q.y))));
@@ -159,7 +162,7 @@ vec3 backdrop(vec3 p,float d){
  float spread=clamp(.218+.0038*d,.235,.36);
  float spot=exp(-r*r/(spread*spread));
  float center=exp(-r*r/(spread*spread*.48));
- vec3 c=tint(0.);
+ vec3 c=albumMode()?lampColor(uB):tint(0.);
  // Long delicate fiber lines follow the actual world-space vault toward the horizon.
  float line=g(q.x,.035+.023*sat(d/12.));
  float lineLevel=.022+.13*pow(.5+.5*cos(cell.x*.81+uv.y*2.*PI/18.-phase()*2.*PI),3.);
@@ -312,11 +315,11 @@ vec3 showLights(vec3 ro,vec3 rd,float maxD,float reflected){
       vec3 dir=normalize(aim-pos);
       float len=beamLimit(pos,dir);
       float pulse=.72+.28*cos(ph*3.+signX+z*2.*PI/PITCH);
-      vec3 spotTint=mix(tint(.035),vec3(.82,.91,1.),.67);
+      vec3 spotTint=albumMode()?lampColor(uB):mix(tint(.035),vec3(.82,.91,1.),.67);
       result+=shaft(ro,rd,maxD,pos,dir,len,spotTint,.045,.095,1.74*pulse,1.);
       result+=emitterDot(ro,rd,maxD,pos,spotTint,.052,1.50*pulse);
       vec3 laser=vec3(signX*2.72,FLOOR+.22,z+.38);
-      vec3 laserTint=mix(tint(-.07),vec3(.08,.68,1.),.23);
+      vec3 laserTint=albumMode()?lampColor(uC):mix(tint(-.07),vec3(.08,.68,1.),.23);
       float fan=.5+.5*sin(ph*2.+signX);
       for(int l=0;l<3;l++){
          float f=float(l)-1.;
@@ -366,7 +369,7 @@ void render(vec2 uv){
       float gap=zAt(p.z-PITCH*.5);
       float poolRadius=length(vec2(abs(p.x)-1.62,gap-.63));
       float pool=.13*g(poolRadius,.53);
-      vec3 wash=mix(tint(.035),vec3(.82,.91,1.),.55);
+      vec3 wash=albumMode()?lampColor(uB):mix(tint(.035),vec3(.82,.91,1.),.55);
       // The floor is black unless reached by light. Stone exists as a light-
       // gated overlay on reflected emitters and nearby illuminated pools.
       vec3 floorLight=refl*fres*wet+spill+wash*pool*.76;
@@ -388,7 +391,15 @@ void render(vec2 uv){
  col=col*atmosphere.a+atmosphere.rgb;
  col+=showLights(ro,rd,d,0.);
  // Filmic response; preserve saturated diode fringes and white-hot cores.
- col=1.-exp(-col*1.30);
+ if(albumMode()){
+    // Compress only intensity. Per-channel clipping turns hot LEDs white.
+    float peak=max(col.r,max(col.g,col.b));
+    if(abs(uA.r-uA.g)+abs(uA.g-uA.b)+abs(uB.r-uB.g)+abs(uB.g-uB.b)+
+       abs(uC.r-uC.g)+abs(uC.g-uC.b)<.001)col=vec3(peak);
+    col*= (1.-exp(-peak*1.65))/max(peak,.00001);
+ }else{
+    col=1.-exp(-col*1.30);
+ }
  col=pow(max(col,0.),vec3(.80));
  fragColor=vec4(sceneGrade(col),1.);
 }

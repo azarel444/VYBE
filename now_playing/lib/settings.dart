@@ -175,7 +175,7 @@ class AppSettings extends ChangeNotifier {
     'Hyperspace',
     'Bioluminescence',
     'Golden Cascade',
-    'Digital Rain',
+    'Mirrorball',
   ];
   int cinematicPalette = 15;
   double cinematicDarkness = 0.0;

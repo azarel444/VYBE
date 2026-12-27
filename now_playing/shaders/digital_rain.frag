@@ -7,7 +7,7 @@ uniform vec3 uC;
 uniform float uBass;
 out vec4 fragColor;
 
-// VYBE Digital Rain: an original, volumetric data chamber. Analytic
+// VYBE Mirrorball (legacy asset ID digital_rain). Analytic
 // intersections give real 3-D parallax, reflections and occlusion without
 // the cost of marching dozens of samples per pixel.
 // 19.5 shader seconds = one 30-second Android video fallback at .65x.
@@ -18,7 +18,7 @@ const float FLOOR_Y=-2.30;
 const float CEIL_Y=3.55;
 const float WALL_X=3.65;
 const float FAR_Z=24.;
-const float CORE_R=1.55;
+const float CORE_R=1.44;
 float sat(float x){return clamp(x,0.,1.);}
 float hash(vec2 q){
     q=fract(q*vec2(.1031,.11369));
@@ -86,7 +86,7 @@ vec3 panelBank(vec2 xy,float d,float seed,float reflected){
     float tail=exp(-flow*(2.65+1.5*h));
     float secondary=.5+.5*cos(TAU*(cell.y*.095+uTime/CYCLE*2.+h));
     float blink=.67+.33*sin(ph()*(2.+floor(h2*5.))+h2*TAU);
-    float amp=(.075+tail*1.95+head*1.25+secondary*.20)*(.36+.64*h2)*blink;
+    float amp=(.028+tail*1.55+head*1.6+secondary*.055)*(.36+.64*h2)*blink;
     float occupied=step(.075,h2)*(.42+.58*step(.17,intensity));
     float joint=1.-step(8.,column);
     float fa=min(.18,.0035*d*d+.007+reflected*.032);
@@ -97,7 +97,7 @@ vec3 panelBank(vec2 xy,float d,float seed,float reflected){
     float rim=max(0.,panelBevel-tile);
     float glass=.72+.28*smoothstep(-.39,.33,f.y);
     float lamp=amp*occupied*joint;
-    vec3 tint=signalColor(fract(h*.59+h2*.41+.15*sin(ph()*2.+bank*.8)));
+    vec3 tint=signalColor(fract(h*.53+h2*.90+.15*sin(ph()*2.+bank*.8)));
     vec3 col=vec3(.0025,.004,.013)+tint*(.008+rim*lamp*.075);
     col+=tint*lamp*tile*glass*2.18;
     col+=vec3(.55,.76,1.)*tile*head*head*lamp*.43;
@@ -120,7 +120,7 @@ vec3 roomSurface(RoomHit hit,vec3 rd,float extra,float reflected){
         c=panelBank(vec2(p.z,p.y+2.05),d,hit.face*51.7,reflected)*zfade;
         // Interrupted bright vertical rails highlight each physical bay.
         float rail=bell(fract(p.z/3.396+.015)-.94,.024);
-        c+=vec3(.075,.44,1.)*rail*(.25+.75*bell(p.y-.44,1.9))*zfade;
+        c+=vec3(.19,.025,.32)*rail*(.25+.75*bell(p.y-.44,1.9))*zfade;
         c+=vec3(.015,.075,.16)*bell(p.y+1.37,.035);
     }else if(hit.face<2.5){
         // The floor base is matte black; only reflected emitters illuminate it.
@@ -132,7 +132,7 @@ vec3 roomSurface(RoomHit hit,vec3 rd,float extra,float reflected){
         float module=bell(fract(p.z*.33-uTime/CYCLE*3.)-.5,.39);
         c+=vec3(.12,.045,.58)*beam+vec3(.25,.055,1.)*module*beam*1.3;
         // Recessed overhead matrix, its own spatial plane rather than a black lid.
-        float pocket=bell(p.x,.62);
+        float pocket=.55+.45*bell(p.x,.62);
         vec3 overhead=panelBank(vec2(p.x*1.3,p.z*.72),d,181.,reflected);
         c+=overhead*pocket*.67;
         c+=vec3(.24,.035,.6)*bell(length(vec2(p.x,(p.z-5.1)*.78)),.95)*.48;
@@ -155,7 +155,7 @@ vec3 roomSurface(RoomHit hit,vec3 rd,float extra,float reflected){
     return mix(c,fog,1.-exp(-d*.026));
 }
 vec3 coreCenter(){
-    return vec3(.10*sin(ph()),.43+.06*sin(ph()*2.),4.42+.09*cos(ph()));
+    return vec3(.10*sin(ph()),-.04+.06*sin(ph()*2.),4.42+.09*cos(ph()));
 }
 float sphereHit(vec3 ro,vec3 rd,vec3 center,float radius){
     vec3 oc=ro-center;float b=dot(oc,rd),c=dot(oc,oc)-radius*radius;
@@ -187,6 +187,11 @@ vec3 coreSurface(vec3 ro,vec3 rd,float dist,vec3 center,float extra){
     vec3 rr=reflect(rd,nn);
     RoomHit ref=roomHit(p+nn*.01,rr);
     vec3 reflection=roomSurface(ref,rr,dist+extra,.48);
+    if(ref.face>1.5 && ref.face<2.5){
+        vec3 bounceDir=reflect(rr,vec3(0.,1.,0.));
+        RoomHit bounceHit=roomHit(ref.pos+vec3(0.,.004,0.),bounceDir);
+        reflection+=roomSurface(bounceHit,bounceDir,dist+extra,.78)*.55;
+    }
     float h=hash(cid+vec2(73.,32.));
     float cellEdge=max(abs(ff.x),abs(ff.y));
     float tile=1.-smoothstep(.43,.49,cellEdge);
@@ -196,13 +201,13 @@ vec3 coreSurface(vec3 ro,vec3 rd,float dist,vec3 center,float extra){
     float lightPulse=pow(.5+.5*sin(ph()*3.+cid.x*.7+cid.y*.32),9.);
     vec3 internal=signalColor(fract(h+.10*sin(ph()*2.)))*step(.86,h)*lightPulse;
     vec3 c=reflection*(1.20+1.40*metallic)*tile;
-    c+=vec3(.018,.023,.06)*tile+internal*1.28*tile;
-    float bounce=.15+.18*pow(.5+.5*sin(ctheta*2.+ph()),2.);
+    c+=vec3(.005,.004,.013)*tile+internal*1.28*tile;
+    float bounce=.046+.08*pow(.5+.5*sin(ctheta*2.+ph()),2.);
     c+=signalColor(hash(cid+84.))*bounce*(.35+.65*h)*tile;
     // Individual data facets catch bright, independently varying glints.
     float pin=pow(.5+.5*cos(ph()*8.+h*TAU+cid.y*.31),24.);
     vec3 spark=signalColor(hash(cid+32.));
-    c+=spark*step(.73,h)*pin*1.65*tile;
+    c+=spark*step(.60,h)*pin*2.25*tile;
     c+=vec3(.74,.91,1.)*step(.975,h)*pin*.98*tile;
     c+=vec3(.035,.10,.23)*(frame-tile)*fres;
     // Broad varicolored softbox reflections plus sharp, crystalline glints.
@@ -215,26 +220,43 @@ vec3 coreSurface(vec3 ro,vec3 rd,float dist,vec3 center,float extra){
     c*=exp(-extra*.065);
     return c;
 }
-vec3 ringLight(vec3 ro,vec3 rd,float maxD,vec3 center,float reflected){
-    // A segmented gyroscopic data ring is a real tilted plane, not a
-    // screen-space overlay. The orb masks the far side automatically.
-    vec3 normal=normalize(vec3(.18+.10*sin(ph()),.94,.39));
-    float den=dot(rd,normal);
-    if(abs(den)<.0002)return vec3(0.);
-    float d=dot(center-ro,normal)/den;
-    if(d<.0||d>maxD)return vec3(0.);
-    vec3 p=ro+rd*d-center;
-    vec3 axis=normalize(cross(normal,vec3(0.,0.,1.)));
-    float angle=atan(dot(p,cross(normal,axis)),dot(p,axis));
-    float r=length(p);
-    float pulse=.22+.78*pow(.5+.5*cos(angle*3.-ph()*5.),5.);
-    float dashes=step(.18,fract(angle/TAU*48.+uTime/CYCLE*12.));
-    vec3 col=mix(vec3(.30,.09,1.),vec3(.055,.95,1.),.5+.5*sin(angle+ph()*2.));
-    float line=bell(r-1.86,.011)*(.65+.65*pulse);
-    float halo=bell(r-1.86,.065)*.18;
-    float outer=bell(r-2.00,.009)*pulse*dashes;
-    float fine=bell(r-1.94,.008)*(.2+.8*dashes);
-    return col*(line*1.6+halo*1.7+outer*.92+fine*.5)*exp(-d*.022)*(1.-.37*reflected);
+// Closest visible point between a sightline and a finite illuminated shaft.
+float shaft(vec3 ro,vec3 rd,float limit,vec3 src,vec3 axis,float len,float radius,float spread){
+    vec3 v=src-ro;
+    float k=dot(rd,axis);
+    float along=clamp((k*dot(v,rd)-dot(v,axis))/max(.0001,1.-k*k),0.,len);
+    vec3 q=v+axis*along;
+    float depth=clamp(dot(q,rd),0.,limit);
+    float r=length(q-rd*depth);
+    float w=radius+along*spread+.56*depth/uSize.y;
+    return (bell(r,w)+.18*bell(r,w*3.8))*exp(-.16*along);
+}
+vec3 lightShow(vec3 ro,vec3 rd,float limit,vec3 center){
+    vec3 c=vec3(0.);
+    float t=ph();
+    for(int i=0;i<10;i++){
+        float j=float(i);
+        float a=j*2.4+t*(1.+mod(j,2.));
+        vec3 n=normalize(vec3(cos(a),sin(a),-.33+.30*sin(t*3.+j)));
+        vec3 src=center+CORE_R*n;
+        vec3 hue=signalColor(fract(.21+j*.38197));
+        float flash=pow(.5+.5*sin(t*9.+j*3.1),5.);
+        float intensity=(.08+flash)*(1.+sat(uBass)*.6);
+        vec3 axis=normalize(n+vec3(.26*sin(j+t*4.),.27*cos(t*3.+j),-.42));
+        c+=hue*intensity*shaft(ro,rd,limit,src,axis,7.,.028,.046)*1.9;
+        vec3 q=src-ro;
+        float r=length(q-rd*clamp(dot(q,rd),0.,limit));
+        c+=(hue+.35)*intensity*(bell(r,.08)*3.+bell(r,.31)*.55);
+        // Stagger emitters along the walls, sweeping across the dance floor.
+        float side=mod(j,2.)*2.-1.;
+        vec3 start=vec3(side*3.54,-1.76+4.84*fract(j*.618),3.5+floor(j*.5)*2.45);
+        vec3 end=vec3(-side*3.52,.53+2.7*sin(t*(2.+mod(j,3.))+j*1.62),
+                      start.z+2.25*cos(t*2.+j));
+        vec3 path=end-start;
+        c+=hue*shaft(ro,rd,limit,start,normalize(path),length(path),.009,.0007)
+             *(.62+.42*cos(t*5.+j))*1.75;
+    }
+    return c;
 }
 vec3 atmosphere(vec3 ro,vec3 rd,float maxD,vec3 center){
     vec3 c=vec3(0.);
@@ -250,7 +272,15 @@ vec3 atmosphere(vec3 ro,vec3 rd,float maxD,vec3 center){
         float cone2=bell(p.x-1.10+.28*(CEIL_Y-p.y),width*.92)*bell(z-12.6,2.0);
         float dust=.65+.35*sin(p.x*2.+p.z*.83+ph());
         float sweep=.75+.25*cos(ph()*2.+z*.14);
-        c+=(vec3(.28,.035,.65)*cone+vec3(.025,.26,.72)*cone2)*dust*sweep*.038*min(maxD,23.);
+        c+=(vec3(.78,.045,.84)*cone+vec3(.065,.43,.86)*cone2)*dust*sweep*.085*min(maxD,23.);
+    }
+    // Ceiling spots bloom into the airborne haze.
+    for(int j=0;j<3;j++){
+        float z=4.8+float(j)*3.25;
+        vec3 v=vec3(0.,3.35,z)-ro;
+        float r=length(v-rd*clamp(dot(v,rd),0.,maxD));
+        vec3 lamp=mix(vec3(.95,.035,.72),vec3(.08,.63,1.),.5+.5*sin(ph()*4.+z));
+        c+=(lamp+.54)*bell(r,.16)*2.8+lamp*bell(r,.87)*.75;
     }
     // Thin optical halo around the suspended object.
     vec3 oc=center-ro;float t=dot(oc,rd);
@@ -312,7 +342,7 @@ vec3 scene(vec3 ro,vec3 rd){
         float lim=min(sd,rh.d);
         vec3 rc=sd<rh.d?coreSurface(origin,rr,sd,center,hit.d):
             roomSurface(rh,rr,hit.d,.74);
-        rc+=ringLight(origin,rr,lim,center,1.);
+        rc+=lightShow(origin,rr,lim,center);
         float fres=.34+.55*pow(1.-abs(rd.y),3.);
         float wet=exp(-lim*.036-hit.d*.028);
         float grain=hash(floor(p.xz*vec2(95.,38.)));
@@ -328,7 +358,7 @@ vec3 scene(vec3 ro,vec3 rd){
     }else{
         c=roomSurface(hit,rd,0.,0.);
     }
-    c+=ringLight(ro,rd,sceneDepth,center,0.);
+    c+=lightShow(ro,rd,sceneDepth,center);
     c+=atmosphere(ro,rd,sceneDepth,center);
     c+=particles(ro,rd,sceneDepth);
     return c;
@@ -338,7 +368,7 @@ void main(){
     vec2 uv=vec2((2.*pixel.x-uSize.x)/uSize.y,(uSize.y-2.*pixel.y)/uSize.y);
     // Portrait framing widens the lens just enough to preserve the side banks.
     float aspect=uSize.x/uSize.y;
-    float lens=mix(1.22,.91,smoothstep(.6,1.5,aspect));
+    float lens=mix(1.03,.78,smoothstep(.6,1.5,aspect));
     vec3 ro=vec3(.17*sin(ph()),.20+.035*cos(ph()*2.),-.25+.08*cos(ph()));
     vec3 rd=normalize(vec3(uv.x*lens-.025*sin(ph()),uv.y*lens+.025,1.));
     vec3 c=scene(ro,rd);

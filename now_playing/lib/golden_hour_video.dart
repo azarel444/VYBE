@@ -143,8 +143,20 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
   // than reconstructs the original shader's individual light contributions.
   void _updateRecolor() {
     final target = widget.albumPalette;
-    if (target == null || _samePalette(target, widget.originalPalette)) {
+    if (target == null || (!widget.asset.startsWith('electric_storm_') &&
+        _samePalette(target, widget.originalPalette))) {
       _recolor = null;
+      return;
+    }
+    if (widget.asset.startsWith('electric_storm_')) {
+      // The original video sweeps a hue wheel. Extract intensity even from
+      // white LEDs, then light the tunnel in album colors in build().
+      _recolor = const ColorFilter.matrix(<double>[
+        .51,.51,.51,0,0,
+        .51,.51,.51,0,0,
+        .51,.51,.51,0,0,
+        0,0,0,1,0,
+      ]);
       return;
     }
     final source = widget.originalPalette.colors;
@@ -186,6 +198,23 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
     Widget video = Texture(textureId: texture, filterQuality: FilterQuality.low);
     final filter = _recolor;
     if (filter != null) video = ColorFiltered(colorFilter: filter, child: video);
+    if (filter != null && widget.asset.startsWith('electric_storm_')) {
+      final palette = widget.albumPalette!;
+      Color lamp(Color color) => HSVColor.fromColor(color).withValue(1).toColor();
+      final a = lamp(palette.a), b = lamp(palette.b), c = lamp(palette.c);
+      // Approximate lighting zones around the vanishing point without
+      // running the ray marcher or decoding a second texture.
+      video = ShaderMask(
+        blendMode: BlendMode.modulate,
+        shaderCallback: (bounds) => SweepGradient(
+          center: const Alignment(0, .054),
+          colors: [b,c,a,a,b,a,a,c,b,c,a,a,b,a,a,c,b],
+          stops: const [0,.045,.085,.17,.25,.33,.415,.455,.5,
+            .545,.585,.67,.75,.83,.915,.955,1],
+        ).createShader(bounds),
+        child: video,
+      );
+    }
     return ClipRect(child: SizedBox.expand(child: FittedBox(
       fit: BoxFit.cover,
       child: SizedBox(width: _width, height: _height, child: video),
