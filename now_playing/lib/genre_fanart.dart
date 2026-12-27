@@ -4,6 +4,26 @@ import 'dart:io' show HttpDate;
 import 'net.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Advance the family only after its image has had a full turn on screen.
+/// The next image is loaded while the artist or cover is visible.
+class MixedArtRotation {
+  bool genreTurn = false;
+  int nextFamily = 0;
+
+  void advance({required bool genreReady, required bool hasCompanion}) {
+    if (!genreReady) return;
+    if (genreTurn || !hasCompanion) {
+      nextFamily++;
+      genreTurn = false;
+    } else {
+      genreTurn = true;
+    }
+  }
+
+  String asset(List<String> families) => families.isEmpty ? '' :
+      'assets/genre_fanart/${families[nextFamily % families.length]}_01.webp';
+}
+
 class GenreLookupResult {
   final String genre;
   final String status;
@@ -37,13 +57,52 @@ class GenreFanart {
   static const metalIds = <String>['heavy_metal', 'thrash_metal', 'death_metal', 'black_metal', 'doom_metal', 'power_metal', 'progressive_metal', 'symphonic_metal', 'metalcore', 'industrial_metal', 'nu_metal', 'folk_metal'];
   static const rockIds = <String>['classic_rock', 'gothic_rock', 'deathrock', 'post_punk', 'darkwave', 'coldwave', 'hard_rock', 'progressive_rock', 'punk_rock', 'psychedelic_rock', 'glam_rock', 'southern_rock', 'blues_rock', 'folk_rock', 'soft_rock', 'garage_rock', 'rock_and_roll'];
   static const hipHopIds = <String>['trap', 'boom_bap', 'west_coast_hip_hop', 'east_coast_hip_hop', 'southern_hip_hop'];
+  static const _parents = <String, String>{
+    'dance_pop': 'pop',
+    'k_pop': 'pop',
+    'indie_pop': 'pop',
+    'latin_pop': 'pop',
+    'contemporary_rnb': 'rnb',
+    'neo_soul': 'soul',
+    'funk': 'soul',
+    'disco': 'soul',
+    'country_pop': 'country',
+    'bluegrass': 'country',
+    'outlaw_country': 'country',
+    'country_rock': 'country',
+    'smooth_jazz': 'jazz',
+    'swing': 'jazz',
+    'jazz_fusion': 'jazz',
+    'latin_jazz': 'jazz',
+    'delta_blues': 'blues',
+    'chicago_blues': 'blues',
+    'texas_blues': 'blues',
+    'baroque': 'classical',
+    'romantic_classical': 'classical',
+    'chamber_music': 'classical',
+    'opera': 'classical',
+    'film_score': 'orchestral',
+    'indie_rock': 'indie',
+    'indie_folk': 'indie',
+    'grunge': 'alternative',
+    'shoegaze': 'alternative',
+    'emo': 'alternative',
+    'britpop': 'alternative',
+    'alt_country': 'americana',
+    'ambient_electronic': 'ambient',
+    'dark_ambient': 'ambient',
+    'meditation': 'new_age',
+    'lofi_hip_hop': 'lofi',
+  };
   static const ids = <String>[
     ...parentIds, ...electronicIds, ...metalIds, ...rockIds, ...hipHopIds,
+    'dance_pop', 'k_pop', 'indie_pop', 'latin_pop', 'contemporary_rnb', 'neo_soul', 'funk', 'disco', 'country_pop', 'bluegrass', 'outlaw_country', 'country_rock', 'smooth_jazz', 'swing', 'jazz_fusion', 'latin_jazz', 'delta_blues', 'chicago_blues', 'texas_blues', 'baroque', 'romantic_classical', 'chamber_music', 'opera', 'film_score', 'indie_rock', 'indie_folk', 'grunge', 'shoegaze', 'emo', 'britpop', 'alt_country', 'ambient_electronic', 'dark_ambient', 'meditation', 'lofi_hip_hop',
   ];
   static const labels = <String>['Pop', 'Rock', 'Indie', 'Hip Hop', 'R&B', 'Electronic', 'Lofi', 'Ambient', 'Jazz', 'Country', 'Metal', 'Classical', 'Alternative', 'Soul', 'Chillhop', 'New Age', 'Blues', 'Americana', 'Orchestral', 'House', 'Deep House', 'Progressive House', 'Tech House', 'Techno', 'Melodic Techno', 'Trance', 'Psytrance', 'Drum & Bass', 'Dubstep', 'Breakbeat', 'Downtempo', 'Synthwave', 'Darksynth', 'Vaporwave', 'Chillwave', 'Synthpop', 'Nu-Disco', 'Festival EDM', 'Future Bass', 'Hard Dance',
     'Heavy Metal', 'Thrash Metal', 'Death Metal', 'Black Metal', 'Doom Metal', 'Power Metal', 'Progressive Metal', 'Symphonic Metal', 'Metalcore', 'Industrial Metal', 'Nu Metal', 'Folk Metal',
     'Classic Rock', 'Gothic Rock', 'Deathrock', 'Post-Punk', 'Darkwave', 'Coldwave', 'Hard Rock', 'Progressive Rock', 'Punk Rock', 'Psychedelic Rock', 'Glam Rock', 'Southern Rock', 'Blues Rock', 'Folk Rock', 'Soft Rock', 'Garage Rock', 'Rock and Roll',
     'Trap', 'Boom Bap', 'West Coast Hip Hop', 'East Coast Hip Hop', 'Southern Hip Hop',
+    'Dance Pop', 'K-Pop', 'Indie Pop', 'Latin Pop', 'Contemporary R&B', 'Neo-Soul', 'Funk', 'Disco', 'Country Pop', 'Bluegrass', 'Outlaw Country', 'Country Rock', 'Smooth Jazz', 'Swing', 'Jazz Fusion', 'Latin Jazz', 'Delta Blues', 'Chicago Blues', 'Texas Blues', 'Baroque', 'Romantic Classical', 'Chamber Music', 'Opera', 'Film Scores', 'Indie Rock', 'Indie Folk', 'Grunge', 'Shoegaze', 'Emo', 'Britpop', 'Alternative Country', 'Ambient Electronic', 'Dark Ambient', 'Meditation', 'Lo-Fi Hip Hop',
   ];
   static String label(String id) {
     final i = ids.indexOf(id);
@@ -54,11 +113,26 @@ class GenreFanart {
     if (metalIds.contains(id)) return 'metal';
     if (rockIds.contains(id)) return 'rock';
     if (hipHopIds.contains(id)) return 'hip_hop';
-    return id;
+    return _parents[id] ?? id;
   }
 
   // Reuse the nearest supported artwork for narrower genre tags.
   static const _related = <String, String>{
+    'dancepop': 'dance_pop', 'kpop': 'k_pop', 'korean pop': 'k_pop',
+    'contemporary r and b': 'contemporary_rnb', 'contemporary r b': 'contemporary_rnb',
+    'contemporary rhythm and blues': 'contemporary_rnb', 'modern rnb': 'contemporary_rnb',
+    'neosoul': 'neo_soul', 'pop country': 'country_pop', 'outlaw': 'outlaw_country',
+    'swing jazz': 'swing', 'big band swing': 'swing', 'jazz rock': 'jazz_fusion',
+    'jazz rock fusion': 'jazz_fusion', 'afro cuban jazz': 'latin_jazz',
+    'romantic': 'romantic_classical', 'romantic era': 'romantic_classical',
+    'baroque classical': 'baroque', 'chamber': 'chamber_music',
+    'film scores': 'film_score', 'movie score': 'film_score',
+    'cinematic score': 'film_score', 'film soundtrack': 'film_score',
+    'shoegazing': 'shoegaze', 'brit pop': 'britpop', 'emo rock': 'emo',
+    'alternative country': 'alt_country', 'electronic ambient': 'ambient_electronic',
+    'ambient electronica': 'ambient_electronic', 'meditative': 'meditation',
+    'lo fi hip hop': 'lofi_hip_hop', 'lo fi beats': 'lofi_hip_hop',
+    'lofi beats': 'lofi_hip_hop',
     'traditional heavy metal': 'heavy_metal', 'nwobhm': 'heavy_metal',
     'thrash': 'thrash_metal', 'crossover thrash': 'thrash_metal',
     'melodic death metal': 'death_metal', 'melodeath': 'death_metal',
@@ -136,6 +210,7 @@ class GenreFanart {
     };
     if (legacy.containsKey(key)) return legacy[key]!;
     final clean = key.replaceAll('ü', 'u').replaceAll('&', ' and ').replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    if (clean == 'film music') return 'film_score';
     final specific = _electronicAliases[clean] ??
         _electronicAliases[clean.replaceFirst(RegExp(r' music$'), '')];
     if (specific != null) return specific;
@@ -144,7 +219,7 @@ class GenreFanart {
     final alias = _related[tag];
     if (alias != null) return alias;
     final candidate = tag.replaceAll(' ', '_');
-    if (metalIds.contains(candidate) || rockIds.contains(candidate) ||
+    if (_parents.containsKey(candidate) || metalIds.contains(candidate) || rockIds.contains(candidate) ||
         hipHopIds.contains(candidate)) return candidate;
     final s = ' ' + clean + ' ';
     bool has(String pattern) => RegExp(' ($pattern) ').hasMatch(s);
@@ -177,7 +252,7 @@ class GenreFanart {
   static List<String> familiesForLabels(Iterable<String> values) {
     final found = <String>{};
     for (final value in values) {
-      for (final item in value.split(RegExp(r'[;,|/+]'))) {
+      for (final item in value.split(RegExp(r'[;,|/+\n\r\x00]'))) {
         final id = normalize(item);
         if (id.isNotEmpty) found.add(id);
       }

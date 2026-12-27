@@ -106,7 +106,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   Timer? _genreCycleTimer;
   Timer? _mixedArtTimer;
   int _mixedArtSeconds = 0;
-  bool _mixedShowGenre = false;
+  MixedArtRotation _mixed = MixedArtRotation();
+  String _readyAsset = '';
   String _mixedTrack = '';
   String _mixedGenre = '';
   Timer? _genreAlbumTimer;
@@ -116,13 +117,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   // Alternate actual cover and genre art only when artist fanart is missing.
   bool get _canRotateGenreAlbum => model.active && !model.isSpotifyAdvertisement &&
-      (_mixedFanart || settings.genreFanartMode == 1) &&
+      !_mixedFanart && settings.genreFanartMode == 1 &&
       (_isGenreTheme ? !settings.fanartOverride : settings.backgroundSource == 6 ||
           (settings.backgroundSource == 0 && settings.fanartMode == 1)) &&
       (_fanartArtist != model.artist.trim() || _fanartBytes == null) &&
       _genreBytes != null && _loadedGenre == _genrePoolKey &&
       model.art != null && !model.art!.flat;
-  bool get _showGenreAlbum => _genreAlbumPhase && _canRotateGenreAlbum;
+  bool get _artistReady => _fanartArtist == model.artist.trim() && _fanartBytes != null;
+  bool get _albumReady => model.art != null && !model.art!.flat;
+  bool get _showGenreAlbum => _mixedFanart
+      ? !_mixed.genreTurn && !_artistReady && _albumReady && _genrePoolKey.isNotEmpty
+      : _genreAlbumPhase && _canRotateGenreAlbum;
   String get _genreAlbumKey => '${model.artist}|${model.title}|${model.album}|$_genrePoolKey';
 
   void _syncGenreAlbumRotation() {
@@ -157,40 +162,36 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         (settings.backgroundSource == 0 && settings.fanartMode == 1));
 
   void _syncMixedArtRotation() {
-    if (!_mixedFanart || !model.active) {
+    if (!_mixedFanart || !model.active || model.isSpotifyAdvertisement) {
       _mixedArtTimer?.cancel();
       _mixedArtTimer = null;
       _mixedTrack = '';
       _mixedGenre = '';
-      _mixedShowGenre = false;
+      _mixed = MixedArtRotation();
       return;
     }
-    final track = '${model.artist}|${model.title}|${model.album}';
-    if (track != _mixedTrack) {
-      _mixedTrack = track;
-      _mixedShowGenre = false;
-      _mixedArtTimer?.cancel();
-      _mixedArtTimer = null;
-    }
-    if (_mixedGenre != _genrePoolKey) {
-      _mixedGenre = _genrePoolKey;
-      _mixedShowGenre = false;
-    }
     _fanartCycleTimer?.cancel();
-    final seconds = settings.fanartCycleSeconds.clamp(5, 300).toInt();
-    if (_mixedArtTimer?.isActive == true && _mixedArtSeconds == seconds) return;
+    final track = '${model.artist}|${model.title}|${model.album}';
+    final pool = _genrePoolKey;
+    final seconds = _genreIntervalSeconds.clamp(5, 300).toInt();
+    final reset = track != _mixedTrack || pool != _mixedGenre;
+    if (!reset && _mixedArtTimer?.isActive == true && _mixedArtSeconds == seconds) return;
+    if (reset) {
+      _mixedTrack = track;
+      _mixedGenre = pool;
+      _mixed = MixedArtRotation();
+    }
     _mixedArtTimer?.cancel();
     _mixedArtSeconds = seconds;
     _mixedArtTimer = Timer.periodic(Duration(seconds: seconds), (_) {
       if (!mounted || !_mixedFanart || !model.active || model.isSpotifyAdvertisement) return;
-      final artistReady = _fanartArtist == model.artist.trim() && _fanartBytes != null;
-      final genreReady = _genreBytes != null && _loadedGenre == _genrePoolKey;
-      final wasGenre = _mixedShowGenre && genreReady;
-      if (!artistReady && !genreReady) return;
-      final nextGenre = genreReady && (!artistReady || !wasGenre);
+      final artist = _artistReady;
+      final ready = _genreBytes != null && _loadedGenre == _genrePoolKey &&
+          _readyAsset == _genreAsset;
+      final leavingGenre = _mixed.genreTurn;
       setState(() {
-        _mixedShowGenre = nextGenre;
-        if (!nextGenre && artistReady && _fanartGallery.length > 1) {
+        _mixed.advance(genreReady: ready, hasCompanion: artist || _albumReady);
+        if ((leavingGenre || !ready) && artist && _fanartGallery.length > 1) {
           var next = _fanartRandom.nextInt(_fanartGallery.length - 1);
           if (next >= _fanartGalleryIndex) next++;
           _fanartGalleryIndex = next;
@@ -199,7 +200,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       });
       _loadGenreFanart();
       final link = VybeLink.instance;
-      if (!nextGenre && !widget.driveHost && link.enabled && link.role == 'sender') {
+      if (!_mixed.genreTurn && artist && !widget.driveHost && link.enabled && link.role == 'sender') {
         link.sendFanart(_fanartArtist, _fanartBytes);
       }
     });
@@ -236,7 +237,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final genre = (settings.genreFanartMode != 0 || _mixedFanart) &&
         _loadedGenre == _genrePoolKey ? _genreBytes : null;
     if (!allowArtist || _showGenreAlbum) return null;
-    if (_mixedFanart) return _mixedShowGenre ? genre ?? artist : artist ?? genre;
+    if (_mixedFanart) return _mixed.genreTurn ? genre ?? artist : artist ?? genre;
     if (settings.genreFanartMode == 2 && genre != null) return genre;
     return artist ?? genre;
   }
@@ -256,19 +257,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     model.setGenreLookupEnabled(autoGenre);
     if (autoGenre) unawaited(model.resolveGenre());
     model.scheduleGenrePrefetch();
-    if (families.isNotEmpty && _rotateGenreImages && GenreFanart.imageCount(families) > 1) {
+    if (!_mixedFanart && families.isNotEmpty && _rotateGenreImages && GenreFanart.imageCount(families) > 1) {
       _genreCycleTimer ??= Timer.periodic(const Duration(seconds: 1), (_) { if (mounted) _loadGenreFanart(); });
     } else { _genreCycleTimer?.cancel(); _genreCycleTimer = null; }
-    // When another source alternates with genre art, advance the genre
-    // family only on its own turn. This avoids skipping every other family
-    // when the catalogue contains an even number of them.
-    final artistReady = _fanartArtist == model.artist.trim() && _fanartBytes != null;
-    final albumAlternates = (_mixedFanart || settings.genreFanartMode == 1) &&
-        !artistReady && model.art != null && !model.art!.flat;
-    final stride = (_mixedFanart && artistReady) || albumAlternates ? 2 : 1;
-    final path = GenreFanart.assetForFamilies(families,
-        '${model.title}|${model.artist}|${model.album}', model.positionMs,
-        _genreIntervalSeconds, _rotateGenreImages, stride: stride);
+    // Mixed mode has one clock, independent of player seeks and frozen positions.
+    final path = _mixedFanart ? _mixed.asset(families) :
+        GenreFanart.assetForFamilies(families,
+          '${model.title}|${model.artist}|${model.album}', model.positionMs,
+          _genreIntervalSeconds, _rotateGenreImages, stride: _canRotateGenreAlbum ? 2 : 1);
     if (path == _genreAsset && poolKey == _genreRequestedPool) return;
     _genreAsset = path;
     _genreRequestedPool = poolKey;
@@ -278,6 +274,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     rootBundle.load(path).then<void>((data) {
       if (!mounted || request != _genreRequest) return;
       setState(() {
+        _readyAsset = path;
         _loadedGenre = poolKey;
         _genreBytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
         _syncGenreAlbumRotation();
@@ -442,6 +439,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   bool get _showControls => _controlsVisible.value;
   bool _diagnosticCustomize = false;
   bool _diagnosticThemes = false;
+  bool _releaseSceneForGallery = false;
   String _diagnosticOpaqueMenu = 'Menu';
   // The embedded player owns playback while YouTube Music is paused.
   // The same Record Cut animation is allowed to keep spinning in this theme.
@@ -538,6 +536,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           'genreValue': model.genre,
           'genreSource': model.genreLookupStatus,
           'genreSelection': _selectedGenre,
+      'genrePool': _genrePoolKey,
+      'genreVisibleAsset': _displayingGenre ? _readyAsset : '',
+      'mixedAlbum': _showGenreAlbum,
           'genreTransfer': link.genreTransferStatus,
           'artworkLoading': _fanartLoadingArtist.isNotEmpty,
         };
@@ -1000,6 +1001,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (!widget.driveHost) VybeLink.instance.setManualGenreSelection(_manualGenreSelection,
         allAssociated: settings.genreAllAssociated, rotate: settings.genreFanartRotate,
         rotationSeconds: settings.fanartCycleSeconds);
+    if (_diagnosticThemes && (_headUnitControls || settings.headUnitDevice) &&
+        settings.theme != _prevTheme) _releaseSceneForGallery = true;
     if (settings.theme != AppSettings.tMusicVideo) _musicVideoIsPlaying = false;
     PerformanceDiagnostics.event('settings notifications');
     _syncAmbient();
@@ -1250,25 +1253,54 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   /// Visual theme library with lightweight live audio/artwork previews.
   Future<void> _pickTheme() async {
-    setState(() => _diagnosticThemes = true);
+    if (!mounted || _diagnosticThemes || _sceneCovered) return;
+    final constrained = _headUnitControls || settings.headUnitDevice;
+    setState(() {
+      _diagnosticThemes = true;
+      _releaseSceneForGallery = constrained && settings.theme != AppSettings.tMusicVideo;
+    });
+    if (constrained) FreezeDiagnostics.mark('Theme gallery from ${settings.theme}');
     // Gallery is visually opaque except for its surrounding dimmed border.
     // Pause the independent scene clock while browsing its previews.
     _ticker.stop();
     _syncFxGovernor();
     int? selected;
     try {
-      selected = await showDialog<int>(
-      context: context,
-      builder: (_) => ThemeLibrary(
-        model: model,
-        settings: settings,
-        palette: _palette,
-        artistClearLogo: _clearLogoBytes,
-        fanartBytes: _fanartBytes,
-      ),
+      // Allow the old texture and shader widgets to unmount before previews.
+      if (_releaseSceneForGallery) await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final route = DialogRoute<int>(
+        context: context,
+        builder: (_) => ThemeLibrary(
+          model: model,
+          settings: settings,
+          palette: _palette,
+          artistClearLogo: _clearLogoBytes,
+          fanartBytes: _fanartBytes,
+          constrained: constrained,
+        ),
       );
+      selected = await Navigator.of(context, rootNavigator: true).push(route);
+      // pop completes before the preview overlay has actually been disposed.
+      if (constrained) await route.completed;
     } finally {
-      if (mounted) setState(() => _diagnosticThemes = false);
+      if (mounted && constrained) {
+        // Trim only idle decoded images. Keep currently displayed images live.
+        final cache = PaintingBinding.instance.imageCache;
+        final limit = cache.maximumSizeBytes;
+        if (limit > 20 * 1024 * 1024) {
+          cache.maximumSizeBytes = 20 * 1024 * 1024;
+          cache.maximumSizeBytes = limit;
+        }
+        FreezeDiagnostics.mark('Theme loading ${settings.theme}');
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_diagnosticThemes && !_sceneCovered) FreezeDiagnostics.mark('Now Playing');
+        });
+      }
+      if (mounted) setState(() {
+        _diagnosticThemes = false;
+        _releaseSceneForGallery = false;
+      });
       if (mounted && !_sceneCovered && _appResumed) {
         _last = Duration.zero;
         if (!_ticker.isActive) _ticker.start();
@@ -1413,6 +1445,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (_releaseSceneForGallery) return const ColoredBox(color: Color(0xFF101018));
     PerformanceDiagnostics.event('scene builds');
     final vhs = _vhsOn;
     final fx = vhs ? settings.vhsEffects : 0.0;
@@ -2580,7 +2613,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         layoutBuilder: (current, previous) => Stack(fit: StackFit.expand,
           children: [...previous, if (current != null) current]),
         child: SizedBox.expand(
-          key: ValueKey(_displayingGenre ? 'genre:$_genreAsset' :
+          key: ValueKey(_displayingGenre ? 'genre:$_readyAsset' :
               'fanart:$_fanartArtist:$_fanartGalleryIndex'),
           child: fanart),
       ));
@@ -2781,7 +2814,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         child: ClipRect(child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 700),
           child: SizedBox.expand(
-            key: ValueKey(showFanart ? (_displayingGenre ? 'genre:$_genreAsset' : 'fanart:${_fanartArtist}:$_fanartGalleryIndex') :
+            key: ValueKey(showFanart ? (_displayingGenre ? 'genre:$_readyAsset' : 'fanart:${_fanartArtist}:$_fanartGalleryIndex') :
                 useAlbum ? 'cinematic-album:${model.artist}:${model.album}' :
                 useVybePlaceholder ? 'cinematic-vybe-placeholder' :
                 'cinematic-template:${settings.cinematicPalette}'),

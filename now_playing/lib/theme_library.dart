@@ -18,6 +18,7 @@ class ThemeLibrary extends StatefulWidget {
   final ArtPalette palette;
   final Uint8List? artistClearLogo;
   final Uint8List? fanartBytes;
+  final bool constrained;
 
   const ThemeLibrary({
     super.key,
@@ -26,6 +27,7 @@ class ThemeLibrary extends StatefulWidget {
     required this.palette,
     this.artistClearLogo,
     this.fanartBytes,
+    this.constrained = false,
   });
 
   @override
@@ -71,9 +73,10 @@ class _ThemeLibraryState extends State<ThemeLibrary> {
     if (id != AppSettings.tCoverflow) {
       return LayoutBuilder(builder: (context, constraints) {
         final dpr = MediaQuery.devicePixelRatioOf(context);
+        final cap = widget.constrained ? (portrait ? 480 : 800) : 1920;
         final decodeWidth = constraints.hasBoundedWidth
-            ? (constraints.maxWidth * dpr).ceil().clamp(160, 1920).toInt()
-            : 960;
+            ? (constraints.maxWidth * dpr).ceil().clamp(160, cap).toInt()
+            : math.min(960, cap);
         return Image.asset(
           _imagePath(id, portrait),
           fit: BoxFit.contain,
@@ -146,7 +149,7 @@ class _ThemeLibraryState extends State<ThemeLibrary> {
     try {
       await widget.settings.saveTheme();
       if (id == 0) await widget.settings.saveFocusedStyle();
-      if (mounted) Navigator.of(context).pop(id);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).pop(id);
     } catch (error) {
       debugPrint('VYBE theme/profile save failed: $error');
       if (!mounted) return;
@@ -312,6 +315,7 @@ class _ThemeLibraryState extends State<ThemeLibrary> {
       final columns = constraints.maxWidth < 720 ? 2 : 3;
       return GridView.builder(
         key: const ValueKey('vybe-theme-gallery'),
+        cacheExtent: widget.constrained ? 0.0 : null,
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,

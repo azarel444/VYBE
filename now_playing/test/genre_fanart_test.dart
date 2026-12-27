@@ -9,7 +9,7 @@ void main() {
     expect(GenreFanart.ids.take(19), ['pop','rock','indie','hip_hop','rnb',
       'electronic','lofi','ambient','jazz','country','metal','classical',
       'alternative','soul','chillhop','new_age','blues','americana','orchestral']);
-    expect(GenreFanart.ids.length, 74);
+    expect(GenreFanart.ids.length, 109);
     expect(GenreFanart.labels.length, GenreFanart.ids.length);
     expect(GenreFanart.electronicIds.length, 21);
   });
@@ -84,6 +84,52 @@ void main() {
       ['synthwave','chillwave'],'track',i*10000,10,true,ownedPackAssets:extra));
     expect(sequence.where((p)=>p.endsWith('chillwave_01.webp')).length,4);
     expect(sequence.toSet().containsAll(['pack/a.webp','pack/b.webp']),isTrue);
+  });
+
+  test('additional display names, aliases and multiple player tags', () {
+    for (final id in GenreFanart.ids.skip(74)) {
+      final parent = GenreFanart.parentOf(id);
+      expect(GenreFanart.parentIds, contains(parent));
+      expect(GenreFanart.normalize(GenreFanart.label(id)), id, reason: id);
+      expect(GenreFanart.familiesForLabels([parent, id]), [id]);
+    }
+    expect(GenreFanart.familiesForLabels([
+      'K-Pop / Kpop; Latin Pop|Pop', 'Chicago Blues\u0000Grunge\nIndie Rock',
+      'R&B; Contemporary R&B; Neo-Soul', 'Lo-Fi Hip Hop',
+    ]), ['k_pop','latin_pop','chicago_blues','grunge','indie_rock',
+        'contemporary_rnb','neo_soul','lofi_hip_hop']);
+  });
+
+  test('mixed turns visit even and odd pools without a playback clock', () {
+    for (final size in [1,2,3,4]) {
+      for (final companion in ['artist', 'album']) {
+        final pool = GenreFanart.ids.take(size).toList();
+        final rotation = MixedArtRotation();
+        final sequence = <String>[];
+        for (var i = 0; i < size * 4; i++) {
+          sequence.add(rotation.genreTurn ? rotation.asset(pool) : companion);
+          rotation.advance(genreReady: true, hasCompanion: true);
+        }
+        expect(sequence, [
+          for (var round = 0; round < 2; round++)
+            for (final id in pool) ...[companion, GenreFanart.asset(id,'',0,10,false)],
+        ]);
+      }
+    }
+  });
+
+  test('late metadata, missing covers and arrival of fanart', () {
+    final rotation = MixedArtRotation();
+    rotation.advance(genreReady: false, hasCompanion: true);
+    expect(rotation.genreTurn, isFalse);
+    expect(rotation.nextFamily, 0);
+    rotation.advance(genreReady: true, hasCompanion: false);
+    expect(rotation.nextFamily, 1);
+    rotation.advance(genreReady: true, hasCompanion: true);
+    expect(rotation.genreTurn, isTrue);
+    rotation.advance(genreReady: true, hasCompanion: true);
+    expect(rotation.genreTurn, isFalse);
+    expect(rotation.nextFamily, 2);
   });
 
   test('every registered parent and subgenre has bundled WebP art', () async {

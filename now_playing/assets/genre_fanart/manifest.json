@@ -220,5 +220,110 @@
   ],
   "southern_hip_hop": [
     "assets/genre_fanart/southern_hip_hop_01.webp"
+  ],
+  "dance_pop": [
+    "assets/genre_fanart/dance_pop_01.webp"
+  ],
+  "k_pop": [
+    "assets/genre_fanart/k_pop_01.webp"
+  ],
+  "indie_pop": [
+    "assets/genre_fanart/indie_pop_01.webp"
+  ],
+  "latin_pop": [
+    "assets/genre_fanart/latin_pop_01.webp"
+  ],
+  "contemporary_rnb": [
+    "assets/genre_fanart/contemporary_rnb_01.webp"
+  ],
+  "neo_soul": [
+    "assets/genre_fanart/neo_soul_01.webp"
+  ],
+  "funk": [
+    "assets/genre_fanart/funk_01.webp"
+  ],
+  "disco": [
+    "assets/genre_fanart/disco_01.webp"
+  ],
+  "country_pop": [
+    "assets/genre_fanart/country_pop_01.webp"
+  ],
+  "bluegrass": [
+    "assets/genre_fanart/bluegrass_01.webp"
+  ],
+  "outlaw_country": [
+    "assets/genre_fanart/outlaw_country_01.webp"
+  ],
+  "country_rock": [
+    "assets/genre_fanart/country_rock_01.webp"
+  ],
+  "smooth_jazz": [
+    "assets/genre_fanart/smooth_jazz_01.webp"
+  ],
+  "swing": [
+    "assets/genre_fanart/swing_01.webp"
+  ],
+  "jazz_fusion": [
+    "assets/genre_fanart/jazz_fusion_01.webp"
+  ],
+  "latin_jazz": [
+    "assets/genre_fanart/latin_jazz_01.webp"
+  ],
+  "delta_blues": [
+    "assets/genre_fanart/delta_blues_01.webp"
+  ],
+  "chicago_blues": [
+    "assets/genre_fanart/chicago_blues_01.webp"
+  ],
+  "texas_blues": [
+    "assets/genre_fanart/texas_blues_01.webp"
+  ],
+  "baroque": [
+    "assets/genre_fanart/baroque_01.webp"
+  ],
+  "romantic_classical": [
+    "assets/genre_fanart/romantic_classical_01.webp"
+  ],
+  "chamber_music": [
+    "assets/genre_fanart/chamber_music_01.webp"
+  ],
+  "opera": [
+    "assets/genre_fanart/opera_01.webp"
+  ],
+  "film_score": [
+    "assets/genre_fanart/film_score_01.webp"
+  ],
+  "indie_rock": [
+    "assets/genre_fanart/indie_rock_01.webp"
+  ],
+  "indie_folk": [
+    "assets/genre_fanart/indie_folk_01.webp"
+  ],
+  "grunge": [
+    "assets/genre_fanart/grunge_01.webp"
+  ],
+  "shoegaze": [
+    "assets/genre_fanart/shoegaze_01.webp"
+  ],
+  "emo": [
+    "assets/genre_fanart/emo_01.webp"
+  ],
+  "britpop": [
+    "assets/genre_fanart/britpop_01.webp"
+  ],
+  "alt_country": [
+    "assets/genre_fanart/alt_country_01.webp"
+  ],
+  "ambient_electronic": [
+    "assets/genre_fanart/ambient_electronic_01.webp"
+  ],
+  "dark_ambient": [
+    "assets/genre_fanart/dark_ambient_01.webp"
+  ],
+  "meditation": [
+    "assets/genre_fanart/meditation_01.webp"
+  ],
+  "lofi_hip_hop": [
+    "assets/genre_fanart/lofi_hip_hop_01.webp"
   ]
 }

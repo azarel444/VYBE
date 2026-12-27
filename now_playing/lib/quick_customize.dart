@@ -242,16 +242,17 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
           },
         )),
       ]),
-      if (parent == 'electronic') Row(children: [
-        const SizedBox(width: 110, child: Text('Electronic style', style: TextStyle(fontSize: 13))),
+      if (GenreFanart.ids.any((id) => id != parent && GenreFanart.parentOf(id) == parent))
+        Row(children: [
+        const SizedBox(width: 110, child: Text('Subgenre', style: TextStyle(fontSize: 13))),
         Expanded(child: DropdownButton<String>(
           value: selected,
           isExpanded: true,
           itemHeight: widget.headUnit ? 58 : 48,
           dropdownColor: const Color(0xFF242833),
           items: [
-            const DropdownMenuItem(value: 'electronic', child: Text('General Electronic')),
-            for (final id in GenreFanart.electronicIds)
+            DropdownMenuItem(value: parent, child: Text('General ${GenreFanart.label(parent)}')),
+            for (final id in GenreFanart.ids.where((id) => id != parent && GenreFanart.parentOf(id) == parent))
               DropdownMenuItem(value: id, child: Text(GenreFanart.label(id))),
           ],
           onChanged: phoneManual ? null : (value) {
@@ -280,7 +281,7 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
         _optionRow('Genre fanart', const ['Off', 'Fallback', 'Prefer genre'],
           s.genreFanartMode, (i) => s.update(() => s.genreFanartMode = i)),
       if (s.fanartGenreMix)
-        const Text('Alternates artist and genre artwork using the fanart rotation interval.',
+        const Text('Each genre takes a turn between artist images. Album art fills in when artist images are missing.',
           style: TextStyle(fontSize: 12, color: Colors.white60)),
       if (s.fanartGenreMix || s.genreFanartMode != 0) ...[
         if (widget.model == null)
