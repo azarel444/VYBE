@@ -8,6 +8,7 @@ uniform vec3 uA;
 uniform vec3 uB;
 uniform vec3 uC;
 uniform float uBass;
+uniform float uAlbumColors;
 uniform sampler2D uStagePlate;
 out vec4 fragColor;
 const float TAU=6.28318530718;
@@ -16,11 +17,8 @@ const float PLATE_AR=1671./941.;
 float sq(float x){return x*x;}
 float ss(float a,float b,float x){return smoothstep(a,b,x);}
 float sat(float v){return clamp(v,0.,1.);}
-bool albumMode(){
- return distance(uA,vec3(0.,175.,255.)/255.)+
- distance(uB,vec3(255.,43.,112.)/255.)+
- distance(uC,vec3(131.,233.,255.)/255.)>.002;
-}
+// Mode is explicit, including when art happens to match the default palette.
+bool albumMode(){return uAlbumColors>.5;}
 vec3 lampColor(vec3 c){return c/max(.20,max(c.r,max(c.g,c.b)));}
 vec3 palette(int i,bool alternate){
  if(albumMode()) {
@@ -508,6 +506,9 @@ void main(){
  float mat=pow(max(0.,lum),.88);
  float floorMask=1.-ss(-.72,-.60,p.y);
  float n=.5+.5*sin(point.x*3.+phase*.3)*sin(point.y*5.-phase*.2);
- vec3 b=base*.105+mat*wash*(2.25+.8*floorMask)+wash*(.04+.045*n)*(1.-.72*floorMask);
+ // In album mode, the photographed stage supplies texture and neutral
+ // material only: baked-in stage tints cannot become stray colored lighting.
+ vec3 material=albumMode()?vec3(lum):base;
+ vec3 b=material*.105+mat*wash*(2.25+.8*floorMask)+wash*(.04+.045*n)*(1.-.72*floorMask);
  fragColor=vec4(clamp((b+light)*(1.+.10*sat(uBass)),0.,1.),1.);
 }

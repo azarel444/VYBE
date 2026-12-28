@@ -2335,9 +2335,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     ];
     // Use the decoded artwork's palette, regardless of the UI accent palette.
     // Hold the last successful colors briefly across MediaSession track swaps.
-    final albumPalette = model.art?.palette ?? _lastArtPalette ?? ArtPalette.fallback;
     final shader = sceneAssets[sceneIndex];
     final scene = shader.split('/').last.replaceAll('.frag', '');
+    // Lightshow amplifies even small color errors into bright beams. Use the
+    // current cover's stricter lighting palette, not UI accents or a previous
+    // song's colors. With no decoded art, use neutral light until it arrives.
+    final albumPalette = scene == 'lightshow'
+        ? model.art?.ambientPalette ?? ArtPalette.neutral
+        : model.art?.palette ?? _lastArtPalette ?? ArtPalette.fallback;
     // Both orientations have bundled native-video equivalents. Auto mode
     // can fall back to them without replacing the live shader on fast GPUs.
     final canUseVideo = !widget.driveHost &&
@@ -2353,6 +2358,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       time: _time,
       motion: motion,
       palette: settings.animationUseAlbumColors ? albumPalette : scenePalettes[sceneIndex],
+      albumColors: settings.animationUseAlbumColors,
       bass: _sampleKick(),
       // Read real kick transients at each GPU repaint, not smoothed or
       // simulated visualizer bass at the last widget rebuild.

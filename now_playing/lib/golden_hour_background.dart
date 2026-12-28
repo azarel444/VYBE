@@ -30,6 +30,7 @@ class GoldenHourBackground extends StatefulWidget {
   final double time;
   final double motion;
   final ArtPalette palette;
+  final bool albumColors;
   final String shaderAsset;
   final double bass;
   final double Function()? bassSample;
@@ -42,7 +43,8 @@ class GoldenHourBackground extends StatefulWidget {
   final void Function(String reason)? onVideoFallback;
   const GoldenHourBackground({
     super.key, required this.time, required this.motion,
-    required this.palette, this.bass = 0.0, this.bassSample, this.lightOrigin,
+    required this.palette, this.albumColors = false, this.bass = 0.0,
+    this.bassSample, this.lightOrigin,
     this.shaderAsset = 'shaders/golden_hour.frag',
     this.renderScale = 1.0, this.paused = false, this.frameIntervalMs = 34,
     this.adaptive = false, this.renderStats, this.onVideoFallback,
@@ -133,6 +135,8 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
     final image = _texture.value;
     return {
       'asset': widget.shaderAsset,
+      'albumColors': widget.albumColors,
+      'lightingPalette': widget.palette.colors.map((c) => c.value.toRadixString(16)).toList(),
       'mode': _program == null ? 'loading' : !_scaled ? 'direct shader' :
           image == null ? 'scaled texture pending' : 'scaled texture',
       'paused': widget.paused,
@@ -247,6 +251,8 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
         bassSample: widget.bassSample,
         lightOrigin: widget.lightOrigin,
         stagePlate: _stagePlate,
+        albumColorUniform: widget.shaderAsset == 'shaders/lightshow.frag'
+            ? widget.albumColors : null,
         programAssetUsesLightOrigin: widget.shaderAsset == 'shaders/golden_hour.frag',
         programAssetUsesBass: const [
           'shaders/club_stage.frag', 'shaders/lightstorm.frag',
@@ -345,7 +351,8 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
         (oldWidget.palette.a != widget.palette.a ||
          oldWidget.palette.b != widget.palette.b ||
          oldWidget.palette.c != widget.palette.c) ||
-        oldWidget.lightOrigin != widget.lightOrigin) {
+        oldWidget.lightOrigin != widget.lightOrigin ||
+        oldWidget.albumColors != widget.albumColors) {
       _generation++;
       _lastBass = -1;
       _needsCapture = true;
@@ -454,6 +461,7 @@ class _GoldenHourPainter extends CustomPainter {
   final double Function()? bassSample;
   final Offset? lightOrigin;
   final ui.Image? stagePlate;
+  final bool? albumColorUniform;
   final bool programAssetUsesBass;
   final bool programAssetUsesLightOrigin;
   _GoldenHourPainter({
@@ -461,6 +469,7 @@ class _GoldenHourPainter extends CustomPainter {
     required this.bass, this.bassSample, required this.programAssetUsesBass,
     required this.programAssetUsesLightOrigin,
     required this.lightOrigin, required this.stagePlate,
+    required this.albumColorUniform,
   }) : super(repaint: clock);
 
   @override
@@ -480,6 +489,9 @@ class _GoldenHourPainter extends CustomPainter {
     // spatial scenes consume one additional music-reactive bass uniform.
     final liveBass = (bassSample?.call() ?? bass).clamp(0.0, 1.0).toDouble();
     if (programAssetUsesBass) shader.setFloat(12, liveBass);
+    if (albumColorUniform != null) {
+      shader.setFloat(13, albumColorUniform! ? 1.0 : 0.0);
+    }
     if (!programAssetUsesBass && lightOrigin != null && programAssetUsesLightOrigin) {
       shader.setFloat(12, lightOrigin!.dx);
       shader.setFloat(13, lightOrigin!.dy);
@@ -499,5 +511,6 @@ class _GoldenHourPainter extends CustomPainter {
       old.clock != clock || old.palette != palette ||
       old.program != program || old.shader != shader || old.bass != bass ||
       old.bassSample != bassSample ||
-      old.lightOrigin != lightOrigin || old.stagePlate != stagePlate;
+      old.lightOrigin != lightOrigin || old.stagePlate != stagePlate ||
+      old.albumColorUniform != albumColorUniform;
 }

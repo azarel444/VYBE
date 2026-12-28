@@ -45,4 +45,25 @@ for scene,palette in palettes.items():
   egl.glReadPixels(0,0,W,H,0x1908,0x1401,pixels.ctypes.data)
   assert pixels[:,:,:3].max()>40,(scene,t)
   Image.fromarray(pixels).convert('RGB').save(OUT/f'{scene}-{t}.jpg')
+ if scene=='lightshow':
+  # Every cue on rose/red art: original green/cyan cannot leak through;
+  # preserve neutral speculars while keeping the underlying rig visible.
+  mode=egl.glGetUniformLocation(program,b'uAlbumColors')
+  assert mode>=0
+  egl.glUniform1f(mode,1.)
+  for name,value in zip([b'uA',b'uB',b'uC'],[0xEC2451,0xB91854,0xEC548A]):
+   egl.glUniform3f(egl.glGetUniformLocation(program,name),*[(value>>shift&255)/255 for shift in (16,8,0)])
+  for cue in range(8):
+   t=(cue*3+.5)*.65
+   egl.glUniform1f(egl.glGetUniformLocation(program,b'uTime'),t)
+   egl.glDrawArrays(0x5,0,4)
+   egl.glFinish()
+   pixels=np.empty((H,W,4),np.uint8)
+   egl.glReadPixels(0,0,W,H,0x1908,0x1401,pixels.ctypes.data)
+   rgb=pixels[:,:,:3].astype(np.int16)
+   assert rgb.max()>100,(scene,cue,'dim')
+   assert np.max(rgb[:,:,1]-rgb[:,:,0])<=1,(scene,cue,'green leaked')
+   assert np.max(rgb[:,:,2]-rgb[:,:,0])<=1,(scene,cue,'blue leaked')
+   Image.fromarray(pixels).convert('RGB').save(OUT/f'lightshow-album-{cue}.jpg')
+  print('Verified all eight Lightshow cues: red/rose palette only',flush=True)
  print('Compiled and rendered',scene,flush=True)

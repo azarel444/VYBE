@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'golden_hour_background.dart';
+import 'lightshow_album_colors.dart';
 import 'palette.dart';
 
 /// Automatic native video compatibility renderer. The live shader remains
@@ -51,6 +52,7 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
     'mode': _failed ? 'video failed' : _texture == null ? 'video preparing' : 'native video texture',
     'texturePixels': '${_width.toInt()}x${_height.toInt()}',
     'albumRecolor': _recolor != null,
+    'albumPalette': widget.albumPalette?.colors.map((c) => c.value.toRadixString(16)).toList(),
     'encodedFPS': 30,
     'playbackSpeed': _speed,
     'paused': !_playing,
@@ -143,6 +145,12 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
   // than reconstructs the original shader's individual light contributions.
   void _updateRecolor() {
     final target = widget.albumPalette;
+    if (target != null && widget.asset.startsWith('lightshow_')) {
+      // The full show changes its source colors every few seconds.
+      // Fitting a matrix to three default accents leaks these other hues.
+      _recolor = ColorFilter.matrix(lightshowAlbumMatrix(target));
+      return;
+    }
     if (target == null || (!widget.asset.startsWith('electric_storm_') &&
         !widget.asset.startsWith('digital_rain_') &&
         _samePalette(target, widget.originalPalette))) {
