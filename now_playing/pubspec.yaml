@@ -37,6 +37,7 @@ flutter:
     - assets/coverflow_floor_portrait.png
     - assets/theme_previews/
     - assets/genre_fanart/
+    - assets/artist_catalog/
     - assets/backgrounds/club_stage_plate.webp
     - assets/background_loops/
   shaders:

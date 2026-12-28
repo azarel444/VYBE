@@ -340,10 +340,13 @@ jobs:
           done
           echo '### All fifteen backgrounds: dedicated landscape and portrait H.264 loops verified' >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Verify bundled offline artist catalog
+        run: python3 tools/verify_artist_catalog.py assets/artist_catalog
+
       - run: flutter pub get
 
       - name: Verify profile migration, genre catalog and artwork rotation
-        run: flutter test test/appearance_profiles_test.dart test/genre_fanart_test.dart test/vybe_direct_recovery_test.dart test/fanart_metadata_cache_test.dart test/music_sync_test.dart test/ambient_sync_recovery_test.dart
+        run: flutter test test/appearance_profiles_test.dart test/genre_fanart_test.dart test/artist_catalog_test.dart test/vybe_direct_recovery_test.dart test/fanart_metadata_cache_test.dart test/music_sync_test.dart test/ambient_sync_recovery_test.dart
 
       # A permanent certificate plus a monotonically increasing Android
       # versionCode permits normal update installs without deleting app data.

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'fanart_metadata_cache.dart';
+import 'artist_catalog.dart';
 import 'artist_image_validation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'portable_media_cache.dart';
@@ -103,6 +104,17 @@ class ArtistFanartCache {
     if (ids.isNotEmpty) {
       _artistIds[key] = List.of(ids);
       return ids;
+    }
+
+    // The built-in catalog carries Wikidata's cross-linked MusicBrainz
+    // IDs. Use one unambiguous identity before contacting MusicBrainz.
+    // Persisted IDs still win; existing verified image caches are unchanged.
+    final catalogArtist = await ArtistCatalog.instance.lookup(artist);
+    if (catalogArtist != null && catalogArtist.musicBrainzIds.length == 1) {
+      final verified = List<String>.of(catalogArtist.musicBrainzIds);
+      _confirmedNameMisses.remove(key);
+      _artistIds[key] = verified;
+      return verified;
     }
 
     var completedSearch = false;

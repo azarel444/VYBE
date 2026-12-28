@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show HttpDate;
 import 'net.dart';
+import 'artist_catalog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Advance the family only after its image has had a full turn on screen.
@@ -595,6 +596,40 @@ class GenreFanart {
     if(candidates.length>1||hitIds.contains('incomplete'))return const GenreLookupResult('','Wikidata searched: ambiguous artist');
     return const GenreLookupResult('','Wikidata searched: no verified supported genre');
   }
+  /// Local artist/alias resolution is always tried first, including for queue
+  /// prefetch. A hit never touches Wikidata, its throttle gate, or preferences.
+  static Future<GenreLookupResult?> _fromArtistCatalog(String name) async {
+    var record = await ArtistCatalog.instance.lookup(name);
+    if (record == null) {
+      // Only split explicit featured credits, never ordinary duos, bands or
+      // artist names containing an ampersand or comma.
+      final lead = name.split(RegExp(r'\s+(?:feat(?:uring)?\.?|ft\.?)\s+',caseSensitive:false)).first.trim();
+      if (_key(lead) != _key(name)) {
+        record = await ArtistCatalog.instance.lookup(lead);
+      }
+    }
+    if (record == null || record.genres.isEmpty) return null;
+    var families = familiesForLabels(record.genres);
+    final detail = record.genres.take(12).join(', ');
+    if (families.isEmpty) {
+      // As with the old Wikidata resolver, only explicitly declared parent
+      // genre relationships may fill missing supported subgenres.
+      final levels = await ArtistCatalog.instance.parentGenreLevels(record.genres);
+      for (final parents in levels) {
+        families = familiesForLabels(parents);
+        if (families.isNotEmpty) {
+          return GenreLookupResult(families.first,
+              'VYBE catalog • $detail (verified parent genre)', families);
+        }
+      }
+      // Keep player tags and don't go online merely because a verified genre
+      // has no supported artwork. The explicit Retry button can revalidate it.
+      return GenreLookupResult('', 'VYBE catalog • no supported artwork: $detail');
+    }
+    return GenreLookupResult(families.first,
+        'VYBE catalog • $detail', families);
+  }
+
   static Future<GenreLookupResult> _lookup(String name,String title,String album,{bool force=false,bool interactive=true}) async{
     final key=_trackKey(name,title,album);
     // Share verified cache entries, not failure state or in-flight work,
@@ -602,11 +637,16 @@ class GenreFanart {
     final laneKey=(interactive?'current:':'prefetch:')+key;
     final pending=_pending[laneKey];if(pending!=null)return pending;
     final future=()async{
+      final local = await _fromArtistCatalog(name);
+      if (local != null && local.genre.isNotEmpty) return local;
+      // A true catalog miss, ambiguous identity, or explicit Retry on an
+      // unsupported record retains the existing verified-cache/online path.
       SharedPreferences? p;
       try{p=await SharedPreferences.getInstance();}catch(_){}
       final cached=_cached(p,key,allowOldParent:false)??_cached(p,_artistKey(name),allowOldParent:false);
       if(cached!=null)return cached;
       final legacy=_cached(p,key)??_cached(p,_artistKey(name));
+      if (local != null && !force) return legacy ?? local;
       if(cooldownRemaining>Duration.zero)return legacy??GenreLookupResult('',_cooldownStatus);
       if(!interactive&&prefetchCooldownRemaining>Duration.zero)return legacy??GenreLookupResult('',_prefetchCooldownStatus);
       if(!force&&(_retryAfter[laneKey]?.isAfter(DateTime.now())??false)){
@@ -638,7 +678,7 @@ class GenreFanart {
     final name=artist.trim();
     if(name.isEmpty)return const GenreLookupResult('','Waiting for artist metadata');
     final result=await _lookup(name,title,album,force:force);
-    if(result.genre.isNotEmpty||result.retryable)return result;
+    if(result.genre.isNotEmpty||result.retryable||result.status.startsWith('VYBE catalog •'))return result;
     final lead=name.split(RegExp(r'\s+(?:feat(?:uring)?\.?|ft\.?)\s+',caseSensitive:false)).first.trim();
     if (_key(lead) == _key(name)) return result;
     return await _lookup(lead, title, album, force: force);

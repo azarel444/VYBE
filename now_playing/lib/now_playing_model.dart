@@ -89,7 +89,7 @@ class NowPlayingModel extends ChangeNotifier {
     if (!active || title.trim().isEmpty || artist.trim().isEmpty) return 'Waiting for track metadata';
     if (isSpotifyAdvertisement) return 'Not available for advertisements';
     if (_linkReceiverActive) return genreSource.isEmpty ? 'Waiting for genre from VYBE Connect' : genreSource;
-    if (_genreLookupRunning && _genreLookupTrack == _trackKey) return 'Looking up genre on Wikidata…';
+    if (_genreLookupRunning && _genreLookupTrack == _trackKey) return 'Resolving artist genre…';
     if (_genreRetryTimer?.isActive == true && _genreLookupTrack == _trackKey) {
       final seconds = math.max(0, ((_genreLookupRetry?.difference(DateTime.now()).inMilliseconds ?? 0) / 1000).ceil());
       return '$genreSource • Auto retry #$_genreRetryAttempt in ${seconds}s';
@@ -128,7 +128,7 @@ class NowPlayingModel extends ChangeNotifier {
   String get genreLinkStatus {
     if (!active || title.trim().isEmpty || artist.trim().isEmpty) return 'Waiting for track metadata';
     if (isSpotifyAdvertisement) return 'Not available for advertisements';
-    if (_genreLookupRunning && _genreLookupTrack == _trackKey) return 'Looking up genre on Wikidata…';
+    if (_genreLookupRunning && _genreLookupTrack == _trackKey) return 'Resolving artist genre…';
     if (genreSource.isNotEmpty) return genreSource;
     return 'Waiting to start genre lookup';
   }
@@ -168,7 +168,6 @@ class NowPlayingModel extends ChangeNotifier {
 
   bool get _canPrefetchGenre => !_disposed && _genreLookupEnabled &&
       !_linkReceiverActive && active && playing && !isSpotifyAdvertisement &&
-      GenreFanart.normalize(genre).isNotEmpty &&
       (genreSource == 'Player tag' ||
         (_genreLookupTrack == _trackKey && _genreLookupFinished));
 
@@ -198,8 +197,9 @@ class NowPlayingModel extends ChangeNotifier {
     // Keep one timer, not one task per player position notification.
     if (_genrePrefetchTimer?.isActive == true) return;
     final queuedWait = earliest.difference(DateTime.now());
-    final serviceWait = GenreFanart.prefetchCooldownRemaining;
-    final wait = serviceWait > queuedWait ? serviceWait : queuedWait;
+    // A local-catalog hit does not use the web service or its cooldown.
+    // Misses still get the bounded retry delay inside _prefetchNextGenre.
+    final wait = queuedWait;
     _genrePrefetchTimer = Timer(
         wait > const Duration(milliseconds: 750) ? wait : const Duration(milliseconds: 750),
         () {
@@ -284,7 +284,8 @@ class NowPlayingModel extends ChangeNotifier {
     // result (including prepared cache hits) suppresses a redundant request.
     if (!force && GenreFanart.normalize(genre).isNotEmpty &&
         (genreSource == 'Artist catalog' || genreSource == 'Cached artist catalog' ||
-         genreSource == 'Prefetched artist catalog' || genreSource.startsWith('Cached Wikidata ') ||
+         genreSource == 'Prefetched artist catalog' || genreSource.startsWith('VYBE catalog •') ||
+         genreSource.startsWith('Cached Wikidata ') ||
          genreSource.startsWith('Wikidata artist •') || genreSource.startsWith('Wikidata recording/release •') ||
          genreSource.startsWith('Wikidata verified performer •') ||
          genreSource.startsWith('Player tag + '))) return;
