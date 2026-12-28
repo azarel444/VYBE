@@ -2310,6 +2310,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       'shaders/bioluminescence.frag',
       'shaders/ocean_abyss.frag',
       'shaders/digital_rain.frag',
+      'shaders/lightshow.frag',
     ];
     final selected = AppSettings.premiumSceneIds.indexOf(settings.cinematicPalette);
     final sceneIndex = selected < 0 ? 2 : selected;
@@ -2330,6 +2331,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       ArtPalette(Color(0xFF00E7C6), Color(0xFF247BFF), Color(0xFF8CEFFF)),
       ArtPalette(Color(0xFFFFB342), Color(0xFFFF6210), Color(0xFFFFECD0)),
       ArtPalette(Color(0xFF21F5A0), Color(0xFF008F9B), Color(0xFF8CFFE6)),
+      ArtPalette(Color(0xFF00AFFF), Color(0xFFFF2B70), Color(0xFF83E9FF)),
     ];
     // Use the decoded artwork's palette, regardless of the UI accent palette.
     // Hold the last successful colors briefly across MediaSession track swaps.

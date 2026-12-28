@@ -261,6 +261,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
           'shaders/bioluminescence.frag',
           'shaders/ocean_abyss.frag',
           'shaders/digital_rain.frag',
+          'shaders/lightshow.frag',
         ].contains(widget.shaderAsset),
       );
 
@@ -359,8 +360,11 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
     ui.Image? plate;
     try {
       final program = await ui.FragmentProgram.fromAsset(requested);
-      if (requested == 'shaders/club_stage.frag') {
-        final data = await rootBundle.load('assets/backgrounds/club_stage_plate.webp');
+      if (requested == 'shaders/club_stage.frag' || requested == 'shaders/lightshow.frag') {
+        final plateAsset = requested == 'shaders/lightshow.frag'
+            ? 'assets/backgrounds/lightshow_stage.jpg'
+            : 'assets/backgrounds/club_stage_plate.webp';
+        final data = await rootBundle.load(plateAsset);
         final codec = await ui.instantiateImageCodec(
           data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
         );

@@ -161,7 +161,7 @@ class AppSettings extends ChangeNotifier {
   // Stable stored IDs: the retired Rave scene (18) stays unused so removing
   // it does not renumber existing users' saved animated backgrounds.
   static const premiumSceneIds = <int>[14, 15, 16, 17, 19,
-    20, 21, 22, 23, 24, 25, 26, 27, 28, 29];
+    20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
   // Every available premium scene has a dedicated offline video loop.
   static const premiumVideoSceneIds = premiumSceneIds;
   static const premiumSceneNames = <String>[
@@ -176,6 +176,7 @@ class AppSettings extends ChangeNotifier {
     'Bioluminescence',
     'Golden Cascade',
     'Mirrorball',
+    'Lightshow',
   ];
   int cinematicPalette = 15;
   double cinematicDarkness = 0.0;

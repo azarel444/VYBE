@@ -29,10 +29,11 @@ class GoldenHourVideoHost(
     private val sessions = mutableMapOf<Int, Session>()
     @Volatile private var resumed = true
     private var closed = false
-    private val originalScenes = setOf("golden_hour", "neon_ribbons", "club_stage", "lightstorm", "neon_club")
+    private val originalScenes = setOf("golden_hour", "neon_ribbons", "club_stage", "lightstorm", "neon_club",
+        "electric_storm", "ocean_abyss", "prism", "lightshow")
     private val extendedScenes = setOf(
-        "liquid_chrome", "aurora", "deep_space", "electric_storm", "prism",
-        "ember", "hyperspace", "bioluminescence", "ocean_abyss", "digital_rain"
+        "liquid_chrome", "aurora", "deep_space",
+        "ember", "hyperspace", "bioluminescence", "digital_rain"
     )
 
     private class Session(

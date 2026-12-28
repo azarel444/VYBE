@@ -131,7 +131,7 @@ vec3 face(vec3 p,vec3 n,vec3 rd,float dist,float reflection){
  float shade=max(0.,.44+.56*(1.-r*.85)+.15*q.x-.13*q.y);
  float glass=.12*g(length(q-vec2(-.08,.10)),.13);
  vec3 diode=c*disk*strength*3.1*shade;
- diode+=mix(c,vec3(1.),albumMode()?.035:.78)*core*strength*1.8;
+ diode+=mix(c,vec3(1.),albumMode()?.48:.78)*core*strength*1.8;
  diode+=c*glass*strength;
  vec3 pkg=c*housing*(.028+.09*strength)*lip;
  vec3 glow=c*strength*(.075*g(r,.59)+.19*g(r,.39))*(1.-smoothstep(.38,.50,max(abs(q.x),abs(q.y))));
@@ -239,9 +239,9 @@ vec4 volume(vec3 ro,vec3 rd,float d){
    float band=g(z,1.16);
    float outside=g(wallD(p),1.4);
    float density=.010+.019*field+.058*low*(.20+.80*field);
-   vec3 light=vec3(.015,.020,.026)+tint(0.)*(.036+.23*edge*band+.11*outside);
+   vec3 light=albumMode() ? vec3(.010,.012,.016)+tint(0.)*(.020+.23*edge*band)+lampColor(uB)*.11*outside : vec3(.015,.020,.026)+tint(0.)*(.036+.23*edge*band+.11*outside);
    // The drifting floor fog catches panel light and the slow curved wall's glow.
-   light+=mix(tint(.025),vec3(.20,.26,.32),.35)*low*(.095+.25*field);
+   light+= albumMode()?mix(lampColor(uB),lampColor(uC),.40)*low*(.075+.20*field):mix(tint(.025),vec3(.20,.26,.32),.35)*low*(.095+.25*field);
    float absorb=exp(-density*ds);
    sum+=trans*(1.-absorb)*light;
    trans*=absorb;
@@ -400,7 +400,8 @@ void render(vec2 uv){
  }else{
     col=1.-exp(-col*1.30);
  }
- col=pow(max(col,0.),vec3(.80));
+ // Keep black separation in album mode; intensity is compressed before gamma.
+ col=pow(max(col,0.),vec3(albumMode()?.92:.80));
  fragColor=vec4(sceneGrade(col),1.);
 }
 void main(){

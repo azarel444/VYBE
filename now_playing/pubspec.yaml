@@ -39,6 +39,7 @@ flutter:
     - assets/genre_fanart/
     - assets/artist_catalog/
     - assets/backgrounds/club_stage_plate.webp
+    - assets/backgrounds/lightshow_stage.jpg
     - assets/background_loops/
   shaders:
     - shaders/artist_logo.frag
@@ -58,3 +59,4 @@ flutter:
     - shaders/bioluminescence.frag
     - shaders/ocean_abyss.frag
     - shaders/digital_rain.frag
+    - shaders/lightshow.frag
