@@ -112,6 +112,19 @@ void main() {
     final unusualName = await ArtistCatalog.instance.lookup('</body>');
     expect(GenreFanart.familiesForLabels(unusualName!.genres), contains('vaporwave'));
   });
+  test('full-directory pass resolves Lazerhawk and broad artist associations', () async {
+    final lazerhawk = await ArtistCatalog.instance.lookup('Lazerhawk');
+    expect(lazerhawk?.musicBrainzIds,
+        ['b9e46d1a-9068-4615-9200-90b3d5eae68b']);
+    expect(GenreFanart.familiesForLabels(lazerhawk!.genres), contains('synthwave'));
+    expect((await ArtistCatalog.instance.lookup('Lazer Hawk'))?.id, lazerhawk.id);
+    final retro = await ArtistCatalog.instance.lookup('Elay Arson');
+    expect(GenreFanart.familiesForLabels(retro!.genres), contains('synthwave'));
+    final vapor = await ArtistCatalog.instance.lookup('The Isles of Eternal Chill');
+    expect(GenreFanart.familiesForLabels(vapor!.genres), contains('vaporwave'));
+    expect(vapor.musicBrainzIds, isEmpty);
+    expect(await ArtistCatalog.instance.lookup('Robert Parker'), isNull);
+  });
   test('bundled data resolves a real artist offline', () async {
     final record = await ArtistCatalog.instance.lookup('Metallica');
     expect(record, isNotNull);

@@ -47,6 +47,10 @@ def verify(root: Path):
     assert manifest['name_key_count']==total_keys
     assert manifest['ambiguous_name_keys']==ambiguous
     assert manifest['artist_count']==len(all_ids)
+    if 'directory_seed_count' in manifest:
+        directory_rows=[row for ident,row in all_ids.items() if ident.startswith('vybe:directory-')]
+        assert len(directory_rows)==manifest['directory_seed_count']
+        assert all(not row[2] and row[3] and set(row[3]) <= {'synthwave','vaporwave'} for row in directory_rows)
     assert manifest['artists_with_mbid']==sum(bool(row[2]) for row in all_ids.values())
     assert manifest['genre_label_count']==len(all_genres)
     assert manifest['compressed_bytes']==compressed_bytes

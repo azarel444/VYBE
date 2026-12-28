@@ -246,6 +246,49 @@ def curated(path: Path, artists: dict[str, Artist]):
                 a.genres.clear()
             a.genres.update(x.strip() for x in e.get('genres',[]) if isinstance(x,str) and x.strip())
 
+def directory_seeds(paths: list[Path], artists: dict[str, Artist]) -> int:
+    """Add only directory-listed names absent from higher-confidence sources.
+
+    The directory provides a broad artwork-family association, not a verified
+    MusicBrainz identity or comprehensive artist genre classification. Never
+    merge a name-only seed into a verified record. Later Wikidata/curated hits
+    automatically suppress a matching seed on regeneration.
+    """
+    known = {key(n) for a in artists.values() for n in a.all_names() if key(n)}
+    seen = set()
+    added = 0
+    for path in paths:
+        with path.open(encoding='utf-8') as f:
+            for line_no,line in enumerate(f,1):
+                if not line.strip():
+                    continue
+                e = json.loads(line)
+                name = e.get('name')
+                genres = e.get('genres')
+                source = e.get('source')
+                if not isinstance(name,str) or not key(name) or '://' in name:
+                    raise ValueError(f'{path}:{line_no}: invalid directory name')
+                if not isinstance(genres,list) or not genres or any(g not in ('synthwave','vaporwave') for g in genres):
+                    raise ValueError(f'{path}:{line_no}: unsupported directory genre')
+                if not isinstance(source,str) or not source.startswith('https://'):
+                    raise ValueError(f'{path}:{line_no}: missing directory source')
+                normalized = key(name)
+                if normalized in seen:
+                    raise ValueError(f'{path}:{line_no}: duplicate directory name')
+                seen.add(normalized)
+                if normalized in known:
+                    continue
+                ident = 'vybe:directory-' + hashlib.sha256(normalized.encode('utf-8')).hexdigest()[:24]
+                if ident in artists:
+                    raise ValueError(f'{path}:{line_no}: directory identity collision')
+                a = Artist(ident)
+                a.names.add((0,name))
+                a.genres.update(genres)
+                artists[ident] = a
+                added += 1
+    print(f'Directory seeds: {added:,} new names; {len(seen)-added:,} already resolved or ambiguous in higher-confidence sources')
+    return added
+
 def build_parent_graph(path: Path, output: Path) -> dict:
     labels_by_id = {}
     parents_by_id = defaultdict(set)
@@ -315,8 +358,9 @@ def build(artists: dict[str, Artist], output: Path, scope: str, inputs: list[str
         report.append({'file':path.name,'keys':len(shard),'bytes':len(zipped),
                        'sha256':hashlib.sha256(zipped).hexdigest()})
     manifest = {'schema':1,'shard_count':SHARDS,'hash':'fnv1a32-utf8-mod64',
-        'snapshot_date':snapshot_date,'source':'Wikidata CC0 + separately documented curated additions',
+        'snapshot_date':snapshot_date,'source':'Wikidata CC0 + separately documented curated additions and directory associations',
         'scope':scope,'inputs':inputs,'query_rows':rows,'artist_count':kept,'artists_with_mbid':ids,
+        'directory_seed_count':sum(a.identity.startswith('vybe:directory-') for a in artists.values()),
         'genre_label_count':len(genre_labels),'name_key_count':sum(len(s) for s in shards),
         'ambiguous_name_keys':sum(len(v)>1 for s in shards for v in s.values()),
         'compressed_bytes':sum(r['bytes'] for r in report),'shards':report}
@@ -335,11 +379,12 @@ def main():
     parser.add_argument('--genre-taxonomy',type=Path,help='Wikidata music-genre taxonomy TSV, recommended for production')
     parser.add_argument('--genre-parents',type=Path,help='Verified P279 parent-genre graph TSV')
     parser.add_argument('--curated',type=Path,nargs='*',default=[])
+    parser.add_argument('--directory',type=Path,nargs='*',default=[],help='Lower-priority broad directory associations, never merged by name')
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--scope',required=True,help='Honest description of actual input coverage')
     parser.add_argument('--snapshot-date',required=True)
     args=parser.parse_args()
-    if not (args.tsv or args.dump or args.curated):
+    if not (args.tsv or args.dump or args.curated or args.directory):
         parser.error('Provide at least one data source')
     artists={}
     music_genres=read_genre_taxonomy(args.genre_taxonomy) if args.genre_taxonomy else None
@@ -348,6 +393,8 @@ def main():
         read_dump(args.dump,artists,music_genres)
     for p in args.curated:
         curated(p,artists)
-    build(artists,args.output,args.scope,[p.name for p in args.tsv+args.curated]+([args.dump.name] if args.dump else [])+([args.genre_taxonomy.name] if args.genre_taxonomy else [])+([args.genre_parents.name] if args.genre_parents else []),rows,args.snapshot_date,args.genre_parents)
+    if args.directory:
+        directory_seeds(args.directory, artists)
+    build(artists,args.output,args.scope,[p.name for p in args.tsv+args.curated+args.directory]+([args.dump.name] if args.dump else [])+([args.genre_taxonomy.name] if args.genre_taxonomy else [])+([args.genre_parents.name] if args.genre_parents else []),rows,args.snapshot_date,args.genre_parents)
 if __name__=='__main__':
     main()

@@ -65,6 +65,7 @@ python3 tools/build_artist_catalog.py \
   --genre-taxonomy catalog-query-cache/music_genres.tsv \
   --genre-parents catalog-query-cache/genre_parents.tsv \
   --curated tools/artist_catalog_curated.jsonl \
+  --directory tools/catalog_directory/*.jsonl \
   --snapshot-date YYYY-MM-DD \
   --scope 'Describe only completed query slices and name/genre language coverage' \
   --output assets/artist_catalog
@@ -122,3 +123,27 @@ Discovery leads for the next passes:
 The same-name R&B performer and Swedish synthwave producer Robert Parker
 are separate identities. Both are cataloged; without verified identity data
 the exact name returns an unresolved result rather than incorrect genre art.
+
+
+### Full-directory coverage pass
+
+On December 27 the entire RetroSynth A–Z listing was audited (2,370 distinct
+normalized artist names; 2,200 were absent by name before this pass).
+The public Record Club vaporwave list was accessible through page 5, giving
+150 names. Page 6 redirected to login, so pages 6–14 have not been audited.
+Their 261 advertised remaining listings are not assumed to be covered.
+
+Directory-level associations are stored separately in
+`tools/catalog_directory/*.jsonl`. They are broad scene classifications
+reported by the named directories, NOT individually verified subgenre
+profiles or MusicBrainz artist identifiers. The source page and, when
+available, its linked artist page are documented per entry. The import is
+lower priority than the independently verified data: a matching known name
+or alias (including an ambiguous key) is never overwritten. A later
+Wikidata or individually curated match suppresses the same-name seed when
+the catalog is regenerated. Directory seeds do not invent MBIDs.
+
+The directory pass audits exact names rather than claiming all identities
+behind common artist names have been verified. Same-name collisions remain
+unresolved pending stronger identity evidence. Individually researched
+Lazerhawk and other corrections take precedence over directory seeds.
