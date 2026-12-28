@@ -84,3 +84,41 @@ researched genre labels. A curated entry merges with a unique existing MBID
 where present; name-only collisions are never silently merged. Future versions
 should audit collisions with verified release credits and publish the exact
 catalog as an independently versioned update rather than forcing an APK update.
+
+## Finding remaining gaps
+
+A missing artist is a catalog coverage gap, not evidence that the artist is
+obscure. Audit real artist-name lists locally, without contacting a provider:
+
+```bash
+python3 tools/audit_artist_catalog.py artists.txt --output catalog-gaps.json
+```
+
+Supply one artist name per line. The report separates unknown names,
+ambiguous identities, absent genre data and absent or non-unique MBIDs.
+The last category is independent of genre coverage: a valid offline genre
+match does not require an MBID, but an unambiguous MBID can speed artwork
+retrieval. Research the unresolved cases using artist biographies, label
+pages and verified core identifiers, then add documented curated records.
+Do not resolve same-name artists by assuming the most popular candidate.
+The December 27 refinement adds overlooked darkwave, synthwave, bass music
+and melodic electronic acts, updates Bauhaus with post-punk and Bauhaus 1919,
+and handles two reviewed spelling/punctuation variants. This is a targeted
+coverage pass, not a claim that every artist is represented.
+
+### Directory-led research
+
+Discovery leads for the next passes:
+- https://record.club/genres/vaporwave/artists?page=3 — audit the paginated
+  directory; its classifications are leads, not authoritative identities or
+  genre assignments. The initial targeted pass researched the 30 names on
+  page 3 through independent label, artist and editorial sources.
+- https://www.retrosynthrecords.com/synthwave-directory/synthwave-artists-a-z/
+  — extensive alphabetic directory with direct artist links. Start with an
+  audit of names, then verify specific genres on the linked artist pages.
+  A first 12-artist sample has been checked. Do not assume every entry is
+  strictly synthwave, or merge identically named artists by name alone.
+
+The same-name R&B performer and Swedish synthwave producer Robert Parker
+are separate identities. Both are cataloged; without verified identity data
+the exact name returns an unresolved result rather than incorrect genre art.

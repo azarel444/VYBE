@@ -75,6 +75,43 @@ void main() {
     bundle.put('Missing artist', [['Q123','Missing artist',[],['Pop']]]);
     expect((await catalog.lookup('Missing artist'))?.id, 'Q123');
   });
+  test('curated goth and electronic artists resolve offline', () async {
+    final bauhaus = await ArtistCatalog.instance.lookup('Bauhaus');
+    expect(bauhaus?.id, 'Q180582');
+    expect(bauhaus?.musicBrainzIds, ['0688add2-c282-4ee2-ba61-223ffdb3c201']);
+    expect(GenreFanart.familiesForLabels(bauhaus!.genres),
+        containsAll(['gothic_rock', 'post_punk']));
+    expect((await ArtistCatalog.instance.lookup('Bauhaus 1919'))?.id, bauhaus.id);
+    final result = await GenreFanart.lookupDetailed('Dark Entries','Bauhaus','In the Flat Field');
+    expect(result.status, startsWith('VYBE catalog •'));
+    expect(result.familyIds, containsAll(['gothic_rock','post_punk']));
+    final twinTribes = await ArtistCatalog.instance.lookup('Twin Tribes');
+    expect(twinTribes, isNotNull);
+    expect(GenreFanart.familiesForLabels(twinTribes!.genres),
+        containsAll(['darkwave','post_punk']));
+    expect((await ArtistCatalog.instance.lookup('Kaelan Mikla'))?.id, 'Q54943913');
+    expect((await ArtistCatalog.instance.lookup('Caligula’s Horse'))?.id, 'Q25189199');
+    final bohmer = await ArtistCatalog.instance.lookup('Ben Bohmer');
+    expect(bohmer?.name, 'Ben Böhmer');
+    expect(GenreFanart.familiesForLabels(bohmer!.genres), contains('progressive_house'));
+    final inzo = await ArtistCatalog.instance.lookup('INZO');
+    expect(GenreFanart.familiesForLabels(inzo!.genres), contains('future_bass'));
+  });
+  test('directory discoveries distinguish same-name artists and subgenres', () async {
+    expect(await ArtistCatalog.instance.lookup('Robert Parker'), isNull);
+    final parker = await ArtistCatalog.instance.lookup('Robert Parker',
+        verifiedMbid: '8d37411f-60fd-46ae-b8da-f788d45da46a');
+    expect(GenreFanart.familiesForLabels(parker!.genres), contains('synthwave'));
+    final other = await ArtistCatalog.instance.lookup('Robert Parker',
+        verifiedMbid: '44c4b4a8-12a8-461b-b166-a1ccb704695c');
+    expect(GenreFanart.familiesForLabels(other!.genres), contains('rnb'));
+    final diskette = await ArtistCatalog.instance.lookup('Diskette Park');
+    expect(GenreFanart.familiesForLabels(diskette!.genres), contains('vaporwave'));
+    final dan = await ArtistCatalog.instance.lookup('Dan Terminus');
+    expect(GenreFanart.familiesForLabels(dan!.genres), contains('darksynth'));
+    final unusualName = await ArtistCatalog.instance.lookup('</body>');
+    expect(GenreFanart.familiesForLabels(unusualName!.genres), contains('vaporwave'));
+  });
   test('bundled data resolves a real artist offline', () async {
     final record = await ArtistCatalog.instance.lookup('Metallica');
     expect(record, isNotNull);
