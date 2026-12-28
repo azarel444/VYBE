@@ -34,17 +34,26 @@ vec3 signalColor(float h){
     c=mix(c,vec3(1.,.035,.47),smoothstep(.58,.83,h));
     return mix(c,vec3(1.,.53,.12),smoothstep(.91,1.,h));
 }
+vec3 lightColor(vec3 rgb){
+    return rgb/max(.01,max(rgb.r,max(rgb.g,rgb.b)));
+}
 vec3 grade(vec3 c){
-    // Keep existing scene IDs / palette serialization; the default grade
-    // is rich cyan / ultraviolet / fuchsia with occasional warm pulses.
-    vec3 delta=(uA-vec3(.12941176,.96078431,.62745098))*.45+
-        (uB-vec3(0.,.56078431,.60784314))*.32+
-        (uC-vec3(.54901961,1.,.90196078))*.23;
-    float amount=sat(length(delta)*1.65);
-    vec3 palette=mix(uA,mix(uB,uC,.40),.54);
-    float hi=max(c.r,max(c.g,c.b)),lo=min(c.r,min(c.g,c.b));
-    vec3 mapped=vec3(lo)+(hi-lo)*palette/max(.15,max(palette.r,max(palette.g,palette.b)));
-    return mix(c,mapped,amount);
+    // Original Colors and the video encoder both supply this legacy sentinel.
+    if(distance(uA,vec3(33.,245.,160.)/255.)+
+       distance(uB,vec3(0.,143.,155.)/255.)+
+       distance(uC,vec3(140.,255.,230.)/255.)<.002)return c;
+    // The room has three lighting families: violet, magenta and cyan.
+    // Recover them separately, including bounced light on the ball and floor.
+    float peak=max(c.r,max(c.g,c.b));
+    float low=min(c.r,min(c.g,c.b));
+    vec3 bands=max(vec3(c.b-.64*c.r-.80*c.g,c.r-.36*c.b,c.g-.23*c.b),0.);
+    bands*=bands;
+    float total=dot(bands,vec3(1.));
+    vec3 hue=(lightColor(uA)*bands.x+lightColor(uB)*bands.y+
+              lightColor(uC)*bands.z)/max(.000001,total);
+    // Keep true white glints and dark metal neutral.
+    float chroma=smoothstep(.04,.42,(peak-low)/max(.001,peak));
+    return mix(vec3(peak),lightColor(hue)*peak,chroma);
 }
 struct RoomHit {float d;float face;vec3 pos;vec3 normal;};
 void plane(inout RoomHit hit,vec3 ro,vec3 rd,vec3 n,float k,float face){

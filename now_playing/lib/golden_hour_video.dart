@@ -144,6 +144,7 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
   void _updateRecolor() {
     final target = widget.albumPalette;
     if (target == null || (!widget.asset.startsWith('electric_storm_') &&
+        !widget.asset.startsWith('digital_rain_') &&
         _samePalette(target, widget.originalPalette))) {
       _recolor = null;
       return;
@@ -156,6 +157,29 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
         .51,.51,.51,0,0,
         .51,.51,.51,0,0,
         0,0,0,1,0,
+      ]);
+      return;
+    }
+    if (widget.asset.startsWith('digital_rain_')) {
+      // Mirrorball's baked lights are violet, magenta and cyan. Approximate
+      // the shader's three bands in one pass over the decoded texture.
+      Color lamp(Color color) => HSVColor.fromColor(color).withValue(1).toColor();
+      final a = lamp(target.a), b = lamp(target.b), c = lamp(target.c);
+      // Repeated hues should not triple the brightness on monochrome art.
+      final peak = [a.red + b.red + c.red, a.green + b.green + c.green,
+        a.blue + b.blue + c.blue].reduce((x, y) => x > y ? x : y);
+      final gain = 255.0 * (peak / 510.0).clamp(1.0, 1.5);
+      List<double> row(int primary, int secondary, int accent) => [
+        (1.23 * secondary - .47 * primary) / gain,
+        (1.22 * accent - .66 * primary) / gain,
+        (1.08 * primary - .24 * secondary - .17 * accent) / gain,
+        0, 0,
+      ];
+      _recolor = ColorFilter.matrix(<double>[
+        ...row(a.red, b.red, c.red),
+        ...row(a.green, b.green, c.green),
+        ...row(a.blue, b.blue, c.blue),
+        0, 0, 0, 1, 0,
       ]);
       return;
     }
