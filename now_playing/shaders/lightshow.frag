@@ -19,13 +19,20 @@ float ss(float a,float b,float x){return smoothstep(a,b,x);}
 float sat(float v){return clamp(v,0.,1.);}
 // Mode is explicit, including when art happens to match the default palette.
 bool albumMode(){return uAlbumColors>.5;}
-vec3 lampColor(vec3 c){return c/max(.20,max(c.r,max(c.g,c.b)));}
+vec3 lampColor(vec3 c){
+ float v=max(c.r,max(c.g,c.b));
+ return c/max(.001,v)*(.70+.27*v);
+}
+vec3 bankMask(int bank,float side){
+ int role=0;
+ if(bank==1)role=side<0.?0:1;
+ else if(bank==2)role=side<0.?1:2;
+ else if(bank==3)role=side<0.?2:0;
+ else if(bank==4)role=side<0.?1:2;
+ else if(bank==5)role=side<0.?2:1;
+ return role==0?vec3(1.,0.,0.):role==1?vec3(0.,1.,0.):vec3(0.,0.,1.);
+}
 vec3 palette(int i,bool alternate){
- if(albumMode()) {
-   if(i==0 || i==3)return lampColor(alternate?uB:uA);
-   if(i==1 || i==4)return lampColor(alternate?uC:uA);
-   return lampColor(alternate?uB:uC);
- }
  if(i==0)return alternate?vec3(.035,.92,1.):vec3(.045,.40,1.);
  if(i==1)return alternate?vec3(.06,.32,1.):vec3(.82,.035,.32);
  if(i==2)return alternate?vec3(1.,.58,.05):vec3(1.,.065,.015);
@@ -451,6 +458,8 @@ void main(){
   else if(bank==2)c=side<0.?B:A;
   else if(bank==3||bank==4)c=B;
   else if(bank==5)c=mix(floorAlt(k)?B:A,floorAlt(next)?B:A,blend);
+  // In album mode, accumulate independent bank intensities before coloring.
+  if(albumMode())c=bankMask(bank,side);
   vec2 diff=point-origin;
   // Local incident light on the fixture and its surrounding truss.
   wash+=c*strength*.26*blob(diff,vec2(bank==3?.34:.27,.25),3.8);
@@ -461,8 +470,8 @@ void main(){
    float r=sq(d/5.4);
    float core=exp(-r*58.);
    glow+=.92*(.65*core+.32*exp(-r*15.)+.10*exp(-r*3.7));
-   light+=mix(c,vec3(1.),.88*core)*strength*glow;
-   if(d<1.)light+=mix(c,vec3(1.),.8)*(1.-ss(.55,1.,d*d))*min(1.,strength*.94);
+   light+=(albumMode()?c:mix(c,vec3(1.),.88*core))*strength*glow;
+   if(d<1.)light+=(albumMode()?c:mix(c,vec3(1.),.8))*(1.-ss(.55,1.,d*d))*min(1.,strength*.94);
   }
   if(bank==4) continue;
   vec2 axis=vec2(cos(a),sin(a));
@@ -480,7 +489,7 @@ void main(){
     float core=exp(-23.*x*x),soft=exp(-6.*x*x),halo=exp(-2.2*x*x);
     float fade=(1.-ss(.75,1.,g))*(.72+.28*exp(-g*2.3));
     float alpha=(.85*soft+.50*core+.18*halo)*fade*(.86+.10*noise)*strength*.88*(1.-ss(.78,1.,x));
-    light+=mix(c,vec3(1.),.10*core)*alpha;
+    light+=(albumMode()?c:mix(c,vec3(1.),.10*core))*alpha;
    }
    float ww=mix(w0*3.7,bank==3?.19:.50,g);
    if(across<ww){
@@ -508,7 +517,13 @@ void main(){
  float n=.5+.5*sin(point.x*3.+phase*.3)*sin(point.y*5.-phase*.2);
  // In album mode, the photographed stage supplies texture and neutral
  // material only: baked-in stage tints cannot become stray colored lighting.
- vec3 material=albumMode()?vec3(lum):base;
+ vec3 material=albumMode()?vec3(lum/3.):base;
  vec3 b=material*.105+mat*wash*(2.25+.8*floorMask)+wash*(.04+.045*n)*(1.-.72*floorMask);
- fragColor=vec4(clamp((b+light)*(1.+.10*sat(uBass)),0.,1.),1.);
+ vec3 outColor=(b+light)*(1.+.10*sat(uBass));
+ if(albumMode()){
+  vec3 masks=outColor*.68;
+  masks*=min(1.,.90/max(.001,dot(masks,vec3(1.))));
+  outColor=masks.r*lampColor(uA)+masks.g*lampColor(uB)+masks.b*lampColor(uC);
+ }
+ fragColor=vec4(clamp(outColor,0.,1.),1.);
 }

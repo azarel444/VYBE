@@ -36,7 +36,7 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
   ColorFilter? _recolor;
   static const _originalScenes = <String>{
     'golden_hour', 'neon_ribbons', 'club_stage', 'lightstorm', 'neon_club',
-    'ocean_abyss', 'electric_storm', 'prism', 'lightshow',
+    'ocean_abyss', 'electric_storm', 'prism', 'lightshow', 'lightshow_banks',
   };
   bool get _originalResolution => _originalScenes.contains(
       widget.asset.replaceFirst(RegExp(r'_(?:portrait|landscape)\.mp4$'), ''));
@@ -145,9 +145,10 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
   // than reconstructs the original shader's individual light contributions.
   void _updateRecolor() {
     final target = widget.albumPalette;
-    if (target != null && widget.asset.startsWith('lightshow_')) {
-      // The full show changes its source colors every few seconds.
-      // Fitting a matrix to three default accents leaks these other hues.
+    if (target != null && widget.asset.startsWith('lightshow_banks_')) {
+      // Independent intensity masks, not a colorized beauty render. The
+      // three stored channels are real lighting banks, each with its own
+      // beam, fixture, stage illumination and reflection.
       _recolor = ColorFilter.matrix(lightshowAlbumMatrix(target));
       return;
     }

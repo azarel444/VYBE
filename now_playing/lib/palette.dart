@@ -46,14 +46,18 @@ class ArtAssets {
   final ArtPalette palette;
   /// Artwork-derived lighting accents with stricter chromatic support.
   final ArtPalette ambientPalette;
+  /// Stage lamps preserve substantial muted/bright cover accents independently.
+  final ArtPalette sceneLightingPalette;
   /// Legacy compatibility flag. Decodable images are not rejected based on
   /// their color distribution or layout; minimalist album covers are valid.
   final bool flat;
   /// Fraction of the blurred artwork in the left/center text area that is near-white.
   final double nearWhiteTextCoverage;
   ArtAssets(this.bytes, this.tiny, this.palette,
-      {ArtPalette? ambientPalette, this.flat = false, this.nearWhiteTextCoverage = 0})
-      : ambientPalette = ambientPalette ?? palette;
+      {ArtPalette? ambientPalette, ArtPalette? sceneLightingPalette,
+       this.flat = false, this.nearWhiteTextCoverage = 0})
+      : ambientPalette = ambientPalette ?? palette,
+        sceneLightingPalette = sceneLightingPalette ?? ambientPalette ?? palette;
 
   static Future<ArtAssets?> load(Uint8List bytes) async {
     ui.Codec? codec;
@@ -68,8 +72,10 @@ class ArtAssets {
       // A valid decoded image is artwork. Do not guess whether it is a
       // placeholder from pixel colors: that rejects real minimalist covers.
       const flat = false;
-      return ArtAssets(bytes, img, palettes[0], ambientPalette: palettes[1], flat: flat,
-          nearWhiteTextCoverage: data == null ? 0 : _nearWhiteCoverage(data, img.width, img.height));
+      return ArtAssets(bytes, img, palettes[0], ambientPalette: palettes[1],
+          sceneLightingPalette: data == null ? ArtPalette.neutral :
+              lightshowPaletteFromPixels(data, img.width, img.height),
+          flat: flat, nearWhiteTextCoverage: data == null ? 0 : _nearWhiteCoverage(data, img.width, img.height));
     } catch (_) {
       return null;
     } finally {
@@ -266,6 +272,89 @@ class ArtAssets {
             math.min(1.0, rawThird.saturation * 1.1), rawThird.value * .72);
     final screen = ArtPalette(_vivid(rawFirst), _vivid(screenSecond), _vivid(screenThird));
     return <ArtPalette>[screen, ambient];
+  }
+
+  /// Sample the current cover, not its UI gradient or the ambient-strip
+  /// palette. Keep coherent secondary colors even when dark/muted (navy sky,
+  /// olive grass, red lettering). Never synthesize an absent hue.
+  static ArtPalette lightshowPaletteFromPixels(ByteData d, int w, int h) {
+    const bins = 24;
+    final n = w * h;
+    if (n == 0) return ArtPalette.neutral;
+    final count = List<int>.filled(bins, 0);
+    final strong = List<int>.filled(bins, 0);
+    final coherent = List<int>.filled(bins, 0);
+    final weights = List<double>.filled(bins, 0);
+    final sx = List<double>.filled(bins, 0);
+    final sy = List<double>.filled(bins, 0);
+    final sat = List<double>.filled(bins, 0);
+    final val = List<double>.filled(bins, 0);
+    final labels = Uint8List(n);
+    var neutral = 0;
+    for (var i = 0; i < n; i++) {
+      final hsv = HSVColor.fromColor(Color.fromARGB(255, d.getUint8(i * 4),
+          d.getUint8(i * 4 + 1), d.getUint8(i * 4 + 2)));
+      final score = hsv.saturation * hsv.value;
+      if (hsv.saturation < .18 && hsv.value > .45) neutral++;
+      if (hsv.saturation < .16 || hsv.value < .12 || score < .07) continue;
+      final k = ((hsv.hue + 7.5) ~/ 15) % bins;
+      labels[i] = k + 1;
+      count[k]++;
+      if (hsv.saturation >= .48 && hsv.value >= .38 && score >= .22) strong[k]++;
+      weights[k] += score;
+      final rad = hsv.hue * math.pi / 180;
+      sx[k] += math.cos(rad) * score;
+      sy[k] += math.sin(rad) * score;
+      sat[k] += hsv.saturation * score;
+      val[k] += hsv.value * score;
+    }
+    bool adjacent(int label, int i) {
+      final other = labels[i];
+      if (other == 0) return false;
+      final distance = (label - other).abs();
+      return distance <= 1 || distance == bins - 1;
+    }
+    for (var i = 0; i < n; i++) {
+      final label = labels[i];
+      if (label == 0) continue;
+      var support = 0;
+      if (i % w > 0 && adjacent(label, i - 1)) support++;
+      if (i % w + 1 < w && adjacent(label, i + 1)) support++;
+      if (i >= w && adjacent(label, i - w)) support++;
+      if (i + w < n && adjacent(label, i + w)) support++;
+      if (support >= 2) coherent[label - 1]++;
+    }
+    final candidates = List<int>.generate(bins, (i) => i).where((i) =>
+        weights[i] > 0 &&
+        ((count[i] >= math.max(12, n * .015) &&
+          coherent[i] >= math.max(10, n * .012) && weights[i] >= n * .002) ||
+         (strong[i] >= math.max(12, n * .006) &&
+          coherent[i] >= math.max(10, n * .004)))).toList()
+      ..sort((a, b) => weights[b].compareTo(weights[a]));
+    if (candidates.isEmpty) return ArtPalette.neutral;
+    HSVColor representative(int i) {
+      final hue = (math.atan2(sy[i], sx[i]) * 180 / math.pi + 360) % 360;
+      return HSVColor.fromAHSV(1, hue,
+          (sat[i] / weights[i]).clamp(0.0, 1.0).toDouble(),
+          (val[i] / weights[i]).clamp(0.0, 1.0).toDouble());
+    }
+    final selected = <HSVColor>[];
+    // A prominent light neutral is a legitimate lamp on mostly white covers.
+    final limit = neutral >= n * .25 ? 2 : 3;
+    for (final i in candidates) {
+      final color = representative(i);
+      if (selected.any((c) => _hueDist(c.hue, color.hue) < 20)) continue;
+      selected.add(color);
+      if (selected.length == limit) break;
+    }
+    if (neutral >= n * .25) {
+      selected.add(const HSVColor.fromAHSV(1, 0, 0, .82));
+    }
+    // Repeat a real color if there are fewer than three supported accents.
+    final a = selected.first.toColor();
+    final b = selected.length > 1 ? selected[1].toColor() : a;
+    final c = selected.length > 2 ? selected[2].toColor() : a;
+    return ArtPalette(a, b, c);
   }
 
   static double _hueDist(double a, double b) {

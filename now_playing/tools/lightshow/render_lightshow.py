@@ -39,6 +39,7 @@ fg=program(shader('beam.vert'),shader('beam.frag'),['aPos','aUV','aCol','aMode']
 washProgram=program(shader('beam.vert'),shader('wash.frag'),['aPos','aUV','aCol','aMode'])
 cameraProgram=program(shader('camera.vert'),shader('camera.frag'),['aPos'])
 CAMERA_MOTION=max(0.,min(1.,float(os.environ.get('VYBE_CAMERA_MOTION','1'))))
+BANK_MASKS=os.environ.get('VYBE_BANK_MASKS','0')=='1'
 for n,ret,args in [('glGenTextures',None,[I,P]),('glBindTexture',None,[U,U]),('glTexParameteri',None,[U,U,I]),('glTexImage2D',None,[U,I,I,I,I,I,U,U,P]),('glUniform1i',None,[I,I])]:globals()[n]=fn(gl,n,ret,args)
 plate=np.array(Image.open(ROOT.parent.parent/'assets/backgrounds/lightshow_stage.jpg').convert('RGB'),dtype=np.uint8)
 PH,PW=plate.shape[:2];ratio=PW/PH;scale=W/H
@@ -115,6 +116,13 @@ def cue(k,g,side,f,x,y,phase):
  # Floor units sweep in opposing fans and forward toward the camera.
  d=[(-side*(.30+.65*f),1.),(side*(.35+.6*f),-.85),(-side*(.30+f),.85),(side*(.35+.65*f),-.9),(-side*(.35+.8*f),.75),(side*(.30+.85*f),.8),(-side*(.50+.6*f),-.8),(-side*(.30+.6*f),1.)]
  return angle(*d[k]),[.58,.75,.83,.65,.72,.57,.75,.82][k]
+def bank_mask(g,side):
+ # Keep three independently illuminated banks in every cue. Each stored
+ # RGB channel is a physical light group, not a hue from the beauty clip.
+ role={'ring':0,'arch':0 if side<0 else 1,
+       'over':1 if side<0 else 2,'wing':2 if side<0 else 0,
+       'cluster':1 if side<0 else 2,'floor':2 if side<0 else 1}[g]
+ return np.eye(3)[role]
 def scene(t):
  L,R=palettes(t)
  phase=TAU*t/LENGTH;q=(t%LENGTH)/3.;k=int(q);local=q-k;blend=smooth((local-.61)/.39)
@@ -137,6 +145,7 @@ def scene(t):
    col=mix(floorCues[k],floorCues[(k+1)%8],blend)
   elif g=='arch': col=L if side<0 else R
   else: col=R if side<0 else L
+  if BANK_MASKS: col=bank_mask(g,side)
   radius=radius/PH*2/crop[1]
   # Smoother, bright volumetric spotlight cores; side banks use fine sharp lasers.
   w0=max(.014,radius*2.1);w1=.26 if g=='ring' else .29
@@ -169,6 +178,7 @@ def scene(t):
  return np.array(buf,np.float32),np.array(wash,np.float32)
 def draw_batch(programId,arr,t):
  glUseProgram(programId);glUniform1f(glGetUniformLocation(programId,b't'),t)
+ glUniform1f(glGetUniformLocation(programId,b'bankMasks'),float(BANK_MASKS))
  glEnable(0x0BE2);glBlendFunc(1,1)
  for i,(s,offset) in enumerate([(2,0),(2,2),(4,4),(1,8)]):
   glEnableVertexAttribArray(i);glVertexAttribPointer(i,s,0x1406,0,36,arr.ctypes.data+offset*4)
@@ -184,6 +194,7 @@ def frame(t):
  glActiveTexture(0x84C0);glBindTexture(0x0DE1,tex);glUniform1i(glGetUniformLocation(bg,b'plate'),0)
  glActiveTexture(0x84C1);glBindTexture(0x0DE1,field);glUniform1i(glGetUniformLocation(bg,b'lightField'),1)
  glUniform1f(glGetUniformLocation(bg,b't'),t);glUniform2f(glGetUniformLocation(bg,b'crop'),*crop)
+ glUniform1f(glGetUniformLocation(bg,b'bankMasks'),float(BANK_MASKS))
  glEnableVertexAttribArray(0);glVertexAttribPointer(0,2,0x1406,0,0,quad.ctypes.data);glDrawArrays(0x5,0,4)
  # Pass 3: light volume, emissive lenses, and specular floor reflection.
  draw_batch(fg,arr,t)
@@ -191,7 +202,7 @@ def frame(t):
  # Because it acts after relighting, no beam can drift away from the physical lens.
  glBindFramebuffer(0x8D40,0);glViewport(0,0,W,H);glDisable(0x0BE2);glUseProgram(cameraProgram)
  glActiveTexture(0x84C0);glBindTexture(0x0DE1,sceneTex);glUniform1i(glGetUniformLocation(cameraProgram,b'sceneImage'),0)
- for name,value in [('t',t),('motion',CAMERA_MOTION),('ar',scale)]:glUniform1f(glGetUniformLocation(cameraProgram,name.encode()),value)
+ for name,value in [('t',t),('motion',CAMERA_MOTION),('ar',scale),('bankMasks',float(BANK_MASKS))]:glUniform1f(glGetUniformLocation(cameraProgram,name.encode()),value)
  glEnableVertexAttribArray(0);glVertexAttribPointer(0,2,0x1406,0,0,quad.ctypes.data);glDrawArrays(0x5,0,4)
  glFinish();pixels=np.empty((H,W,4),np.uint8);glReadPixels(0,0,W,H,0x1908,0x1401,pixels.ctypes.data);return pixels[::-1].copy()
 if __name__=='__main__':

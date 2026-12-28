@@ -932,11 +932,11 @@ class AppSettings extends ChangeNotifier {
       debugPrint('VYBE settings synchronization failed: $e');
     });
     final p = await SharedPreferences.getInstance();
-    headUnitDevice = (p.getString('vybe_device_type') ??
-        (p.getString('link_role') == 'receiver' ? 'head_unit' : 'phone')) == 'head_unit';
     // The Drive overlay uses a separate Flutter engine with its own cache.
     // Refresh from Android storage before reading changes made by that engine.
     await p.reload();
+    headUnitDevice = (p.getString('vybe_device_type') ??
+        (p.getString('link_role') == 'receiver' ? 'head_unit' : 'phone')) == 'head_unit';
     theme = _int(p, 'theme', 0, 0, themeNames.length - 1);
     visualizer = p.getBool('visualizer') ?? true;
     diagonalWaveStyle = _int(p, 'diagonalWaveStyle', 0, 0, 2);

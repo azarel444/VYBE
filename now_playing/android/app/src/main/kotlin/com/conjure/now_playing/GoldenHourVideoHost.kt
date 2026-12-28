@@ -30,7 +30,7 @@ class GoldenHourVideoHost(
     @Volatile private var resumed = true
     private var closed = false
     private val originalScenes = setOf("golden_hour", "neon_ribbons", "club_stage", "lightstorm", "neon_club",
-        "electric_storm", "ocean_abyss", "prism", "lightshow")
+        "electric_storm", "ocean_abyss", "prism", "lightshow", "lightshow_banks")
     private val extendedScenes = setOf(
         "liquid_chrome", "aurora", "deep_space",
         "ember", "hyperspace", "bioluminescence", "digital_rain"

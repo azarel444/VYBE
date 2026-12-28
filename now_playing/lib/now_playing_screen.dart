@@ -22,6 +22,7 @@ import 'package:flutter/scheduler.dart';
 
 import 'effects.dart';
 import 'golden_hour_background.dart';
+import 'background_video_policy.dart';
 import 'golden_hour_video.dart';
 import 'refraction_shader.dart';
 import 'fx_adaptive.dart';
@@ -388,6 +389,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // Sticky for this screen session: video recovery must not trigger a
   // repeated trial of an expensive live shader.
   final Map<String, String> _sceneVideoFallbacks = {};
+  int? _lastSceneQualityMode;
   void _useSceneVideo(String scene, String reason) {
     if (!mounted || _sceneVideoFallbacks.containsKey(scene) || widget.driveHost) return;
     setState(() => _sceneVideoFallbacks[scene] = reason);
@@ -1019,6 +1021,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       model.setVisualizer(wantsRealAudio);
     }
     _syncFxGovernor();
+    if (_lastSceneQualityMode != settings.fxPerformanceMode) {
+      _lastSceneQualityMode = settings.fxPerformanceMode;
+      _sceneVideoFallbacks.clear();
+    }
     _fxTier = _autoQualityRequested ? _fxGovernor.tier :
         (settings.fxPerformanceMode == 1 || settings.performance) ? 0 : 2;
     model.setArtLookup(settings.artLookup);
@@ -2275,7 +2281,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   // rather than a device-brand blacklist; only the background is resampled.
   double get _sceneRenderScale {
     if (settings.fxPerformanceMode == 2) return 1.0;
-    if (_headUnitControls || settings.headUnitDevice) {
+    if (_headUnitControls) {
       if (settings.performance || settings.fxPerformanceMode == 1) return .30;
       if (!_autoQualityRequested) return .50;
       return _fxTier == 0 ? .30 : _fxTier == 1 ? .38 : .50;
@@ -2334,25 +2340,31 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       ArtPalette(Color(0xFF00AFFF), Color(0xFFFF2B70), Color(0xFF83E9FF)),
     ];
     // Use the decoded artwork's palette, regardless of the UI accent palette.
-    // Hold the last successful colors briefly across MediaSession track swaps.
+    // Existing scenes hold the last colors briefly across track swaps.
     final shader = sceneAssets[sceneIndex];
     final scene = shader.split('/').last.replaceAll('.frag', '');
     // Lightshow amplifies even small color errors into bright beams. Use the
     // current cover's stricter lighting palette, not UI accents or a previous
     // song's colors. With no decoded art, use neutral light until it arrives.
     final albumPalette = scene == 'lightshow'
-        ? model.art?.ambientPalette ?? ArtPalette.neutral
+        ? model.art?.sceneLightingPalette ?? ArtPalette.neutral
         : model.art?.palette ?? _lastArtPalette ?? ArtPalette.fallback;
     // Both orientations have bundled native-video equivalents. Auto mode
     // can fall back to them without replacing the live shader on fast GPUs.
     final canUseVideo = !widget.driveHost &&
         AppSettings.premiumVideoSceneIds.contains(AppSettings.premiumSceneIds[sceneIndex]);
-    final preferVideo = canUseVideo && (_headUnitControls || settings.headUnitDevice ||
-        settings.performance || settings.fxPerformanceMode == 1 ||
-        _sceneVideoFallbacks.containsKey(scene));
+    final preferVideo = preferBackgroundVideo(
+      available: canUseVideo, headUnit: _headUnitControls,
+      qualityMode: settings.fxPerformanceMode,
+      shaderFailed: _sceneVideoFallbacks.containsKey(scene),
+    );
     final size = MediaQuery.sizeOf(context);
     final portrait = size.height > size.width;
-    final clip = '${scene}_${portrait ? "portrait" : "landscape"}.mp4';
+    // A dedicated RGB intensity-mask clip stores independent lamp banks.
+    // Only the mask is recolored; the approved multicolor clip is untouched.
+    final videoScene = scene == 'lightshow' && settings.animationUseAlbumColors
+        ? 'lightshow_banks' : scene;
+    final clip = '${videoScene}_${portrait ? "portrait" : "landscape"}.mp4';
     Widget live({bool watch = true}) => GoldenHourBackground(
       key: ValueKey(sceneAssets[sceneIndex]),
       time: _time,
@@ -2366,7 +2378,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       renderScale: _sceneRenderScale,
       adaptive: _autoQualityRequested,
       renderStats: _premiumSceneStats,
-      frameIntervalMs: (_headUnitControls || settings.headUnitDevice) && _sceneRenderScale < .99 ? 42 : 34,
+      frameIntervalMs: _headUnitControls && _sceneRenderScale < .99 ? 42 : 34,
       paused: syncedPause || _diagnosticThemes || _sceneCovered || (!_appResumed && !widget.driveHost),
       lightOrigin: sceneIndex == 0 ? _goldenHourLightOrigin() : null,
       shaderAsset: sceneAssets[sceneIndex],

@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:now_playing/lightshow_album_colors.dart';
@@ -52,6 +53,65 @@ void main() {
       final pixel = transform(matrix, rgb);
       expect(pixel[0], closeTo(pixel[1], .001));
       expect(pixel[1], closeTo(pixel[2], .001));
+    }
+  });
+  ArtPalette swatches(List<Color> colors, List<int> widths) {
+    const w = 100, h = 96;
+    final pixels = ByteData(w * h * 4);
+    for (var y = 0; y < h; y++) {
+      var x = 0;
+      for (var i = 0; i < colors.length; i++) {
+        for (var j = 0; j < widths[i]; j++, x++) {
+          final n = (y * w + x) * 4;
+          pixels.setUint8(n, colors[i].red);
+          pixels.setUint8(n + 1, colors[i].green);
+          pixels.setUint8(n + 2, colors[i].blue);
+          pixels.setUint8(n + 3, 255);
+        }
+      }
+    }
+    return ArtAssets.lightshowPaletteFromPixels(pixels, w, h);
+  }
+
+  bool containsHue(ArtPalette palette, double hue, [double tolerance = 16]) =>
+      palette.colors.any((c) {
+        final hsv = HSVColor.fromColor(c);
+        final d = (hsv.hue - hue).abs();
+        return hsv.saturation > .15 && (d < tolerance || 360 - d < tolerance);
+      });
+
+  test('dark blue and gold both survive a warm-dominant cover', () {
+    final p = swatches([const Color(0xffbf946a), const Color(0xff193e63),
+        const Color(0xffe9dca9)], [60, 25, 15]);
+    expect(containsHue(p, 32), true);
+    expect(containsHue(p, 210), true);
+  });
+  test('red lettering remains beside skin tones and actual white', () {
+    final p = swatches([const Color(0xffe6ded8), const Color(0xffa86a49),
+        const Color(0xffbf1825)], [61, 27, 12]);
+    expect(containsHue(p, 355), true);
+    expect(p.colors.any((c) => HSVColor.fromColor(c).saturation < .05), true);
+  });
+  test('earth-tone cover keeps muted olive and brown as separate lights', () {
+    final p = swatches([const Color(0xff63412c), const Color(0xff666438),
+        const Color(0xffbcaca0)], [54, 35, 11]);
+    expect(containsHue(p, 23), true);
+    expect(containsHue(p, 58), true);
+  });
+  test('blue-dominant cover retains smaller orange accent', () {
+    final p = swatches([const Color(0xff136cab), const Color(0xfff76b10),
+        const Color(0xff0a3247)], [75, 12, 13]);
+    expect(containsHue(p, 205), true);
+    expect(containsHue(p, 25), true);
+  });
+  test('bank masks leave luminance headroom even when three lamps overlap', () {
+    final matrix = lightshowAlbumMatrix(const ArtPalette(
+        Color(0xffe7b26a), Color(0xff1d73bb), Color(0xffe8dfc9)));
+    for (final rgb in <List<double>>[
+      [229, 0, 0], [0, 229, 0], [0, 0, 229], [78, 78, 73], [125, 52, 52],
+    ]) {
+      final result = transform(matrix, rgb);
+      expect(result.every((v) => v < 235), true);
     }
   });
 }

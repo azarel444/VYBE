@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [golden_hour, neon_ribbons, club_stage, lightstorm, neon_club, liquid_chrome, aurora, deep_space, electric_storm, prism, ember, hyperspace, bioluminescence, ocean_abyss, digital_rain, lightshow]
+        scene: [golden_hour, neon_ribbons, club_stage, lightstorm, neon_club, liquid_chrome, aurora, deep_space, electric_storm, prism, ember, hyperspace, bioluminescence, ocean_abyss, digital_rain, lightshow, lightshow_banks]
         orientation: [landscape, portrait]
     env:
       SCENE: ${{ matrix.scene }}
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v5
       # Separate quality-first cache; never reuse a build #1067 compressed clip.
       - name: Restore quality-first scene render
-        if: ${{ !contains(fromJSON('["lightstorm","ocean_abyss","electric_storm","prism","lightshow"]'), matrix.scene) }}
+        if: ${{ !contains(fromJSON('["lightstorm","ocean_abyss","electric_storm","prism","lightshow","lightshow_banks"]'), matrix.scene) }}
         uses: actions/cache@v5
         with:
           path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
@@ -47,7 +47,7 @@ jobs:
           key: background-approved-v1-${{ matrix.scene }}-${{ matrix.orientation }}-${{ hashFiles(format('now_playing/shaders/{0}.frag', matrix.scene), 'now_playing/tools/render_approved_scene.py', 'now_playing/tools/approved_scene_post/*.frag', 'now_playing/tools/background_video_encoding.py') }}
           restore-keys: ${{ steps.cascade-cache.outputs.restore }}
       - name: Restore approved Prism and Lightshow render
-        if: ${{ contains(fromJSON('["prism","lightshow"]'), matrix.scene) }}
+        if: ${{ contains(fromJSON('["prism","lightshow","lightshow_banks"]'), matrix.scene) }}
         uses: actions/cache@v5
         with:
           path: now_playing/assets/background_loops/${{ matrix.scene }}_${{ matrix.orientation }}.mp4
@@ -67,7 +67,7 @@ jobs:
           case "$SCENE" in
             lightstorm|ocean_abyss|electric_storm) RENDERER=tools/render_approved_scene.py ;;
             prism) RENDERER=tools/render_prism_loop.py ;;
-            lightshow) RENDERER=tools/render_lightshow_loop.py ;;
+            lightshow|lightshow_banks) RENDERER=tools/render_lightshow_loop.py ;;
           esac
           if [ ! -s "$FILE" ]; then
             sudo apt-get update
@@ -323,7 +323,7 @@ jobs:
           python3 -m pip install --quiet lxml
           python3 tools/extend_riot_font.py
 
-      - name: Download all thirty-two verified background loops
+      - name: Download all thirty-four verified background loops
         uses: actions/download-artifact@v4
         with:
           pattern: background-loop-*
@@ -337,18 +337,18 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y ffmpeg
           fi
-          for scene in golden_hour neon_ribbons club_stage lightstorm neon_club liquid_chrome aurora deep_space electric_storm prism ember hyperspace bioluminescence ocean_abyss digital_rain lightshow; do
+          for scene in golden_hour neon_ribbons club_stage lightstorm neon_club liquid_chrome aurora deep_space electric_storm prism ember hyperspace bioluminescence ocean_abyss digital_rain lightshow lightshow_banks; do
             for orientation in landscape portrait; do
               case "$scene" in
                 lightstorm|ocean_abyss|electric_storm) renderer=tools/render_approved_scene.py ;;
                 prism) renderer=tools/render_prism_loop.py ;;
-                lightshow) renderer=tools/render_lightshow_loop.py ;;
+                lightshow|lightshow_banks) renderer=tools/render_lightshow_loop.py ;;
                 *) renderer=tools/render_extended_background_loop.py ;;
               esac
               python3 "$renderer" --scene "$scene" --orientation "$orientation" --verify-only
             done
           done
-          echo '### All sixteen backgrounds: dedicated landscape and portrait H.264 loops verified' >> "$GITHUB_STEP_SUMMARY"
+          echo '### All sixteen backgrounds plus Lightshow bank masks: portrait and landscape H.264 loops verified' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify bundled offline artist catalog
         run: python3 tools/verify_artist_catalog.py assets/artist_catalog
@@ -356,7 +356,7 @@ jobs:
       - run: flutter pub get
 
       - name: Verify profile migration, genre catalog and artwork rotation
-        run: flutter test test/appearance_profiles_test.dart test/genre_fanart_test.dart test/artist_catalog_test.dart test/vybe_direct_recovery_test.dart test/fanart_metadata_cache_test.dart test/music_sync_test.dart test/ambient_sync_recovery_test.dart test/lightshow_album_colors_test.dart
+        run: flutter test test/appearance_profiles_test.dart test/genre_fanart_test.dart test/artist_catalog_test.dart test/vybe_direct_recovery_test.dart test/fanart_metadata_cache_test.dart test/music_sync_test.dart test/ambient_sync_recovery_test.dart test/lightshow_album_colors_test.dart test/background_video_policy_test.dart
 
       # A permanent certificate plus a monotonically increasing Android
       # versionCode permits normal update installs without deleting app data.
@@ -438,7 +438,7 @@ jobs:
               with ZipFile(apk) as archive:
                   items = archive.infolist()
                   loops = [i for i in items if 'flutter_assets/assets/background_loops/' in i.filename and i.filename.endswith('.mp4')]
-                  assert len(loops) == 32, f"{apk.name}: missing backgrounds ({len(loops)}/32)"
+                  assert len(loops) == 34, f"{apk.name}: missing backgrounds ({len(loops)}/34)"
                   genre = [i for i in items if 'flutter_assets/assets/genre_fanart/' in i.filename and i.filename.endswith('.webp')]
                   line = (f"{apk.name}: {apk.stat().st_size / 1e6:.1f} MB total, "
                           f"{sum(i.compress_size for i in loops) / 1e6:.1f} MB video, "
