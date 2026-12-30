@@ -1,6 +1,6 @@
 precision highp float;
 varying vec2 p;
-uniform sampler2D sceneImage;
+uniform sampler2D sceneImage,intersectionImage;
 uniform float t, motion, ar, bankMasks;
 // Gentle continuous virtual camera: two opposing arcs, returning to the wide shot.
 // Use a projective transform rather than uneven distortions; straight light beams stay straight.
@@ -19,8 +19,21 @@ void main(){
  vec2 pan=m*vec2(.105*sway,.045*push+.005*sin(phase*2.));
  vec2 source=q/(zoom*w)+pan;
  vec2 uv=source*.5+.5;
- vec4 scene=texture2D(sceneImage,clamp(uv,0.,1.));
- // Reserve overlap headroom before compression and palette composition.
- if(bankMasks>.5)scene.rgb*=min(1.,.90/max(.001,dot(scene.rgb,vec3(1.))));
+ vec2 coord=clamp(uv,0.,1.);
+ vec4 scene=texture2D(sceneImage,coord);
+ vec2 crossData=texture2D(intersectionImage,coord).rg/.38;
+ float crossEnergy=max(0.,.5*(crossData.x*crossData.x-crossData.y));
+ float bloom=smoothstep(.006,.16,crossEnergy);
+ float spark=smoothstep(.045,.48,crossEnergy);
+ if(bankMasks>.5){
+  float energy=max(.001,dot(scene.rgb,vec3(1.)));
+  float level=.92*(1.-exp(-energy*1.72));
+  level+=(1.-level)*(.30*bloom+.66*spark);
+  // The encoded RGB values remain independent real light banks. Crossing
+  // highlights get more intensity and a little shared-bank glow.
+  scene.rgb=mix(scene.rgb/energy,vec3(1./3.),.10*bloom+.25*spark)*level;
+ }else{
+  scene.rgb+=vec3(.05*bloom+.20*spark);
+ }
  gl_FragColor=scene;
 }

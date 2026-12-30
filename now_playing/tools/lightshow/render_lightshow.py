@@ -5,7 +5,9 @@ import numpy as np
 from ctypes import c_uint as U,c_int as I,c_float as F,c_void_p as P,c_char_p as S
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT.parent))
+sys.path.insert(0,str(ROOT))
 from background_video_encoding import quality_video_args
+from choreography import cue
 os.environ.setdefault('EGL_PLATFORM','surfaceless')
 os.environ.setdefault('LP_NUM_THREADS','8')
 egl=C.CDLL('libEGL.so.1'); gl=C.CDLL('libGLESv2.so.2')
@@ -37,6 +39,7 @@ def shader(name):return (ROOT/'shaders'/name).read_text()
 bg=program(shader('stage.vert'),shader('stage.frag'),['aPos'])
 fg=program(shader('beam.vert'),shader('beam.frag'),['aPos','aUV','aCol','aMode'])
 washProgram=program(shader('beam.vert'),shader('wash.frag'),['aPos','aUV','aCol','aMode'])
+intersectionProgram=program(shader('beam.vert'),shader('intersection.frag'),['aPos','aUV','aCol','aMode'])
 cameraProgram=program(shader('camera.vert'),shader('camera.frag'),['aPos'])
 CAMERA_MOTION=max(0.,min(1.,float(os.environ.get('VYBE_CAMERA_MOTION','1'))))
 BANK_MASKS=os.environ.get('VYBE_BANK_MASKS','0')=='1'
@@ -56,6 +59,16 @@ for pname,val in [(0x2801,0x2601),(0x2800,0x2601),(0x2802,0x812F),(0x2803,0x812F
 glTexImage2D(0x0DE1,0,0x1908,LW,LH,0,0x1908,0x1401,None)
 fbo=U();glGenFramebuffers(1,C.byref(fbo));glBindFramebuffer(0x8D40,fbo)
 glFramebufferTexture2D(0x8D40,0x8CE0,0x0DE1,field,0)
+assert glCheckFramebufferStatus(0x8D40)==0x8CD5
+glBindFramebuffer(0x8D40,0)
+# Half-resolution energy buffer: keeps tiny intersecting beam cores bright
+# without confusing a single spotlight or the stage wash for a crossing.
+OW,OH=max(160,W//2),max(90,H//2)
+intersectionTex=U();glGenTextures(1,C.byref(intersectionTex));glBindTexture(0x0DE1,intersectionTex)
+for pname,val in [(0x2801,0x2601),(0x2800,0x2601),(0x2802,0x812F),(0x2803,0x812F)]:glTexParameteri(0x0DE1,pname,val)
+glTexImage2D(0x0DE1,0,0x1908,OW,OH,0,0x1908,0x1401,None)
+intersectionFbo=U();glGenFramebuffers(1,C.byref(intersectionFbo));glBindFramebuffer(0x8D40,intersectionFbo)
+glFramebufferTexture2D(0x8D40,0x8CE0,0x0DE1,intersectionTex,0)
 assert glCheckFramebufferStatus(0x8D40)==0x8CD5
 glBindFramebuffer(0x8D40,0)
 # Full-resolution scene texture; all stage, reflections and beam passes share the virtual camera.
@@ -95,27 +108,6 @@ def angle(dx,dy):return math.atan2(dy,dx)
 def interpangle(a,b,s):return a+s*((b-a+math.pi)%TAU-math.pi)
 # Group-specific fan formations, sweeps, and alternating bank chases.
 # 24 seconds, eight three-second cues.  Fixture origins do not move.
-def cue(k,g,side,f,x,y,phase):
- side=side or (1 if x>=0 else -1)
- if g=='ring':
-  r=angle(x,y-.11)
-  turns=[.78,-.45,1.48,2.06,.12,-.90,2.35,.52]
-  power=[.32,.95,.20,.90,.58,.25,.92,.65]
-  return r+turns[k]+.28*math.sin(phase*3),power[k]
- if g=='arch':
-  d=[(-side*(.5+f),-.95),(side*(.60+.8*f),-.32-.25*f),(-side*(.40+.8*f),-.7+.9*f),(side*(.3+.6*f),-.85),(-side*(.82+.2*f),.65-.95*f),(-side*(.35+f),-.9),(side*(.7+.45*f),.3-.7*f),(-side*(.65+.8*f),-.7+.4*f)]
-  return angle(*d[k]),[.94,.34,.88,.28,.84,.72,.34,.88][k]
- if g=='over':
-  d=[(-side*(.3+.9*f),-1.),(side*(.15+.5*f),-.75),(-side*(.2+.85*f),-.4-.5*f),(side*(.2+.7*f),-.8),(-side*(.35+.8*f),-.6),(side*(.5+.6*f),-.55),(-side*(.5+.8*f),-.9),(-side*(.14+.5*f),-.9)]
-  return angle(*d[k]),[.56,.30,.76,.40,.76,.80,.42,.72][k]
- if g=='wing':
-  d=[(-side*1.5,.7-1.4*f),(side*1.5,.22-.44*f),(-side*1.5,.25-.5*f),(side*1.5,.35-.7*f),(-side*1.5,-.65+1.3*f),(-side*1.5,.8-1.6*f),(side*1.5,.22-.44*f),(-side*1.5,.2-.4*f)]
-  return angle(*d[k]),[.65,.80,.4,.75,.85,.65,.95,.65][k]
- if g=='cluster':
-  return angle(-side*.4,.3),[.65,.82,.55,.90,.73,.55,1.,.7][k]
- # Floor units sweep in opposing fans and forward toward the camera.
- d=[(-side*(.30+.65*f),1.),(side*(.35+.6*f),-.85),(-side*(.30+f),.85),(side*(.35+.65*f),-.9),(-side*(.35+.8*f),.75),(side*(.30+.85*f),.8),(-side*(.50+.6*f),-.8),(-side*(.30+.6*f),1.)]
- return angle(*d[k]),[.58,.75,.83,.65,.72,.57,.75,.82][k]
 def bank_mask(g,side):
  # Keep three independently illuminated banks in every cue. Each stored
  # RGB channel is a physical light group, not a hue from the beauty clip.
@@ -186,6 +178,9 @@ def draw_batch(programId,arr,t):
  for i in range(1,4):glDisableVertexAttribArray(i)
 def frame(t):
  arr,wash=scene(t)
+ # Additional small energy pass for bright crossing cores.
+ glBindFramebuffer(0x8D40,intersectionFbo);glViewport(0,0,OW,OH);glClearColor(0.,0.,0.,0.);glClear(0x4000)
+ draw_batch(intersectionProgram,arr,t)
  # Pass 1: accumulate moving light on a small render target.
  glBindFramebuffer(0x8D40,fbo);glViewport(0,0,LW,LH);glClearColor(0.,0.,0.,0.);glClear(0x4000)
  draw_batch(washProgram,wash,t)
@@ -202,6 +197,7 @@ def frame(t):
  # Because it acts after relighting, no beam can drift away from the physical lens.
  glBindFramebuffer(0x8D40,0);glViewport(0,0,W,H);glDisable(0x0BE2);glUseProgram(cameraProgram)
  glActiveTexture(0x84C0);glBindTexture(0x0DE1,sceneTex);glUniform1i(glGetUniformLocation(cameraProgram,b'sceneImage'),0)
+ glActiveTexture(0x84C1);glBindTexture(0x0DE1,intersectionTex);glUniform1i(glGetUniformLocation(cameraProgram,b'intersectionImage'),1)
  for name,value in [('t',t),('motion',CAMERA_MOTION),('ar',scale),('bankMasks',float(BANK_MASKS))]:glUniform1f(glGetUniformLocation(cameraProgram,name.encode()),value)
  glEnableVertexAttribArray(0);glVertexAttribPointer(0,2,0x1406,0,0,quad.ctypes.data);glDrawArrays(0x5,0,4)
  glFinish();pixels=np.empty((H,W,4),np.uint8);glReadPixels(0,0,W,H,0x1908,0x1401,pixels.ctypes.data);return pixels[::-1].copy()

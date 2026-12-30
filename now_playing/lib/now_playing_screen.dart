@@ -2365,6 +2365,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final videoScene = scene == 'lightshow' && settings.animationUseAlbumColors
         ? 'lightshow_banks' : scene;
     final clip = '${videoScene}_${portrait ? "portrait" : "landscape"}.mp4';
+    // The 74-light scene uses an adaptive live target in Auto/Performance.
+    // Maximum remains true full-resolution GPU rendering when requested.
+    final liveScale = scene == 'lightshow' && settings.fxPerformanceMode != 2
+        ? math.min(.94, _sceneRenderScale) : _sceneRenderScale;
     Widget live({bool watch = true}) => GoldenHourBackground(
       key: ValueKey(sceneAssets[sceneIndex]),
       time: _time,
@@ -2375,10 +2379,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // Read real kick transients at each GPU repaint, not smoothed or
       // simulated visualizer bass at the last widget rebuild.
       bassSample: _sampleKick,
-      renderScale: _sceneRenderScale,
+      renderScale: liveScale,
       adaptive: _autoQualityRequested,
       renderStats: _premiumSceneStats,
-      frameIntervalMs: _headUnitControls && _sceneRenderScale < .99 ? 42 : 34,
+      frameIntervalMs: _headUnitControls && liveScale < .99 ? 42 : 34,
       paused: syncedPause || _diagnosticThemes || _sceneCovered || (!_appResumed && !widget.driveHost),
       lightOrigin: sceneIndex == 0 ? _goldenHourLightOrigin() : null,
       shaderAsset: sceneAssets[sceneIndex],

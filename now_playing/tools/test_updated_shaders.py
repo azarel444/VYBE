@@ -35,6 +35,14 @@ for scene,palette in palettes.items():
  if scene=='lightshow':
   egl.glActiveTexture(0x84C0);egl.glBindTexture(0x0DE1,egl.tex)
   egl.glUniform1i(egl.glGetUniformLocation(program,b'uStagePlate'),0)
+  cueData=np.fromfile(ROOT/'assets/backgrounds/lightshow_cues.rgba',np.uint8)
+  assert cueData.size==148*1441*4
+  cueTex=egl.U();egl.glGenTextures(1,C.byref(cueTex))
+  egl.glActiveTexture(0x84C1);egl.glBindTexture(0x0DE1,cueTex)
+  for pn,pv in [(0x2801,0x2601),(0x2800,0x2601),(0x2802,0x812F),(0x2803,0x812F)]:egl.glTexParameteri(0x0DE1,pn,pv)
+  egl.glTexImage2D(0x0DE1,0,0x1908,148,1441,0,0x1908,0x1401,cueData.ctypes.data)
+  egl.glUniform1i(egl.glGetUniformLocation(program,b'uFixtureCues'),1)
+
  egl.glEnableVertexAttribArray(0)
  egl.glVertexAttribPointer(0,2,0x1406,0,0,egl.quad.ctypes.data)
  for t in (0.,4.):
@@ -53,6 +61,7 @@ for scene,palette in palettes.items():
   egl.glUniform1f(mode,1.)
   for name,value in zip([b'uA',b'uB',b'uC'],[0xEC2451,0xB91854,0xEC548A]):
    egl.glUniform3f(egl.glGetUniformLocation(program,name),*[(value>>shift&255)/255 for shift in (16,8,0)])
+  highlightCount=0
   for cue in range(8):
    t=(cue*3+.5)*.65
    egl.glUniform1f(egl.glGetUniformLocation(program,b'uTime'),t)
@@ -62,8 +71,10 @@ for scene,palette in palettes.items():
    egl.glReadPixels(0,0,W,H,0x1908,0x1401,pixels.ctypes.data)
    rgb=pixels[:,:,:3].astype(np.int16)
    assert rgb.max()>100,(scene,cue,'dim')
+   highlightCount+=int((rgb.max(axis=2)>225).sum())
    assert np.max(rgb[:,:,1]-rgb[:,:,0])<=1,(scene,cue,'green leaked')
    assert np.max(rgb[:,:,2]-rgb[:,:,0])<=1,(scene,cue,'blue leaked')
    Image.fromarray(pixels).convert('RGB').save(OUT/f'lightshow-album-{cue}.jpg')
-  print('Verified all eight Lightshow cues: red/rose palette only',flush=True)
+  assert highlightCount>20, 'No bright intersection cores across eight cues'
+  print('Verified all eight Lightshow cues: independent red/rose palette and bright crossings',flush=True)
  print('Compiled and rendered',scene,flush=True)

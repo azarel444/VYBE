@@ -353,6 +353,9 @@ jobs:
       - name: Verify bundled offline artist catalog
         run: python3 tools/verify_artist_catalog.py assets/artist_catalog
 
+      - name: Verify Lightshow live fixture pose data
+        run: python3 tools/lightshow/generate_live_cues.py --verify
+
       - run: flutter pub get
 
       - name: Verify profile migration, genre catalog and artwork rotation

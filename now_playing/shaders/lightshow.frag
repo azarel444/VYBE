@@ -10,6 +10,7 @@ uniform vec3 uC;
 uniform float uBass;
 uniform float uAlbumColors;
 uniform sampler2D uStagePlate;
+uniform sampler2D uFixtureCues;
 out vec4 fragColor;
 const float TAU=6.28318530718;
 const float PI=3.14159265359;
@@ -343,62 +344,16 @@ vec4 lampData(int i){
   }
  }
 }
-vec2 cue(int k,int bank,float side,float f,vec2 o,float phase){
- if(bank==0){
-  float r=atan(o.y-.10,o.x);
-  float a=.52;float power=.65;
-  if(k==0){a=.78;power=.32;}
-  else if(k==1){a=-.45;power=.95;}
-  else if(k==2){a=1.48;power=.20;}
-  else if(k==3){a=2.06;power=.90;}
-  else if(k==4){a=.12;power=.58;}
-  else if(k==5){a=-.90;power=.25;}
-  else if(k==6){a=2.35;power=.92;}
-  return vec2(r+a+.28*sin(phase*3.),power);
- }
- vec2 d=vec2(-side*(.65+.8*f),-.7+.4*f);float power=.88;
- if(bank==1){
-  if(k==0){d=vec2(-side*(.5+f),-.95);power=.94;}
-  else if(k==1){d=vec2(side*(.60+.8*f),-.32-.25*f);power=.34;}
-  else if(k==2){d=vec2(-side*(.40+.8*f),-.7+.9*f);power=.88;}
-  else if(k==3){d=vec2(side*(.3+.6*f),-.85);power=.28;}
-  else if(k==4){d=vec2(-side*(.82+.2*f),.65-.95*f);power=.84;}
-  else if(k==5){d=vec2(-side*(.35+f),-.9);power=.72;}
-  else if(k==6){d=vec2(side*(.7+.45*f),.3-.7*f);power=.34;}
- }else if(bank==2){
-  d=vec2(-side*(.14+.5*f),-.9);power=.72;
-  if(k==0){d=vec2(-side*(.3+.9*f),-1.);power=.56;}
-  else if(k==1){d=vec2(side*(.15+.5*f),-.75);power=.30;}
-  else if(k==2){d=vec2(-side*(.2+.85*f),-.4-.5*f);power=.76;}
-  else if(k==3){d=vec2(side*(.2+.7*f),-.8);power=.40;}
-  else if(k==4){d=vec2(-side*(.35+.8*f),-.6);power=.76;}
-  else if(k==5){d=vec2(side*(.5+.6*f),-.55);power=.80;}
-  else if(k==6){d=vec2(-side*(.5+.8*f),-.9);power=.42;}
- }else if(bank==3){
-  d=vec2(-side*1.5,.2-.4*f);power=.65;
-  if(k==0){d=vec2(-side*1.5,.7-1.4*f);power=.65;}
-  else if(k==1){d=vec2(side*1.5,.22-.44*f);power=.80;}
-  else if(k==2){d=vec2(-side*1.5,.25-.5*f);power=.40;}
-  else if(k==3){d=vec2(side*1.5,.35-.7*f);power=.75;}
-  else if(k==4){d=vec2(-side*1.5,-.65+1.3*f);power=.85;}
-  else if(k==5){d=vec2(-side*1.5,.8-1.6*f);power=.65;}
-  else if(k==6){d=vec2(side*1.5,.22-.44*f);power=.95;}
- }else if(bank==4){
-  d=vec2(-side*.4,.3);power=.70;
-  if(k==0)power=.65;else if(k==1)power=.82;else if(k==2)power=.55;
-  else if(k==3)power=.90;else if(k==4)power=.73;
-  else if(k==5)power=.55;else if(k==6)power=1.;
- }else{
-  d=vec2(-side*(.30+.6*f),1.);power=.82;
-  if(k==0){d=vec2(-side*(.30+.65*f),1.);power=.58;}
-  else if(k==1){d=vec2(side*(.35+.6*f),-.85);power=.75;}
-  else if(k==2){d=vec2(-side*(.30+f),.85);power=.83;}
-  else if(k==3){d=vec2(side*(.35+.65*f),-.9);power=.65;}
-  else if(k==4){d=vec2(-side*(.35+.8*f),.75);power=.72;}
-  else if(k==5){d=vec2(side*(.30+.85*f),.8);power=.57;}
-  else if(k==6){d=vec2(-side*(.50+.6*f),-.8);power=.75;}
- }
- return vec2(atan(d.y,d.x),power);
+// A tiny pose lookup replaces the per-pixel cue branches, atan, trigonometry
+// and power envelopes for all 74 lights. Data, not video: RGB holds packed
+// 16-bit axis components and power. Alpha stays opaque.
+vec3 fixturePose(int i,float elapsed){
+ float x=2.*float(i);
+ float y=(elapsed*60.+.5)/1441.;
+ vec3 hi=texture(uFixtureCues,vec2((x+.5)/148.,y)).rgb;
+ vec3 lo=texture(uFixtureCues,vec2((x+1.5)/148.,y)).rgb;
+ vec2 axis=2.*((hi.rg*65280.+lo.rg*255.)/65535.)-1.;
+ return vec3(axis,hi.b);
 }
 bool floorAlt(int k){return k!=2 && k!=5 && k!=7;}
 vec2 cameraPoint(vec2 p,float ar,float phase){
@@ -441,18 +396,23 @@ void main(){
  vec3 A=mix(palette(h,false),palette(hn,false),fader);
  vec3 B=mix(palette(h,true),palette(hn,true),fader);
  vec3 wash=vec3(0.),light=vec3(0.);
+ float beamEnergy=0.,beamSquares=0.;
  float noise=fract(sin(dot(floor(point*vec2(45.,31.)),vec2(127.1,311.7)))*43758.5453);
  for(int i=0;i<74;i++){
   int bank=groupAt(i);
   vec4 data=lampData(i);
   vec2 origin=vec2((2.*data.x-1.)/crop.x*ar,(1.-2.*data.y)/crop.y);
   float side=sign(data.w),f=data.z,radius=abs(data.w)/941.*2./crop.y;
-  vec2 qa=cue(k,bank,side,f,origin,phase);
-  vec2 qb=cue(next,bank,side,f,origin,phase);
-  float a=qa.x+blend*(mod(qb.x-qa.x+PI,TAU)-PI);
-  a+=(bank==1||bank==2||bank==5?.29:.13)*sin(phase*8.+f*.8)*side;
-  float wave=.5+.5*cos(phase*24.-f*TAU+(side>=0.?0.:PI*.15));
-  float strength=mix(qa.y,qb.y,blend)*(bank==3||bank==4?.68+.32*wave:.47+.53*pow(wave,1.5))*(1.-.16*sin(PI*blend));
+  vec2 diff=point-origin;
+  if(bank==4 && (abs(diff.x)>max(.27,radius*10.) ||
+                 abs(diff.y)>max(.25,radius*10.)))continue;
+  vec3 pose=fixturePose(i,elapsed);
+  vec2 axis=pose.xy;
+  float strength=pose.z;
+  if(bank==0){
+   vec2 radial=normalize(vec2(origin.x,origin.y-.10));
+   axis=vec2(radial.x*axis.x-radial.y*axis.y,radial.y*axis.x+radial.x*axis.y);
+  }
   vec3 c=A;
   if(bank==1)c=side<0.?A:B;
   else if(bank==2)c=side<0.?B:A;
@@ -460,21 +420,19 @@ void main(){
   else if(bank==5)c=mix(floorAlt(k)?B:A,floorAlt(next)?B:A,blend);
   // In album mode, accumulate independent bank intensities before coloring.
   if(albumMode())c=bankMask(bank,side);
-  vec2 diff=point-origin;
   // Local incident light on the fixture and its surrounding truss.
   wash+=c*strength*.26*blob(diff,vec2(bank==3?.34:.27,.25),3.8);
   float dist2=dot(diff,diff);
   if(dist2<sq(radius*10.)){
-   float d=length(diff)/max(radius,.001);
-   float glow=exp(-sq(d/10.)*3.3)*.47*.30;
-   float r=sq(d/5.4);
+   float d2=dist2/max(radius*radius,.000001);
+   float glow=exp(-d2*.033)*.47*.30;
+   float r=d2/29.16;
    float core=exp(-r*58.);
    glow+=.92*(.65*core+.32*exp(-r*15.)+.10*exp(-r*3.7));
    light+=(albumMode()?c:mix(c,vec3(1.),.88*core))*strength*glow;
-   if(d<1.)light+=(albumMode()?c:mix(c,vec3(1.),.8))*(1.-ss(.55,1.,d*d))*min(1.,strength*.94);
+   if(d2<1.)light+=(albumMode()?c:mix(c,vec3(1.),.8))*(1.-ss(.55,1.,d2))*min(1.,strength*.94);
   }
   if(bank==4) continue;
-  vec2 axis=vec2(cos(a),sin(a));
   float along=dot(diff,axis);
   float across=abs(dot(diff,vec2(-axis.y,axis.x)));
   float w0=max(.014,radius*2.1),w1=bank==0?.26:.29;
@@ -490,6 +448,10 @@ void main(){
     float fade=(1.-ss(.75,1.,g))*(.72+.28*exp(-g*2.3));
     float alpha=(.85*soft+.50*core+.18*halo)*fade*(.86+.10*noise)*strength*.88*(1.-ss(.78,1.,x));
     light+=(albumMode()?c:mix(c,vec3(1.),.10*core))*alpha;
+    // The cross term is zero for a single beam and rises at intersections.
+    float narrow=(.65*core+.35*soft)*fade*strength*.88;
+    beamEnergy+=narrow;
+    beamSquares+=narrow*narrow;
    }
    float ww=mix(w0*3.7,bank==3?.19:.50,g);
    if(across<ww){
@@ -497,7 +459,7 @@ void main(){
     wash+=c*strength*.17*exp(-x*x*4.5)*(.85-.50*g)*(1.-ss(.65,1.,g))*(1.-ss(.76,1.,x));
    }
   }
-  if(axis.y<-.22){
+  if(point.y<-.55 && axis.y<-.22){
    float hit=(-.72-origin.y)/axis.y;
    if(hit>.05&&hit<3.2){
     float hx=origin.x+axis.x*hit;
@@ -520,10 +482,21 @@ void main(){
  vec3 material=albumMode()?vec3(lum/3.):base;
  vec3 b=material*.105+mat*wash*(2.25+.8*floorMask)+wash*(.04+.045*n)*(1.-.72*floorMask);
  vec3 outColor=(b+light)*(1.+.10*sat(uBass));
+ float crossEnergy=max(0.,.5*(beamEnergy*beamEnergy-beamSquares));
+ float bloom=ss(.006,.16,crossEnergy);
+ float spark=ss(.045,.48,crossEnergy);
  if(albumMode()){
   vec3 masks=outColor*.68;
-  masks*=min(1.,.90/max(.001,dot(masks,vec3(1.))));
-  outColor=masks.r*lampColor(uA)+masks.g*lampColor(uB)+masks.b*lampColor(uC);
+  float energy=max(.001,dot(masks,vec3(1.)));
+  vec3 hue=(masks.r*lampColor(uA)+masks.g*lampColor(uB)+masks.b*lampColor(uC))/energy;
+  // Soft shoulder keeps individual beams and overlapping cores distinct.
+  float level=.92*(1.-exp(-energy*1.72));
+  level+=(1.-level)*(.30*bloom+.66*spark);
+  // A localized bright core and a softer surrounding glow. Neither is
+  // present on a single beam, and the lamp colors stay independently visible.
+  outColor=mix(hue,vec3(1.),.20*bloom+.48*spark)*level;
+ }else{
+  outColor+=vec3(.05*bloom+.20*spark);
  }
  fragColor=vec4(clamp(outColor,0.,1.),1.);
 }

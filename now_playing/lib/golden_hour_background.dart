@@ -67,6 +67,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
   double _lastBass = -1;
   ui.FragmentShader? _directShader;
   ui.Image? _stagePlate;
+  ui.Image? _fixtureCues;
   int _shaderLoadSerial = 0;
   double _dpr = 1;
   double _captureScale = 1;
@@ -159,7 +160,14 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
         DateTime.now().isBefore(_retryAt)) return;
     _rendering = true;
     final generation = _generation;
-    final scale = _captureScale;
+    // Lightshow starts with an appropriately sized live GPU target rather
+    // than shading every physical pixel of a high-density phone display.
+    // Keep a sharp enough stage (up to 1024px long edge), then let the existing
+    // measured capture governor lower its scale if a device is under load.
+    final targetBase = widget.shaderAsset == 'shaders/lightshow.frag'
+        ? math.min(_dpr, 1024.0 / math.max(_viewport.width, _viewport.height))
+        : 1.0;
+    final scale = _captureScale * targetBase;
     final size = Size(math.max(1, (_viewport.width * scale).round()).toDouble(),
         math.max(1, (_viewport.height * scale).round()).toDouble());
     final recorder = ui.PictureRecorder();
@@ -222,6 +230,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
         bassSample: widget.bassSample,
         lightOrigin: widget.lightOrigin,
         stagePlate: _stagePlate,
+        fixtureCues: _fixtureCues,
         albumColorUniform: widget.shaderAsset == 'shaders/lightshow.frag'
             ? widget.albumColors : null,
         programAssetUsesLightOrigin: widget.shaderAsset == 'shaders/golden_hour.frag',
@@ -272,6 +281,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
     _animationTicker.dispose();
     _directShader?.dispose();
     _stagePlate?.dispose();
+    _fixtureCues?.dispose();
     widget.renderStats?.detach(this);
     _texture.value?.dispose();
     _texture.dispose();
@@ -310,6 +320,8 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
       _directShader = null;
       _stagePlate?.dispose();
       _stagePlate = null;
+      _fixtureCues?.dispose();
+      _fixtureCues = null;
       _resetCaptureQuality();
       _load();
     }
@@ -331,6 +343,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
     final requested = widget.shaderAsset;
     final serial = ++_shaderLoadSerial;
     ui.Image? plate;
+    ui.Image? cues;
     try {
       final program = await ui.FragmentProgram.fromAsset(requested);
       if (requested == 'shaders/club_stage.frag' || requested == 'shaders/lightshow.frag') {
@@ -347,6 +360,26 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
           codec.dispose();
         }
       }
+      if (requested == 'shaders/lightshow.frag') {
+        final bytes = await rootBundle.load('assets/backgrounds/lightshow_cues.rgba');
+        if (bytes.lengthInBytes != 148 * 1441 * 4) {
+          throw StateError('Invalid Lightshow fixture pose table');
+        }
+        final buffer = await ui.ImmutableBuffer.fromUint8List(
+            bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes));
+        ui.ImageDescriptor? descriptor;
+        ui.Codec? codec;
+        try {
+          descriptor = ui.ImageDescriptor.raw(buffer, width: 148, height: 1441,
+              pixelFormat: ui.PixelFormat.rgba8888);
+          codec = await descriptor.instantiateCodec();
+          cues = (await codec.getNextFrame()).image;
+        } finally {
+          codec?.dispose();
+          descriptor?.dispose();
+          buffer.dispose();
+        }
+      }
       if (mounted && widget.shaderAsset == requested &&
           serial == _shaderLoadSerial) {
         final shader = program.fragmentShader();
@@ -357,6 +390,9 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
           _stagePlate?.dispose();
           _stagePlate = plate;
           plate = null;
+          _fixtureCues?.dispose();
+          _fixtureCues = cues;
+          cues = null;
         });
       }
     } catch (error) {
@@ -365,6 +401,7 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
           serial == _shaderLoadSerial) _requestVideo('live scene unavailable');
     } finally {
       plate?.dispose();
+      cues?.dispose();
     }
   }
 
@@ -427,6 +464,7 @@ class _GoldenHourPainter extends CustomPainter {
   final double Function()? bassSample;
   final Offset? lightOrigin;
   final ui.Image? stagePlate;
+  final ui.Image? fixtureCues;
   final bool? albumColorUniform;
   final bool programAssetUsesBass;
   final bool programAssetUsesLightOrigin;
@@ -434,7 +472,7 @@ class _GoldenHourPainter extends CustomPainter {
     required this.program, required this.shader, required this.clock, required this.palette,
     required this.bass, this.bassSample, required this.programAssetUsesBass,
     required this.programAssetUsesLightOrigin,
-    required this.lightOrigin, required this.stagePlate,
+    required this.lightOrigin, required this.stagePlate, required this.fixtureCues,
     required this.albumColorUniform,
   }) : super(repaint: clock);
 
@@ -469,6 +507,8 @@ class _GoldenHourPainter extends CustomPainter {
     }
     final plate = stagePlate;
     if (plate != null) shader.setImageSampler(0, plate);
+    final poses = fixtureCues;
+    if (poses != null) shader.setImageSampler(1, poses);
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }
 
@@ -478,5 +518,5 @@ class _GoldenHourPainter extends CustomPainter {
       old.program != program || old.shader != shader || old.bass != bass ||
       old.bassSample != bassSample ||
       old.lightOrigin != lightOrigin || old.stagePlate != stagePlate ||
-      old.albumColorUniform != albumColorUniform;
+      old.albumColorUniform != albumColorUniform || old.fixtureCues != fixtureCues;
 }

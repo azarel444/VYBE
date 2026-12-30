@@ -40,6 +40,7 @@ flutter:
     - assets/artist_catalog/
     - assets/backgrounds/club_stage_plate.webp
     - assets/backgrounds/lightshow_stage.jpg
+    - assets/backgrounds/lightshow_cues.rgba
     - assets/background_loops/
   shaders:
     - shaders/artist_logo.frag
