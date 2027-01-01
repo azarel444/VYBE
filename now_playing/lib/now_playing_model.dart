@@ -1,3 +1,4 @@
+import 'track_tempo.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -1498,6 +1499,7 @@ class NowPlayingModel extends ChangeNotifier {
   static const _trackTempoCacheLimit = 500;
   final _trackTempos = <String, double>{};
   double? _heldBpm;
+  bool _remotePlayback = false;
 
   Future<void> _loadTrackTempos() async {
     try {
@@ -1517,7 +1519,7 @@ class NowPlayingModel extends ChangeNotifier {
       }
       // Startup metadata may have arrived before the async cache read.
       if (active && _heldBpm == null && !isSpotifyAdvertisement) {
-        final cached = _trackTempos[_trackKey];
+        final cached = _remotePlayback ? cachedTrackTempo(_trackTempos, _trackKey) : _trackTempos[_trackKey];
         if (cached != null) {
           _heldBpm = cached;
           notifyListeners();
@@ -1571,7 +1573,7 @@ class NowPlayingModel extends ChangeNotifier {
     if (e is! Uint8List) return;
     fft = e;
     fftFrame++;
-    if (active && playing) {
+    if (active && playing && (!_remotePlayback || isLinkReceiver)) {
       _localMusic.frame(_musicClock.elapsedMilliseconds, e, fftFrame);
       final detected = _localMusic.stableBpm;
       if (detected != null && !isLinkReceiver && _heldBpm == null &&
@@ -1952,6 +1954,9 @@ class NowPlayingModel extends ChangeNotifier {
     // left out of the key: it must not count as a track change.
     final key = '$title|$artist|$album';
     final changed = key != _trackKey;
+    final remote = m['remotePlayback'] == true;
+    if (remote != _remotePlayback) _localMusic.reset();
+    _remotePlayback = remote;
     if (changed) {
       _resetMusic();
       _heldBpm = _trackTempos[key];
@@ -1961,6 +1966,9 @@ class NowPlayingModel extends ChangeNotifier {
         suppliedBpm >= 40 && suppliedBpm <= 240) {
       _heldBpm = suppliedBpm;
       _rememberTrackTempo(key, suppliedBpm);
+    }
+    if (active && _remotePlayback && !isSpotifyAdvertisement) {
+      _heldBpm ??= cachedTrackTempo(_trackTempos, key);
     }
     final suppliedGenre = (m['genre'] as String?) ?? '';
     if (changed) {

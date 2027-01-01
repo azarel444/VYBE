@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [golden_hour, neon_ribbons, club_stage, lightstorm, neon_club, liquid_chrome, aurora, deep_space, electric_storm, prism, ember, hyperspace, bioluminescence, ocean_abyss, digital_rain, lightshow, lightshow_banks]
+        scene: [golden_hour, neon_ribbons, club_stage, lightstorm, neon_club, deep_space, electric_storm, prism, hyperspace, bioluminescence, ocean_abyss, digital_rain, lightshow, lightshow_banks]
         orientation: [landscape, portrait]
     env:
       SCENE: ${{ matrix.scene }}
@@ -323,7 +323,7 @@ jobs:
           python3 -m pip install --quiet lxml
           python3 tools/extend_riot_font.py
 
-      - name: Download all thirty-four verified background loops
+      - name: Download all twenty-eight verified background loops
         uses: actions/download-artifact@v4
         with:
           pattern: background-loop-*
@@ -337,7 +337,7 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y ffmpeg
           fi
-          for scene in golden_hour neon_ribbons club_stage lightstorm neon_club liquid_chrome aurora deep_space electric_storm prism ember hyperspace bioluminescence ocean_abyss digital_rain lightshow lightshow_banks; do
+          for scene in golden_hour neon_ribbons club_stage lightstorm neon_club deep_space electric_storm prism hyperspace bioluminescence ocean_abyss digital_rain lightshow lightshow_banks; do
             for orientation in landscape portrait; do
               case "$scene" in
                 lightstorm|ocean_abyss|electric_storm) renderer=tools/render_approved_scene.py ;;
@@ -348,7 +348,7 @@ jobs:
               python3 "$renderer" --scene "$scene" --orientation "$orientation" --verify-only
             done
           done
-          echo '### All sixteen backgrounds plus Lightshow bank masks: portrait and landscape H.264 loops verified' >> "$GITHUB_STEP_SUMMARY"
+          echo '### All thirteen backgrounds plus Lightshow bank masks: portrait and landscape H.264 loops verified' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify bundled offline artist catalog
         run: python3 tools/verify_artist_catalog.py assets/artist_catalog
@@ -359,7 +359,7 @@ jobs:
       - run: flutter pub get
 
       - name: Verify profile migration, genre catalog and artwork rotation
-        run: flutter test test/appearance_profiles_test.dart test/genre_fanart_test.dart test/artist_catalog_test.dart test/vybe_direct_recovery_test.dart test/fanart_metadata_cache_test.dart test/music_sync_test.dart test/ambient_sync_recovery_test.dart test/lightshow_album_colors_test.dart test/background_video_policy_test.dart
+        run: flutter test test/track_tempo_test.dart test/appearance_profiles_test.dart test/genre_fanart_test.dart test/artist_catalog_test.dart test/vybe_direct_recovery_test.dart test/fanart_metadata_cache_test.dart test/music_sync_test.dart test/ambient_sync_recovery_test.dart test/lightshow_album_colors_test.dart test/background_video_policy_test.dart
 
       # A permanent certificate plus a monotonically increasing Android
       # versionCode permits normal update installs without deleting app data.
@@ -441,7 +441,7 @@ jobs:
               with ZipFile(apk) as archive:
                   items = archive.infolist()
                   loops = [i for i in items if 'flutter_assets/assets/background_loops/' in i.filename and i.filename.endswith('.mp4')]
-                  assert len(loops) == 34, f"{apk.name}: missing backgrounds ({len(loops)}/34)"
+                  assert len(loops) == 28, f"{apk.name}: missing backgrounds ({len(loops)}/28)"
                   genre = [i for i in items if 'flutter_assets/assets/genre_fanart/' in i.filename and i.filename.endswith('.webp')]
                   line = (f"{apk.name}: {apk.stat().st_size / 1e6:.1f} MB total, "
                           f"{sum(i.compress_size for i in loops) / 1e6:.1f} MB video, "

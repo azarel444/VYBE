@@ -1850,9 +1850,22 @@ open class MainActivity : FlutterActivity() {
             "sourcePackage" to c.packageName,
             "duration" to duration,
             "position" to pos,
+            "remotePlayback" to (c.playbackInfo?.playbackType ==
+                android.media.session.MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE),
             "speed" to speed.toDouble(),
         )
 
+        // Some players expose a numeric BPM in custom session metadata.
+        for (key in listOf("android.media.metadata.BPM", "BPM", "bpm")) {
+            if (md?.containsKey(key) != true) continue
+            val tempo = runCatching {
+                md.getString(key)?.toDoubleOrNull() ?: md.getLong(key).toDouble()
+            }.getOrNull() ?: continue
+            if (tempo in 40.0..240.0) {
+                map["bpm"] = tempo
+                break
+            }
+        }
         val youtube = c.packageName == "com.google.android.apps.youtube.music"
         val kind = if (youtube) youtubeArtworkKind(md) else "unknown"
         val mediaId = md?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) ?: ""
