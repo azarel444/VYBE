@@ -14,6 +14,56 @@ void main() {
     Future<bool> known(String name) async =>
         const {'Real & Duo', 'Real & Duo, Guest'}.contains(name);
 
+    const credit = 'Gorillaz & De La Soul';
+    final logos = {
+      'Gorillaz': Uint8List.fromList([1, 2]),
+      'De La Soul': Uint8List.fromList([3, 4]),
+    };
+    test('Feel Good Inc. displays Gorillaz before joint lookup finishes', () async {
+      final joint = Completer<Uint8List?>();
+      final visible = Completer<Uint8List>();
+      final lookup = resolveCreditLogo(credit,
+          knownArtist: (name) async => logos.containsKey(name),
+          exact: (name) => joint.future,
+          lead: (name) async => logos[name],
+          current: () => true,
+          preview: visible.complete);
+      expect(await visible.future.timeout(const Duration(seconds: 2)),
+          same(logos['Gorillaz']));
+      joint.complete(null);
+      expect(await lookup, same(logos['Gorillaz']));
+    });
+    test('exact logo wins even when it arrives after the preview', () async {
+      final joint = Completer<Uint8List?>();
+      final visible = Completer<Uint8List>();
+      final lookup = resolveCreditLogo(credit, knownArtist: known,
+          exact: (_) => joint.future, lead: (name) async => logos[name],
+          current: () => true, preview: visible.complete);
+      await visible.future.timeout(const Duration(seconds: 2));
+      final combined = Uint8List.fromList([5]);
+      joint.complete(combined);
+      expect(await lookup, same(combined));
+    });
+    test('offline credit lookup survives a failed search and hidden marks', () async {
+      final image = await resolveCreditLogo('Gorillaz\u200e & De La Soul',
+          knownArtist: known, exact: (_) async => throw Exception('offline'),
+          lead: (name) async => logos[name], current: () => true,
+          preview: (_) {});
+      expect(image, same(logos['Gorillaz']));
+    });
+    test('late result cannot leak into the next track', () async {
+      final pending = Completer<Uint8List?>();
+      final started = Completer<void>();
+      var active = true;
+      final lookup = resolveCreditLogo(credit, knownArtist: known,
+          exact: (_) async => null, current: () => active,
+          lead: (_) { started.complete(); return pending.future; },
+          preview: (_) => fail('stale logo'));
+      await started.future;
+      active = false;
+      pending.complete(logos['Gorillaz']);
+      expect(await lookup, isNull);
+    });
     test('multi-artist lists work without an online name miss', () async {
       for (final credit in [
         'Justice, Tame Impala, G.T.A. & Grand Theft Auto VI',

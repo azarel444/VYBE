@@ -24,8 +24,9 @@ class ArtistFanartCache {
       _confirmedNameMisses.contains(artist.toLowerCase().trim());
   Future<bool> isKnownLogoArtist(String name) async {
     final key = name.toLowerCase().trim();
-    if (_artistIds[key]?.isNotEmpty == true) return true;
-    return ArtistCatalog.instance.containsName(name);
+    // An online alias for a collaboration is not proof of a single act.
+    // The exact logo lookup still wins when that alias has an image.
+    return ArtistCatalog.instance.containsName(key);
   }
 
   String lastStatus = 'Not checked';

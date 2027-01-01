@@ -992,7 +992,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (logo == null || logo.isEmpty) {
       // Warm the lead's own cache. Never register a fallback as an exact
       // queue hit: a newly available full-credit logo must still win.
-      await _leadClearLogo(artist, projectKey: apiKey,
+      final lead = await clearLogoLead(artist, _fanart.isKnownLogoArtist);
+      if (lead == null) return;
+      await _leadClearLogo(lead, projectKey: apiKey,
           personalKey: personalKey,
           current: () => _smartPrefetchAllowed(generation) &&
               settings.useArtistClearLogo);
@@ -1830,17 +1832,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       (hasExplicitFeaturedArtist(creditedArtist) ||
           _fanart.confirmedArtistNameMiss(creditedArtist));
 
-  // Called only after a full-credit logo miss. Cache and download images
+  // Cache and download individual logos
   // under the actual artist name, never as a new collaboration identity.
-  Future<Uint8List?> _leadClearLogo(String artist, {
+  Future<Uint8List?> _leadClearLogo(String lead, {
     required String projectKey,
     required String personalKey,
     required bool Function() current,
     VoidCallback? onLocal,
   }) async {
     if (!current()) return null;
-    final lead = await clearLogoLead(artist, _fanart.isKnownLogoArtist);
-    if (lead == null || !current()) return null;
     final local = await LocalArtwork.instance.clearLogo(lead, rescanOnMiss: false);
     if (!current()) return null;
     if (local != null && local.isNotEmpty) {
@@ -1936,18 +1936,33 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           transferred = true;
         }
       }
-      if ((bytes == null || bytes.isEmpty) && settings.fanartProjectKey.isNotEmpty) {
-        bytes = await _fanart.getClearLogo(artist, settings.fanartProjectKey,
-            personalKey: settings.fanartApiKey, cacheChecked: true);
-        transferred = false;
-      }
       if (bytes == null || bytes.isEmpty) {
-        bytes = await _leadClearLogo(artist,
-            projectKey: settings.fanartProjectKey,
-            personalKey: settings.fanartApiKey,
-            current: () => mounted && request == _clearLogoRequest &&
-                _clearLogoArtist == artist && settings.useArtistClearLogo,
-            onLocal: () { localLogo = true; });
+        bool current() => mounted && request == _clearLogoRequest &&
+            _clearLogoArtist == artist && model.artist.trim() == artist &&
+            settings.useArtistClearLogo;
+        Uint8List? localLead;
+        bytes = await resolveCreditLogo(artist,
+          knownArtist: _fanart.isKnownLogoArtist,
+          current: current,
+          exact: (name) async {
+            if (settings.fanartProjectKey.isEmpty) return null;
+            return _fanart.getClearLogo(name, settings.fanartProjectKey,
+                personalKey: settings.fanartApiKey, cacheChecked: true);
+          },
+          lead: (name) async {
+            var manual = false;
+            final result = await _leadClearLogo(name,
+                projectKey: settings.fanartProjectKey,
+                personalKey: settings.fanartApiKey, current: current,
+                onLocal: () { manual = true; });
+            if (manual) localLead = result;
+            return result;
+          },
+          preview: (image) {
+            if (_clearLogoBytes == null) setState(() => _clearLogoBytes = image);
+          },
+        );
+        localLogo = localLead != null && identical(bytes, localLead);
         transferred = false;
       }
       // Keep the latest Riot ClearLogo alpha-padding trim for local/online

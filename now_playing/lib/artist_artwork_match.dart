@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 /// Artist artwork is indexed by artist, not by a track's complete
 /// collaboration credit. Keep the original name for display, and only
 /// try the lead artist as a fallback after an exact full-name lookup fails.
@@ -46,7 +48,8 @@ final RegExp _logoSeparator = RegExp(
 /// or use a different spelling for a duo, particularly "and" versus "&".
 Future<String?> clearLogoLead(String credit,
     Future<bool> Function(String) knownArtist) async {
-  final artist = credit.trim();
+  final artist = credit.replaceAll(RegExp(r'[\u200B-\u200F\u2060\uFEFF]'), '')
+      .replaceAll(RegExp(r'\s+'), ' ').trim();
   final cuts = _logoSeparator.allMatches(artist).where((m) =>
       m.start > 0 && m.end < artist.length).toList();
   if (cuts.isEmpty) return null;
@@ -71,4 +74,41 @@ Future<String?> clearLogoLead(String credit,
   }
   final first = artist.substring(0, cuts.first.start).trim();
   return first.isEmpty ? null : first;
+}
+
+/// Local and cached exact logos have already been checked. A full-name
+/// network miss can take several requests. Publish a usable lead logo
+/// while waiting, but never let a late fallback replace an exact result.
+Future<Uint8List?> resolveCreditLogo(String credit, {
+  required Future<bool> Function(String) knownArtist,
+  required Future<Uint8List?> Function(String) exact,
+  required Future<Uint8List?> Function(String) lead,
+  required bool Function() current,
+  required void Function(Uint8List) preview,
+}) async {
+  Future<Uint8List?> attempt(Future<Uint8List?> Function() read) async {
+    try {
+      final bytes = await read();
+      return bytes != null && bytes.isNotEmpty ? bytes : null;
+    } on Exception {
+      return null;
+    }
+  }
+
+  var finished = false;
+  final fallback = attempt(() async {
+    final name = await clearLogoLead(credit, knownArtist);
+    if (name == null || finished || !current()) return null;
+    return lead(name);
+  }).then((bytes) {
+    if (bytes != null && !finished && current()) preview(bytes);
+    return bytes;
+  });
+  final full = await attempt(() => exact(credit));
+  if (full != null || !current()) {
+    finished = true;
+    return current() ? full : null;
+  }
+  final result = await fallback;
+  return current() ? result : null;
 }
