@@ -155,6 +155,16 @@ class ArtistCatalog {
     return levels.map((values) => values.toList()).toList();
   }
 
+  /// Even an ambiguous catalog name can identify an intact group credit.
+  /// This protects the name without choosing an artist or fetching artwork.
+  Future<bool> containsName(String artist) async {
+    final normalized = key(artist);
+    if (normalized.isEmpty) return false;
+    final shard = await _load(shardForKey(normalized));
+    final rows = shard?[normalized];
+    return rows is List && rows.isNotEmpty;
+  }
+
   /// Only an exact, unambiguous catalog match is returned. Homonymous artists
   /// remain unresolved unless the caller already has a verified MBID.
   Future<ArtistCatalogRecord?> lookup(String artist, {String? verifiedMbid}) async {

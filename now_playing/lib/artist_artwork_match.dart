@@ -34,3 +34,41 @@ String? leadArtistArtworkFallback(String credit) {
   }
   return lead;
 }
+
+/// Logo display only. Fanart keeps its stricter verified-miss policy.
+final RegExp _logoSeparator = RegExp(
+  r'\s*[,;|\u0000]\s*|\s+[/&+]\s+|\s+(?:and|x|vs\.?|with)\s+|'
+  r'\s*[\[(]\s*(?:feat\.?|ft\.?|featuring|with)\s+|\s+(?:feat\.?|ft\.?|featuring)\s+',
+  caseSensitive: false,
+);
+
+/// Check complete names before shorter ones. The catalog can be missing
+/// or use a different spelling for a duo, particularly "and" versus "&".
+Future<String?> clearLogoLead(String credit,
+    Future<bool> Function(String) knownArtist) async {
+  final artist = credit.trim();
+  final cuts = _logoSeparator.allMatches(artist).where((m) =>
+      m.start > 0 && m.end < artist.length).toList();
+  if (cuts.isEmpty) return null;
+  Future<bool> group(String name) async {
+    final key = name.toLowerCase().replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(RegExp(r',\s*'), ' ')
+        .replaceAll(RegExp(r'\s*&\s*'), ' and ').trim();
+    const protected = {
+      'earth wind and fire', 'simon and garfunkel', 'eli and fur',
+      'florence + the machine', 'florence and the machine',
+      'tyler the creator', 'portugal. the man', 'crosby stills and nash',
+      'crosby stills nash and young', 'hall and oates',
+    };
+    return protected.contains(key) || await knownArtist(name);
+  }
+  if (await group(artist)) return null;
+  // Bound shard reads for long compilation credits. The first matching
+  // compound prefix is the main act, e.g. Earth, Wind & Fire feat. Guest.
+  for (final cut in cuts.skip(1).take(5).toList().reversed) {
+    final prefix = artist.substring(0, cut.start).trim();
+    if (await group(prefix)) return prefix;
+  }
+  final first = artist.substring(0, cuts.first.start).trim();
+  return first.isEmpty ? null : first;
+}

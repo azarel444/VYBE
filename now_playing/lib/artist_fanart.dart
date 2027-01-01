@@ -22,6 +22,12 @@ class ArtistFanartCache {
   /// exact artist with this whole name. Do not split a recognized duo.
   bool confirmedArtistNameMiss(String artist) =>
       _confirmedNameMisses.contains(artist.toLowerCase().trim());
+  Future<bool> isKnownLogoArtist(String name) async {
+    final key = name.toLowerCase().trim();
+    if (_artistIds[key]?.isNotEmpty == true) return true;
+    return ArtistCatalog.instance.containsName(name);
+  }
+
   String lastStatus = 'Not checked';
   static String diagnostics = 'No fanart lookup recorded yet';
   static String clearLogoDiagnostics = 'No clearlogo lookup recorded yet';

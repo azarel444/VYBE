@@ -989,13 +989,20 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           personalKey: personalKey, cacheChecked: true);
     }
     if (!_smartPrefetchAllowed(generation)) return;
-    if (logo != null && logo.isNotEmpty) {
-      logo = await _trimClearLogoPadding(logo);
-      if (!_smartPrefetchAllowed(generation)) return;
-      _retainPreparedArtist(_smartPrefetchLogos, key, logo);
-      VybeLink.instance.registerPreparedArtist(artist, clearlogo: logo);
-      debugPrint('VYBE Smart Prefetch: ready clearlogo for $artist');
+    if (logo == null || logo.isEmpty) {
+      // Warm the lead's own cache. Never register a fallback as an exact
+      // queue hit: a newly available full-credit logo must still win.
+      await _leadClearLogo(artist, projectKey: apiKey,
+          personalKey: personalKey,
+          current: () => _smartPrefetchAllowed(generation) &&
+              settings.useArtistClearLogo);
+      return;
     }
+    final prepared = await _trimClearLogoPadding(logo);
+    if (!_smartPrefetchAllowed(generation)) return;
+    _retainPreparedArtist(_smartPrefetchLogos, key, prepared);
+    VybeLink.instance.registerPreparedArtist(artist, clearlogo: prepared);
+    debugPrint('VYBE Smart Prefetch: ready clearlogo for $artist');
   }
 
   void _onSettings() {
@@ -1823,6 +1830,31 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       (hasExplicitFeaturedArtist(creditedArtist) ||
           _fanart.confirmedArtistNameMiss(creditedArtist));
 
+  // Called only after a full-credit logo miss. Cache and download images
+  // under the actual artist name, never as a new collaboration identity.
+  Future<Uint8List?> _leadClearLogo(String artist, {
+    required String projectKey,
+    required String personalKey,
+    required bool Function() current,
+    VoidCallback? onLocal,
+  }) async {
+    if (!current()) return null;
+    final lead = await clearLogoLead(artist, _fanart.isKnownLogoArtist);
+    if (lead == null || !current()) return null;
+    final local = await LocalArtwork.instance.clearLogo(lead, rescanOnMiss: false);
+    if (!current()) return null;
+    if (local != null && local.isNotEmpty) {
+      onLocal?.call();
+      return local;
+    }
+    final saved = await _fanart.getCachedClearLogo(lead);
+    if (!current()) return null;
+    if (saved != null && saved.isNotEmpty) return saved;
+    if (projectKey.isEmpty) return null;
+    return _fanart.getClearLogo(lead, projectKey,
+        personalKey: personalKey, cacheChecked: true);
+  }
+
   Future<void> _loadClearLogo() async {
     final artist = model.artist.trim();
     if (!settings.useArtistClearLogo || artist.isEmpty || model.isSpotifyAdvertisement) {
@@ -1909,26 +1941,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             personalKey: settings.fanartApiKey, cacheChecked: true);
         transferred = false;
       }
-      if ((bytes == null || bytes.isEmpty) &&
-          _canTryLeadArtistArtwork(artist)) {
-        final lead = leadArtistArtworkFallback(artist)!;
-        // Check existing offline artwork first. A missing full credit must
-        // not force a new download when the main artist is already cached.
-        final savedLead = await _fanart.getCachedClearLogo(lead);
-        final localLead = await LocalArtwork.instance.clearLogo(lead,
-            rescanOnMiss: false);
-        if (localLead != null && localLead.isNotEmpty) {
-          bytes = localLead;
-          localLogo = true;
-        } else if (savedLead != null && savedLead.isNotEmpty) {
-          bytes = savedLead;
-        } else if (settings.fanartProjectKey.isNotEmpty) {
-          bytes = await _fanart.getClearLogo(lead, settings.fanartProjectKey,
-              personalKey: settings.fanartApiKey, cacheChecked: true);
-        }
-        if (bytes != null && bytes.isNotEmpty) {
-          debugPrint('VYBE clearlogo: using lead artist $lead for $artist');
-        }
+      if (bytes == null || bytes.isEmpty) {
+        bytes = await _leadClearLogo(artist,
+            projectKey: settings.fanartProjectKey,
+            personalKey: settings.fanartApiKey,
+            current: () => mounted && request == _clearLogoRequest &&
+                _clearLogoArtist == artist && settings.useArtistClearLogo,
+            onLocal: () { localLogo = true; });
+        transferred = false;
       }
       // Keep the latest Riot ClearLogo alpha-padding trim for local/online
       // artwork. The sender has already trimmed transferred images.

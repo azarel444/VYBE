@@ -4,11 +4,39 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:now_playing/artist_artwork_match.dart';
 import 'package:now_playing/artist_image_validation.dart';
 import 'package:now_playing/fanart_metadata_cache.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  group('Clearlogo credit fallback', () {
+    Future<bool> known(String name) async =>
+        const {'Real & Duo', 'Real & Duo, Guest'}.contains(name);
+
+    test('multi-artist lists work without an online name miss', () async {
+      for (final credit in [
+        'Justice, Tame Impala, G.T.A. & Grand Theft Auto VI',
+        'Justice & Guest', 'Justice x Guest', 'Justice feat. Guest',
+        'Justice (ft. Guest)', 'Justice; Guest', 'Justice / Guest',
+        'Justice, Guest feat. Another', 'Justice | Guest',
+      ]) {
+        expect(await clearLogoLead(credit, known), 'Justice', reason: credit);
+      }
+    });
+    test('whole acts remain intact and can themselves be the lead', () async {
+      for (final name in ['Earth, Wind & Fire', 'Simon & Garfunkel',
+          'Eli & Fur', 'Tyler, The Creator', 'Real & Duo', 'AC/DC']) {
+        expect(await clearLogoLead(name, known), isNull, reason: name);
+        expect(await clearLogoLead('$name feat. Singer', known), name);
+      }
+      expect(await clearLogoLead('Real & Duo, Guest', known), isNull);
+      expect(await clearLogoLead('Real & Duo, Another', known), 'Real & Duo');
+      expect(await clearLogoLead('Solo', known), isNull);
+      expect(await clearLogoLead('', known), isNull);
+      expect(leadArtistArtworkFallback('Justice, Another'), isNull);
+    });
+  });
   final noLogo = <Map<String, dynamic>>[
     {'name': 'Poolside', 'artistbackground': [{'url': 'https://assets.fanart.tv/bg.jpg'}]}
   ];
