@@ -231,7 +231,8 @@ class _GoldenHourBackgroundState extends State<GoldenHourBackground>
         lightOrigin: widget.lightOrigin,
         stagePlate: _stagePlate,
         fixtureCues: _fixtureCues,
-        albumColorUniform: widget.shaderAsset == 'shaders/lightshow.frag'
+        albumColorUniform: (widget.shaderAsset == 'shaders/lightshow.frag' ||
+                widget.shaderAsset == 'shaders/lightstorm.frag')
             ? widget.albumColors : null,
         programAssetUsesLightOrigin: widget.shaderAsset == 'shaders/golden_hour.frag',
         programAssetUsesBass: const [

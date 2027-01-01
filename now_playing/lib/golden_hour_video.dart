@@ -145,6 +145,10 @@ class _GoldenHourVideoState extends State<GoldenHourVideo> {
   // than reconstructs the original shader's individual light contributions.
   void _updateRecolor() {
     final target = widget.albumPalette;
+    if (target != null && widget.asset.startsWith('lightstorm_')) {
+      _recolor = ColorFilter.matrix(corridorAlbumMatrix(target));
+      return;
+    }
     if (target != null && widget.asset.startsWith('lightshow_banks_')) {
       // Independent intensity masks, not a colorized beauty render. The
       // three stored channels are real lighting banks, each with its own

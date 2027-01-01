@@ -22,3 +22,16 @@ List<double> lightshowAlbumMatrix(ArtPalette palette) {
     0, 0, 0, 1, 0,
   ];
 }
+
+/// Neon Corridor's original red and blue gates are carried in R and B.
+/// G also carries highlights, so give it less weight. Rebuild every output
+/// channel from the cover, including white cores and reflected light.
+List<double> corridorAlbumMatrix(ArtPalette palette) {
+  final m = lightshowAlbumMatrix(ArtPalette(palette.a, palette.c, palette.b));
+  for (var i = 0; i < 15; i += 5) {
+    m[i] *= .94;
+    m[i + 1] *= .24;
+    m[i + 2] *= .84;
+  }
+  return m;
+}

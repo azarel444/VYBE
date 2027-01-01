@@ -10,6 +10,33 @@ List<double> transform(List<double> m, List<double> rgb) =>
         m[i * 5 + 4]).clamp(0.0, 255.0).toDouble());
 
 void main() {
+  test('Neon Corridor replaces both gate colors, reflections and cores', () {
+    final warm = corridorAlbumMatrix(const ArtPalette(
+        Color(0xffff2200), Color(0xffff8800), Color(0xffffbb00)));
+    final mono = corridorAlbumMatrix(ArtPalette.neutral);
+    for (final input in <List<double>>[
+      [255, 3, 1], [26, 128, 255], [255, 255, 255], [22, 36, 70],
+    ]) {
+      final output = transform(warm, input);
+      expect(output[2], 0);
+      expect(output[0], greaterThanOrEqualTo(output[1]));
+      final gray = transform(mono, input);
+      expect(gray[0], gray[1]);
+      expect(gray[1], gray[2]);
+    }
+    expect(transform(warm, [0, 0, 0]), [0, 0, 0]);
+    expect(warm.sublist(15), [0, 0, 0, 1, 0]);
+  });
+
+  test('Neon Corridor keeps both lamp groups distinct on two-tone covers', () {
+    final m = corridorAlbumMatrix(const ArtPalette(
+        Color(0xff00ffff), Color(0xffff00ff), Color(0xff00ffff)));
+    final a = transform(m, [255, 3, 1]);
+    final b = transform(m, [26, 128, 255]);
+    expect(a[1] - a[0], greaterThan(180));
+    expect(b[0] - b[1], greaterThan(120));
+  });
+
   test('red/rose artwork cannot reproduce a green, cyan, or blue beam', () {
     const palette = ArtPalette(Color(0xffec2451), Color(0xffb91854),
         Color(0xffec548a));

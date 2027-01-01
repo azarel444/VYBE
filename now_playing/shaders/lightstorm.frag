@@ -5,21 +5,25 @@ uniform vec3 uA;
 uniform vec3 uB;
 uniform vec3 uC;
 uniform float uBass;
+uniform float uAlbumColors;
 out vec4 fragColor;
 // The approved 3-D camera is authored in bottom-left GL coordinates.
 vec2 scenePixel(){
     vec2 p=FlutterFragCoord().xy;
     return vec2(p.x,uSize.y-p.y);
 }
-// Preserve the approved lighting exactly in Original Colors mode.
+// In album mode the renderer accumulates independent intensities for
+// each gate, streak and accent. Apply the actual hues AFTER exposure so
+// bright reflections can't bleach a saturated cover into pastel white.
+vec3 lamp(vec3 rgb){
+  float peak=max(rgb.r,max(rgb.g,rgb.b));
+  return peak>.001 ? rgb*((.70+.27*peak)/peak) : vec3(.70);
+}
 vec3 sceneGrade(vec3 c){
-  vec3 delta=(uA-vec3(0.15686275,0.49803922,1.00000000))*.45+(uB-vec3(1.00000000,0.13333333,0.06274510))*.32+(uC-vec3(0.77647059,0.89803922,1.00000000))*.23;
-  float change=clamp(length(delta)*1.6,0.,1.);
-  vec3 desired=mix(uA,mix(uB,uC,.42),.5);
-  float brightness=max(c.r,max(c.g,c.b));
-  float neutral=min(c.r,min(c.g,c.b));
-  vec3 target=vec3(neutral)+(brightness-neutral)*desired/max(max(desired.r,max(desired.g,desired.b)),.12);
-  return clamp(mix(c,target,change)* (1.+.10*clamp(uBass,0.,1.)),0.,1.);
+  float pulse=1.+.10*clamp(uBass,0.,1.);
+  if(uAlbumColors<.5) return clamp(c*pulse,0.,1.);
+  vec3 lit=c.r*lamp(uA)+c.b*lamp(uB)+c.g*lamp(uC);
+  return lit*min(pulse,1./max(1.,max(lit.r,max(lit.g,lit.b))));
 }
 const float PI=3.14159265359;
 const float WALL=1.36;
@@ -36,8 +40,16 @@ float section(float z){return floor((z-OFFSET)/PITCH+.5);}
 float localZ(float z){return z-(OFFSET+section(z)*PITCH);}
 float wave(float id){return id*1.13+uTime*4.*PI/6.66666667;}
 float level(float id){return .005+2.15*pow(.5+.5*cos(wave(id)),3.6);}
-vec3 hue(float id){return mix(vec3(1.,.010,.005),vec3(.10,.50,1.),smoothstep(-.24,.24,cos(wave(id)*.5)));}
-vec3 core(float id){return mix(vec3(1.,.085,.012),vec3(.84,.96,1.),smoothstep(-.24,.24,cos(wave(id)*.5)));}
+float gateMix(float id){return smoothstep(-.24,.24,cos(wave(id)*.5));}
+vec3 hue(float id){
+  float k=gateMix(id);
+  if(uAlbumColors>.5)return vec3(1.-k,0.,k);
+  return mix(vec3(1.,.010,.005),vec3(.10,.50,1.),k);
+}
+vec3 core(float id){
+  if(uAlbumColors>.5)return hue(id);
+  return mix(vec3(1.,.085,.012),vec3(.84,.96,1.),gateMix(id));
+}
 vec2 wallUV(vec3 p){return abs(p.x)>abs(p.y)?vec2(p.y,p.z):vec2(p.x,p.z);}
 vec3 planeNormal(vec3 p){return abs(p.x)>abs(p.y)?vec3(-sign(p.x),0,0):vec3(0,-sign(p.y),0);}
 float wallPattern(vec2 q){
@@ -178,7 +190,7 @@ vec3 segmentLight(vec3 ro,vec3 rd,float surfaceD,vec3 a,vec3 b,
   float visibility=(1.-smoothstep(surfaceD-.035,surfaceD+.08,t))*exp(-t*.055);
   float conserve=min(1.,sz/max(pix,.0001));
   float e=g(rad,width)*1.2+g(rad,width*2.9)*.38+g(rad,width*7.)*.08;
-  vec3 white=mix(tint,vec3(.88,.94,1.),.43);
+  vec3 white=uAlbumColors>.5?tint:mix(tint,vec3(.88,.94,1.),.43);
   return (tint*e+white*g(rad,width*.43)*.57)*power*visibility*conserve*mix(1.,fade,taper);
 }
 vec3 flowFX(vec3 ro,vec3 rd,float surfaceD,float t){
@@ -201,7 +213,7 @@ vec3 flowFX(vec3 ro,vec3 rd,float surfaceD,float t){
     float lifecycle=smoothstep(0.,.075,phase)*(1.-smoothstep(.76,1.,phase));
     vec3 cool=vec3(.19,.53,1.);
     vec3 hot=vec3(1.,.035,.009);
-    vec3 tint=mix(hot,cool,step(.47,seed));
+    vec3 tint=uAlbumColors>.5?vec3(0,1,0):mix(hot,cool,step(.47,seed));
     float power=(.40+.88*seed)*lifecycle;
     float radius=.005+.009*h(vec2(fi,31.));
     col+=segmentLight(ro,rd,surfaceD,a,b,tint,radius,power,1.);
@@ -219,7 +231,7 @@ vec3 flowFX(vec3 ro,vec3 rd,float surfaceD,float t){
     vec2 xy=vec2(cos(angle),sin(angle))*radial;
     float tail=mix(.002,.025+.20*pow(s,2.),step(.44,s));
     float life=smoothstep(0.,.045,phase)*(1.-smoothstep(.80,1.,phase));
-    vec3 tint=mix(vec3(1.,.095,.018),vec3(.28,.63,1.),step(.54,s2));
+    vec3 tint=uAlbumColors>.5?mix(vec3(1,0,0),vec3(0,0,1),step(.54,s2)):mix(vec3(1.,.095,.018),vec3(.28,.63,1.),step(.54,s2));
     float width=.004+.011*pow(s,2.)+.003*step(s,.44);
     col+=segmentLight(ro,rd,surfaceD,vec3(xy,max(.18,z-tail)),
                        vec3(xy,z),tint,width,(.38+.90*s)*life,.2);
@@ -276,7 +288,7 @@ vec3 render(vec2 p){
   // Small embedded diode indicator chips with tiny hot cores.
   vec2 dc=fract(uv*vec2(4.0,2.7))-.5;
   float enabled=step(.74,h(floor(uv*vec2(4.,2.7))));
-  col+=vec3(1.,.018,.004)*wall*enabled*(g(dc.x,.028)*g(dc.y,.028)*2.1+g(dc.x,.065)*g(dc.y,.065)*.1);
+  col+=(uAlbumColors>.5?vec3(0,1,0):vec3(1.,.018,.004))*wall*enabled*(g(dc.x,.028)*g(dc.y,.028)*2.1+g(dc.x,.065)*g(dc.y,.065)*.1);
   // Atmospheric extinction isolates foreground, middle, and distant geometry.
   col*=exp(-d*.045);
   // Integrate directional glow through thin air along the view ray at

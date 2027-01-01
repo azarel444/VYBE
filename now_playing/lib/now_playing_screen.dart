@@ -2337,10 +2337,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // Existing scenes hold the last colors briefly across track swaps.
     final shader = sceneAssets[sceneIndex];
     final scene = shader.split('/').last.replaceAll('.frag', '');
-    // Lightshow amplifies even small color errors into bright beams. Use the
+    // Lightshow and Neon Corridor amplify small color errors. Use the
     // current cover's stricter lighting palette, not UI accents or a previous
     // song's colors. With no decoded art, use neutral light until it arrives.
-    final albumPalette = scene == 'lightshow'
+    final albumPalette = (scene == 'lightshow' || scene == 'lightstorm')
         ? model.art?.sceneLightingPalette ?? ArtPalette.neutral
         : model.art?.palette ?? _lastArtPalette ?? ArtPalette.fallback;
     // Both orientations have bundled native-video equivalents. Auto mode
