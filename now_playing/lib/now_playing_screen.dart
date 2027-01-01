@@ -3274,7 +3274,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       mainAxisSize: MainAxisSize.min, children: [
         _title(0, textAlign, false),
         if (_showAlbumLabel) ...[
-          SizedBox(height: h * .008),
+          SizedBox(height: h * .002),
           _metadataText(_VybeTextRole.album, textAlign),
         ],
       ]));
@@ -3361,7 +3361,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     offset: Offset(0, settings.useArtistClearLogo &&
                         _clearLogoBytes != null && model.active ? 0 : h * .009),
                     child: _drawArtist(textAlign, false, singleLine: true,
-                        bottomAlignLogo: true),
+                        bottomAlignLogo: true, alignArtistInk: true),
                   ),
                   SizedBox(height: h * .004),
                   Stack(
@@ -7249,11 +7249,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// Reuse the capped VYBE frame ticker rather than creating a new ticker
   /// for every artist line on the ATOTO head unit.
   Widget _overflowRiotWord(String line, double size, double available,
-      Widget Function(String) render) {
+      Widget Function(String) render, {bool reserveFxHeight = false}) {
     final wordWidth = _artistRunWidth(line, size) + size * .10;
     final travel = math.max(0.0, wordWidth - available);
     final lineHeight = _artistRowHeight(size) * 1.12 +
-        (settings.artistFont != 0 && settings.artistLogoFx > 0 && model.active
+        ((reserveFxHeight || settings.artistFont != 0) &&
+            settings.artistLogoFx > 0 && model.active
           ? 2 * _artistFxPadY(size) : 0.0);
     final seconds = (travel / 42.0 + 4.0).clamp(9.0, 40.0).toDouble();
     return SizedBox(
@@ -7482,7 +7483,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   Widget _drawArtist(Alignment a, bool vhs,
       {Color? textColor, bool singleLine = false,
        double? sizeOverride, bool wrapWithoutMarquee = false,
-       bool bottomAlignLogo = false}) {
+       bool bottomAlignLogo = false, bool alignArtistInk = false}) {
     final fontSize = sizeOverride ?? _artistFontSize(0);
     if (model.isSpotifyAdvertisement) {
       // Spotify publishes "Advertisement 2 of 3" as an artist string.
@@ -7627,10 +7628,29 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         ));
       }
       // Long single words/lines scroll with fading edges, never shrink.
-      Widget renderedLine(String line) =>
-          _artistRunWidth(line, fontSize) > available
-              ? _overflowRiotWord(line, fontSize, available, lineWidget)
-              : lineWidget(line);
+      Widget renderedLine(String line) {
+        final scroll = _artistRunWidth(line, fontSize) > available;
+        final child = scroll
+            ? _overflowRiotWord(line, fontSize, available, lineWidget,
+                reserveFxHeight: alignArtistInk)
+            : lineWidget(line);
+        if (!alignArtistInk || !model.active) {
+          return child;
+        }
+        // Big Fan landscape anchors the visible wordmark to the song and
+        // plaque. Preserve the shader's transparent border for glow and
+        // extrusion. Keep the scrolling viewport on its original edges.
+        final fx = settings.artistLogoFx != 0;
+        // Alternate fonts also reserve a small trailing overhang.
+        final trailing = settings.artistFont != 0 && a.x > 0 ? fontSize * .10 : 0.0;
+        final dx = scroll ? 0.0 : a.x * (fx ? _artistFxPadX(fontSize) : 0.0) + trailing;
+        final dy = fx ? _artistFxPadY(fontSize) : 0.0;
+        if (dx == 0 && dy == 0) return child;
+        return Transform.translate(
+          offset: Offset(dx, dy),
+          child: child,
+        );
+      }
       final artistBlock = lines.length > 1
           ? _compactRiotLines(lines, fontSize, a, renderedLine)
           : Column(
