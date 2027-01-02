@@ -9,7 +9,7 @@ void main() {
     expect(GenreFanart.ids.take(19), ['pop','rock','indie','hip_hop','rnb',
       'electronic','lofi','ambient','jazz','country','metal','classical',
       'alternative','soul','chillhop','new_age','blues','americana','orchestral']);
-    expect(GenreFanart.ids.length, 109);
+    expect(GenreFanart.ids.length, 110);
     expect(GenreFanart.labels.length, GenreFanart.ids.length);
     expect(GenreFanart.electronicIds.length, 21);
   });
@@ -33,6 +33,14 @@ void main() {
       ['synthwave','chillwave','downtempo']);
     const result = GenreLookupResult('synthwave','verified',['outrun','chillwave','downtempo']);
     expect(result.familyIds,['synthwave','chillwave','downtempo']);
+  });
+
+  test('New Wave and Darkwave resolve to separate artwork', () {
+    for (final tag in ['New Wave', 'New-Wave', 'Newwave', 'New Wave music']) {
+      expect(GenreFanart.normalize(tag), 'new_wave');
+    }
+    expect(GenreFanart.familiesForLabels(['New Wave', 'Dark Wave', 'Darkwave']),
+        ['new_wave', 'darkwave']);
   });
 
   test('new display labels resolve and parent fallbacks stay local', () {

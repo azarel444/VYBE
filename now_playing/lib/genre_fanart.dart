@@ -56,7 +56,7 @@ class GenreFanart {
   static const electronicIds = <String>['house', 'deep_house', 'progressive_house', 'tech_house', 'techno', 'melodic_techno', 'trance', 'psytrance', 'drum_bass', 'dubstep', 'breakbeat', 'downtempo', 'synthwave', 'darksynth', 'vaporwave', 'chillwave', 'synthpop', 'nu_disco', 'festival_edm', 'future_bass', 'hard_dance'];
   // Append new IDs only: existing profiles persist the 1-based index.
   static const metalIds = <String>['heavy_metal', 'thrash_metal', 'death_metal', 'black_metal', 'doom_metal', 'power_metal', 'progressive_metal', 'symphonic_metal', 'metalcore', 'industrial_metal', 'nu_metal', 'folk_metal'];
-  static const rockIds = <String>['classic_rock', 'gothic_rock', 'deathrock', 'post_punk', 'darkwave', 'coldwave', 'hard_rock', 'progressive_rock', 'punk_rock', 'psychedelic_rock', 'glam_rock', 'southern_rock', 'blues_rock', 'folk_rock', 'soft_rock', 'garage_rock', 'rock_and_roll'];
+  static const rockIds = <String>['classic_rock', 'gothic_rock', 'deathrock', 'post_punk', 'new_wave', 'darkwave', 'coldwave', 'hard_rock', 'progressive_rock', 'punk_rock', 'psychedelic_rock', 'glam_rock', 'southern_rock', 'blues_rock', 'folk_rock', 'soft_rock', 'garage_rock', 'rock_and_roll'];
   static const hipHopIds = <String>['trap', 'boom_bap', 'west_coast_hip_hop', 'east_coast_hip_hop', 'southern_hip_hop'];
   static const _parents = <String, String>{
     'dance_pop': 'pop',
@@ -101,7 +101,7 @@ class GenreFanart {
   ];
   static const labels = <String>['Pop', 'Rock', 'Indie', 'Hip Hop', 'R&B', 'Electronic', 'Lofi', 'Ambient', 'Jazz', 'Country', 'Metal', 'Classical', 'Alternative', 'Soul', 'Chillhop', 'New Age', 'Blues', 'Americana', 'Orchestral', 'House', 'Deep House', 'Progressive House', 'Tech House', 'Techno', 'Melodic Techno', 'Trance', 'Psytrance', 'Drum & Bass', 'Dubstep', 'Breakbeat', 'Downtempo', 'Synthwave', 'Darksynth', 'Vaporwave', 'Chillwave', 'Synthpop', 'Nu-Disco', 'Festival EDM', 'Future Bass', 'Hard Dance',
     'Heavy Metal', 'Thrash Metal', 'Death Metal', 'Black Metal', 'Doom Metal', 'Power Metal', 'Progressive Metal', 'Symphonic Metal', 'Metalcore', 'Industrial Metal', 'Nu Metal', 'Folk Metal',
-    'Classic Rock', 'Gothic Rock', 'Deathrock', 'Post-Punk', 'Darkwave', 'Coldwave', 'Hard Rock', 'Progressive Rock', 'Punk Rock', 'Psychedelic Rock', 'Glam Rock', 'Southern Rock', 'Blues Rock', 'Folk Rock', 'Soft Rock', 'Garage Rock', 'Rock and Roll',
+    'Classic Rock', 'Gothic Rock', 'Deathrock', 'Post-Punk', 'New Wave', 'Darkwave', 'Coldwave', 'Hard Rock', 'Progressive Rock', 'Punk Rock', 'Psychedelic Rock', 'Glam Rock', 'Southern Rock', 'Blues Rock', 'Folk Rock', 'Soft Rock', 'Garage Rock', 'Rock and Roll',
     'Trap', 'Boom Bap', 'West Coast Hip Hop', 'East Coast Hip Hop', 'Southern Hip Hop',
     'Dance Pop', 'K-Pop', 'Indie Pop', 'Latin Pop', 'Contemporary R&B', 'Neo-Soul', 'Funk', 'Disco', 'Country Pop', 'Bluegrass', 'Outlaw Country', 'Country Rock', 'Smooth Jazz', 'Swing', 'Jazz Fusion', 'Latin Jazz', 'Delta Blues', 'Chicago Blues', 'Texas Blues', 'Baroque', 'Romantic Classical', 'Chamber Music', 'Opera', 'Film Scores', 'Indie Rock', 'Indie Folk', 'Grunge', 'Shoegaze', 'Emo', 'Britpop', 'Alternative Country', 'Ambient Electronic', 'Dark Ambient', 'Meditation', 'Lo-Fi Hip Hop',
   ];
@@ -148,6 +148,7 @@ class GenreFanart {
     'celtic metal': 'folk_metal', 'goth rock': 'gothic_rock',
     'goth': 'gothic_rock', 'death rock': 'deathrock',
     'postpunk': 'post_punk', 'post punk revival': 'post_punk',
+    'newwave': 'new_wave',
     'dark wave': 'darkwave', 'ethereal wave': 'darkwave',
     'ethereal darkwave': 'darkwave', 'cold wave': 'coldwave',
     'prog rock': 'progressive_rock', 'prog': 'progressive_rock',
