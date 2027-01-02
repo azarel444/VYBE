@@ -52,7 +52,9 @@ class AlbumFrame extends StatelessWidget {
     final left = pad + (alignment.x >= 0 ? extra : 0.0);
     final right = pad + (alignment.x <= 0 ? extra : 0.0);
     final width = math.min(available, natural + left + right);
-    final ink = style.copyWith(shadows: const [
+    // Keep the actual text metrics identical to the measured line,
+    // independent of the enclosing theme's default text height.
+    final ink = style.copyWith(inherit: false, shadows: const [
       Shadow(color: Colors.black, blurRadius: 4, offset: Offset(0, 1)),
     ], foreground: Paint()..shader = LinearGradient(
       begin: Alignment.topCenter, end: Alignment.bottomCenter,
@@ -65,7 +67,7 @@ class AlbumFrame extends StatelessWidget {
         painter: _FramePainter(design, colors, pad, extra, alignment.x),
         child: Padding(
           padding: EdgeInsets.fromLTRB(left, em * .24, right, em * .24),
-          child: SongTitleMarquee(title: title, style: ink,
+          child: SongTitleMarquee(title: title, style: ink, centerCapHeight: true,
             alignment: alignment, animation: animation,
             elapsedSeconds: elapsedSeconds),
         ),

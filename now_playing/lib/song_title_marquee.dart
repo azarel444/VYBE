@@ -9,6 +9,8 @@ class SongTitleMarquee extends StatefulWidget {
   final String title;
   final TextStyle style;
   final Alignment alignment;
+  // Album labels share this viewport but align by their uppercase ink.
+  final bool centerCapHeight;
   // Reuse VYBE's existing 30-fps clock; no separate marquee ticker
   // consuming frames on underpowered Android head units.
   final Listenable animation;
@@ -21,6 +23,7 @@ class SongTitleMarquee extends StatefulWidget {
     required this.animation,
     required this.elapsedSeconds,
     this.alignment = Alignment.center,
+    this.centerCapHeight = false,
   });
 
   @override
@@ -72,6 +75,20 @@ class _SongTitleMarqueeState extends State<SongTitleMarquee> {
       )..layout();
       final textWidth = painter.width + 2;
       final height = math.max(painter.height + 8, 24.0);
+      var textTop = 3.0;
+      if (widget.centerCapHeight) {
+        final lines = painter.computeLineMetrics();
+        if (lines.isNotEmpty) {
+          final em = MediaQuery.textScalerOf(context).scale(widget.style.fontSize!);
+          // Roboto capitals span 1456 of 2048 units above the baseline.
+          // Center their visible band even when the 24dp minimum adds space.
+          // Scripts without Latin capitals use the full line box instead.
+          final offset = RegExp(r'[A-Z0-9]').hasMatch(widget.title)
+              ? (height + em * (1456 / 2048)) / 2 - lines.first.baseline
+              : (height - painter.height) / 2;
+          textTop = offset.clamp(0.0, height - painter.height).toDouble();
+        }
+      }
       painter.dispose();
       final travel = math.max(0.0, textWidth - available);
       final overflow = travel > 1;
@@ -86,7 +103,7 @@ class _SongTitleMarqueeState extends State<SongTitleMarquee> {
         child: ClipRect(child: Stack(children: [
           Positioned(
             left: x,
-            top: 3,
+            top: textTop,
             width: textWidth,
             child: Text(widget.title,
               maxLines: 1,

@@ -170,6 +170,38 @@ void main() {
     }
   });
 
+  testWidgets('album capital letters stay centered in all six frames',
+      (tester) async {
+    const slot = ValueKey('frame-box');
+    for (final em in [10.0, 20.0]) {
+      for (int design = 0; design < AppSettings.albumFrameNames.length; design++) {
+        for (final title in ['RAINBOW BRAIN', 'RAINBOW BRAIN ' * 8]) {
+          await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(
+            child: SizedBox(key: slot, width: 420, child: AlbumFrame(
+              design: design, alignment: Alignment.centerLeft,
+              colors: albumFrameColors(true, null),
+              style: TextStyle(fontSize: em, fontStyle: FontStyle.italic,
+                  fontWeight: FontWeight.w700, letterSpacing: em * .14),
+              title: title, animation: const AlwaysStoppedAnimation<double>(0),
+              elapsedSeconds: () => 0,
+            )),
+          ))));
+          final label = find.text(title);
+          final style = tester.widget<Text>(label).style!;
+          final metrics = TextPainter(text: TextSpan(text: title, style: style),
+              textDirection: TextDirection.ltr, maxLines: 1)..layout();
+          final baseline = tester.getTopLeft(label).dy +
+              metrics.computeLineMetrics().first.baseline;
+          metrics.dispose();
+          final center = tester.getCenter(find.byKey(slot)).dy;
+          expect(baseline - em * .3555, closeTo(center, .5),
+              reason: 'design $design, size $em, length ${title.length}');
+          expect(tester.takeException(), isNull);
+        }
+      }
+    }
+  });
+
   test('Deftone is the only artist font without changing clearlogo or finish', () async {
     disk.addAll({
       'theme': 0,
