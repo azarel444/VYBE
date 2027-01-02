@@ -35,6 +35,7 @@ import 'settings.dart';
 import 'settings_screen.dart';
 import 'song_title_marquee.dart';
 import 'album_frame.dart';
+import 'clear_logo_box.dart';
 import 'quick_customize.dart';
 import 'user_profiles.dart';
 import 'fx_library.dart';
@@ -1594,7 +1595,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     backgroundDarkness: _displayFanart != null && !settings.fanartOverride
                         ? settings.bgOverlay.clamp(0.0, .70).toDouble()
                         : settings.bgOverlay,
-                    artistLogoScale: settings.artistLogoScale,
                     headUnitVideo: _headUnitControls || settings.headUnitDevice,
                     onVideoPlaybackChanged: (playing) {
                       _musicVideoIsPlaying = playing;
@@ -1783,7 +1783,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       for (var y = 0; y < height; y++) {
         final row = y * width * 4;
         for (var x = 0; x < width; x++) {
-          if (pixels[row + x * 4 + 3] <= 12) continue;
+          if (pixels[row + x * 4 + 3] == 0) continue;
           if (x < left) left = x;
           if (x > right) right = x;
           if (y < top) top = y;
@@ -1791,16 +1791,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         }
       }
       if (right < left || bottom < top) return original;
-      final contentW = right - left + 1, contentH = bottom - top + 1;
-      // Retain a small margin around antialiased logo edges.
-      final padX = math.max(2, (contentW * .025).round());
-      final padY = math.max(2, (contentH * .025).round());
-      left = math.max(0, left - padX);
-      right = math.min(width - 1, right + padX);
-      top = math.max(0, top - padY);
-      bottom = math.min(height - 1, bottom + padY);
+      // The renderer adds the safety inset, independent of bitmap shape.
       final cropW = right - left + 1, cropH = bottom - top + 1;
-      if (cropW * cropH > width * height * .88) return original;
+      if (cropW == width && cropH == height) return original;
       final recorder = ui.PictureRecorder();
       final canvas = ui.Canvas(recorder);
       canvas.drawImageRect(
@@ -2993,21 +2986,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   /// The visual treatment is fixed; EVERY illuminated accent follows the
   /// current album's extracted palette or the user-selected VYBE override.
   Widget _coverflowLayout(double w, double h, {required bool heavy}) {
-    // Coverflow's reference has a large, near-full-width artist logo.
-    // _scaledClearLogo reserves a smaller fraction of its box for ordinary
-    // themes, which made this logo roughly HALF the intended size.
-    // Respect the existing clearlogo size control without shrinking it down.
     final logo = settings.useArtistClearLogo &&
             _clearLogoBytes != null && model.active
-        ? Transform.scale(
-            scale: (0.77 + 0.23 * settings.artistLogoScale)
-                .clamp(.72, 1.17).toDouble(),
-            child: Image.memory(
-              _clearLogoBytes!,
-              fit: BoxFit.contain,
-              filterQuality: FilterQuality.medium,
-              gaplessPlayback: true,
-            ))
+        ? _scaledClearLogo()
         : _metadataText(_VybeTextRole.artist, Alignment.center);
     final trackKey = '${model.artist}|${model.album}|${model.title}';
     return CoverflowScene(
@@ -7395,32 +7376,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     return 2.0;
   }
 
-  // Shared responsive clearlogo renderer. Scale in both directions within
-  // the allocated artist slot; never let larger logos cover album art.
-  Widget _scaledClearLogo({Alignment alignment = Alignment.center}) {
-    return LayoutBuilder(builder: (context, box) {
-      final screen = MediaQuery.sizeOf(context);
-      final slotWidth = box.maxWidth.isFinite ? box.maxWidth : screen.width * .90;
-      final slotHeight = box.maxHeight.isFinite ? box.maxHeight : screen.height * .22;
-      // The entire 50%-200% slider range is active inside safe bounds.
-      final compactLogo = _clearLogoAspect < 1.55;
-      final fraction =
-          (0.44 + 0.28 * settings.artistLogoScale).clamp(.58, 1.0).toDouble();
-      final heightFraction = compactLogo
-          ? (0.48 + 0.34 * settings.artistLogoScale).clamp(.58, 1.0).toDouble()
-          : fraction;
-      return Align(
-        alignment: alignment,
-        child: SizedBox(
-          width: math.max(1.0, slotWidth * fraction),
-          height: math.max(1.0, slotHeight * heightFraction),
-          child: Image.memory(_clearLogoBytes!, fit: BoxFit.contain,
-              alignment: alignment, gaplessPlayback: true,
-              filterQuality: FilterQuality.medium),
-        ),
-      );
-    });
-  }
+  Widget _scaledClearLogo({Alignment alignment = Alignment.center}) =>
+      ClearLogoBox(bytes: _clearLogoBytes!, alignment: alignment,
+          scale: settings.artistLogoScale);
 
   Widget _artist(double unusedSize, Alignment a, bool vhs,
       {Color? textColor}) =>
@@ -7462,7 +7420,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       return _shaded(LayoutBuilder(builder: (context, box) {
         final screen = MediaQuery.sizeOf(context);
         final maxWidth = box.maxWidth.isFinite
-            ? math.min(box.maxWidth, screen.width * .94)
+            ? box.maxWidth
             : screen.width * .90;
         final compactLogo = _clearLogoAspect < 1.55;
         final baseHeight = wrapWithoutMarquee
@@ -7470,10 +7428,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             : math.min(screen.height * .25,
                 math.max(screen.height * .14, fontSize * 3.0));
         final naturalHeight = compactLogo
-            ? math.min(screen.height * .32, baseHeight * (1.0 + .34 * settings.artistLogoScale.clamp(.5, 2.0)))
+            ? math.min(screen.height * .32, baseHeight * 1.68)
             : baseHeight;
         final maxHeight = box.maxHeight.isFinite
-            ? math.min(box.maxHeight, naturalHeight)
+            ? box.maxHeight
             : naturalHeight;
         return SizedBox(
           width: math.max(1.0, maxWidth),

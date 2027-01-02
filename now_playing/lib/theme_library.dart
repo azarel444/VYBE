@@ -63,7 +63,10 @@ class _ThemeLibraryState extends State<ThemeLibrary> {
       return MusicVideoThemePreview(
         artwork: widget.model.art?.bytes,
         fanart: widget.fanartBytes,
-        clearLogo: widget.artistClearLogo,
+        clearLogo: widget.settings.theme == AppSettings.tMusicVideo &&
+                !widget.settings.useArtistClearLogo ? null : widget.artistClearLogo,
+        previewLogoScale: widget.settings.theme == AppSettings.tMusicVideo
+            ? widget.settings.artistLogoScale : 1.0,
         artist: widget.model.artist,
         title: widget.model.title,
         album: widget.model.displayAlbumTitle,

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:now_playing/album_frame.dart';
+import 'package:now_playing/clear_logo_box.dart';
 import 'package:now_playing/palette.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:now_playing/settings.dart';
@@ -221,6 +222,55 @@ void main() {
           expect(baseline - em * .3555, closeTo(center, .5),
               reason: 'design $design, size $em, length ${title.length}');
           expect(tester.takeException(), isNull);
+        }
+      }
+    }
+  });
+
+  test('old oversize logos cap at full fit and zero survives restart', () async {
+    disk.addAll({
+      'theme': 0,
+      'themeAppearancesV1': jsonEncode({
+        '0': {'artistLogoScale': 2.0}, '10': {'artistLogoScale': .75},
+      }),
+    });
+    final settings = AppSettings();
+    await settings.load();
+    expect(settings.artistLogoScale, 1.0);
+    settings.update(() => settings.artistLogoScale = 0.0);
+    await settings.save();
+    final restored = AppSettings();
+    await restored.load();
+    expect(restored.artistLogoScale, 0.0);
+    restored.update(() => restored.theme = 10);
+    expect(restored.artistLogoScale, .75);
+    await restored.save();
+  });
+
+  testWidgets('logo scale uses the padded box once at every anchor', (tester) async {
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+    for (final anchor in [Alignment.topLeft, Alignment.center, Alignment.bottomRight]) {
+      for (final scale in [0.0, .25, .5, 1.0]) {
+        await tester.pumpWidget(MaterialApp(home: Center(
+          child: SizedBox(width: 300, height: 100, child: ClearLogoBox(
+            bytes: png, scale: scale, alignment: anchor)),
+        )));
+        final slot = tester.getRect(find.byType(ClearLogoBox));
+        expect(slot.size, const Size(300, 100));
+        if (scale == 0) {
+          expect(find.byType(Image), findsNothing);
+          continue;
+        }
+        final logo = tester.getRect(find.byType(Image));
+        expect(logo.size, Size(290 * scale, 90 * scale));
+        expect(anchor.withinRect(logo), anchor.withinRect(slot.deflate(5)));
+        final fit = tester.widget<Image>(find.byType(Image)).fit!;
+        expect(fit, BoxFit.contain);
+        for (final source in const [Size(600, 80), Size(80, 300), Size(100, 100)]) {
+          final drawn = applyBoxFit(fit, source, logo.size).destination;
+          expect(drawn.aspectRatio, closeTo(source.aspectRatio, .001));
+          expect(drawn.width == logo.width || drawn.height == logo.height, isTrue);
         }
       }
     }

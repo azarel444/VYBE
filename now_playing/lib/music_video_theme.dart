@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'clear_logo_box.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -49,7 +50,6 @@ class MusicVideoTheme extends StatefulWidget {
   final Widget Function(Alignment alignment) buildTitle;
   final Widget Function(Alignment alignment) buildAlbum;
   final double backgroundDarkness;
-  final double artistLogoScale;
   final ValueChanged<bool> onVideoPlaybackChanged;
   final bool headUnitVideo;
   final int sourcePositionMs;
@@ -89,7 +89,6 @@ class MusicVideoTheme extends StatefulWidget {
     required this.buildTitle,
     required this.buildAlbum,
     required this.backgroundDarkness,
-    required this.artistLogoScale,
     required this.onVideoPlaybackChanged,
     this.headUnitVideo = false,
     required this.sourcePositionMs,
@@ -1516,21 +1515,14 @@ document.head.appendChild(tag);
       // Center of the real spinning record is at the sleeve's right edge.
       final discLeft = artLeft + artSide - discSide * .5;
       final discTop = artTop + artSide * .075;
-      // At 200%, artist logos can use the whole generously sized header.
-      // The shared renderer still applies its existing 50–200% scale.
       // Source-matched cover during audio-only fallback, catalog cover
       // only while an actual music video is displayed.
       final sleeveArtwork = _embedded
           ? (widget.artwork ?? widget.fallbackArtwork)
           : (widget.fallbackArtwork ?? widget.artwork);
-      final logoScale = widget.artistLogoScale.clamp(.5, 2.0).toDouble();
-      final logoWidth = portrait
-          ? w * (.70 + .10 * logoScale)
-          // LANDSCAPE ANCHOR UNCHANGED: expands rightward to reach the
-          // sleeve/half exposed record at a 200% size selection.
-          : w * (.185 + (.205 / 1.5) * (logoScale - .5));
-      final logoHeight = portrait
-          ? h * (.145 + .018 * logoScale) : h * .29;
+      // Size the header once. The shared artist renderer applies the slider.
+      final logoWidth = portrait ? w * .90 : w * .39;
+      final logoHeight = portrait ? h * .181 : h * .29;
       final logoLeft = portrait ? (w - logoWidth) * .5 : w * .024;
       final logoTop = portrait ? h * .026 : h * .045;
       // Only the region BELOW the bottom edge of the progress bar is
@@ -1755,9 +1747,6 @@ document.head.appendChild(tag);
               onTap: widget.onToggleUtilityMenu,
               onLongPress: widget.onOpenCustomize,
               onDoubleTap: widget.onOpenSettings,
-              // Logo size is controlled by the same saved artistLogoScale
-              // as every VYBE theme; a wide centered slot prevents its
-              // 200% setting from being capped at a tiny 18%-width box.
               child: SizedBox.expand(
                 child: widget.buildArtist(
                     portrait ? Alignment.topCenter : Alignment.topLeft)),
@@ -1947,7 +1936,10 @@ class MusicVideoThemePreview extends StatelessWidget {
   final String artist;
   final Color accent;
 
+  final double previewLogoScale;
+
   const MusicVideoThemePreview({
+    this.previewLogoScale = 1.0,
     super.key,
     this.artwork,
     this.fanart,
@@ -2089,15 +2081,15 @@ class MusicVideoThemePreview extends StatelessWidget {
             child: const IgnorePointer(child: ColoredBox(color: Colors.black))),
         ],
         Positioned(
-          left: portrait ? w * .08 : w * .024,
-          right: portrait ? w * .08 : null,
-          width: portrait ? null : w * .253,
+          left: portrait ? w * .05 : w * .024,
+          right: portrait ? w * .05 : null,
+          width: portrait ? null : w * .39,
           top: portrait ? h * .026 : h * .045,
           height: portrait ? h * .18 : h * .29,
           child: Align(
             alignment: portrait ? Alignment.topCenter : Alignment.topLeft,
             child: clearLogo != null
-              ? Image.memory(clearLogo!, fit: BoxFit.contain,
+              ? ClearLogoBox(bytes: clearLogo!, scale: previewLogoScale,
                   alignment: portrait ? Alignment.topCenter : Alignment.topLeft)
               : Text(artist.isEmpty ? 'VYBE' : artist.toUpperCase(),
                   maxLines: 2, overflow: TextOverflow.ellipsis,

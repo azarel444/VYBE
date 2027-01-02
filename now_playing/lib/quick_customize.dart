@@ -354,9 +354,9 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
             s.bgContrast = v;
           }
         }),
-      _compactSlider('Logo size', s.artistLogoScale, .5, 2,
+      _compactSlider('Logo size', s.artistLogoScale, 0, 1,
         (s.artistLogoScale * 100).round().toString() + '%',
-        (v) => s.artistLogoScale = v),
+        (v) => s.artistLogoScale = (v * 100).round() / 100),
       // MVP keeps its video-specific overlay. Other themes control the
       // same saved VHS effect and strength as the FX library.
       _compactSlider('VHS effect',

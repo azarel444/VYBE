@@ -134,7 +134,7 @@ class AppSettings extends ChangeNotifier {
   bool genreMatchAlbumColors = false;
   double genreMatchIntensity = .65;
   bool useArtistClearLogo = true; // Per-theme artist-name replacement.
-  double artistLogoScale = 1.0; // Relative logo size, 0.5 .. 2.0.
+  double artistLogoScale = 1.0; // Fraction of the padded artist slot, 0 .. 1.
   // GPU-treated Riot artist wordmark, distinct from downloaded clearlogos.
   // 0 original, 1 chrome, 2 neon, 3 extruded 3D, 4 emboss,
   // 5 electric, 6 holographic. Each theme saves its own treatment.
@@ -690,7 +690,7 @@ class AppSettings extends ChangeNotifier {
     genreMatchAlbumColors = flag('genreMatchAlbumColors', false);
     genreMatchIntensity = number('genreMatchIntensity', .65, 0.0, 1.0);
     useArtistClearLogo = flag('useArtistClearLogo', true);
-    artistLogoScale = number('artistLogoScale', 1.0, 0.5, 2.0);
+    artistLogoScale = number('artistLogoScale', 1.0, 0.0, 1.0);
     albumFrame = integer('albumFrame', 0, 0, albumFrameNames.length - 1);
     artistLogoFx = integer('artistLogoFx', 0, 0, artistLogoFxNames.length - 1);
     artistLogoDepth = number('artistLogoDepth', .65, 0.0, 1.0);
@@ -961,7 +961,7 @@ class AppSettings extends ChangeNotifier {
     genreMatchAlbumColors = p.getBool('genreMatchAlbumColors') ?? false;
     genreMatchIntensity = (p.getDouble('genreMatchIntensity') ?? .65).clamp(0.0, 1.0).toDouble();
     useArtistClearLogo = p.getBool('useArtistClearLogo') ?? true;
-    artistLogoScale = (p.getDouble('artistLogoScale') ?? 1.0).clamp(0.5, 2.0).toDouble();
+    artistLogoScale = (p.getDouble('artistLogoScale') ?? 1.0).clamp(0.0, 1.0).toDouble();
     albumFrame = (p.getInt('albumFrame') ?? 0)
         .clamp(0, albumFrameNames.length - 1).toInt();
     artistLogoFx = (p.getInt('artistLogoFx') ?? 0)
