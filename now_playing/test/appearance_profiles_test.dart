@@ -170,6 +170,30 @@ void main() {
     }
   });
 
+  testWidgets('album lettering stays white across frame and palette changes',
+      (tester) async {
+    const art = ArtPalette(Colors.pink, Colors.red, Colors.purple);
+    for (var i = 0; i < AppSettings.albumFrameNames.length; i++) {
+      for (final vybe in [true, false]) {
+        for (final title in ['RAINBOW BRAIN', 'RAINBOW BRAIN ' * 8]) {
+          await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(
+            child: SizedBox(width: 320, child: AlbumFrame(
+              design: i, alignment: Alignment.centerLeft,
+              colors: albumFrameColors(vybe, art),
+              style: const TextStyle(fontSize: 14, color: Colors.pink),
+              title: title, animation: const AlwaysStoppedAnimation<double>(0),
+              elapsedSeconds: () => 0,
+            )),
+          ))));
+          final ink = tester.widget<Text>(find.text(title)).style!;
+          expect(ink.color, Colors.white);
+          expect(ink.foreground, isNull);
+          expect(tester.takeException(), isNull);
+        }
+      }
+    }
+  });
+
   testWidgets('album capital letters stay centered in all six frames',
       (tester) async {
     const slot = ValueKey('frame-box');

@@ -54,13 +54,13 @@ class AlbumFrame extends StatelessWidget {
     final width = math.min(available, natural + left + right);
     // Keep the actual text metrics identical to the measured line,
     // independent of the enclosing theme's default text height.
-    final ink = style.copyWith(inherit: false, shadows: const [
-      Shadow(color: Colors.black, blurRadius: 4, offset: Offset(0, 1)),
-    ], foreground: Paint()..shader = LinearGradient(
-      begin: Alignment.topCenter, end: Alignment.bottomCenter,
-      colors: [Colors.white, Color.lerp(colors[0], Colors.white, .68)!,
-          Colors.white, Color.lerp(colors[2], Colors.white, .55)!],
-    ).createShader(Rect.fromLTWH(0, 0, em, em * 1.2)));
+    final ink = style.copyWith(
+      inherit: false,
+      color: Colors.white,
+      shadows: const [
+        Shadow(color: Colors.black, blurRadius: 4, offset: Offset(0, 1)),
+      ],
+    );
     return Align(alignment: alignment, child: Transform.translate(
       offset: Offset(center ? 0.0 : alignment.x * pad, 0),
       child: SizedBox(width: width, child: CustomPaint(
