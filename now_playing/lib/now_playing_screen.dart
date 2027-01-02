@@ -34,6 +34,7 @@ import 'palette.dart';
 import 'settings.dart';
 import 'settings_screen.dart';
 import 'song_title_marquee.dart';
+import 'album_frame.dart';
 import 'quick_customize.dart';
 import 'user_profiles.dart';
 import 'fx_library.dart';
@@ -2978,7 +2979,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       {bool vhs = false, Color? textColor, Alignment? flushFrame}) {
     switch (role) {
       case _VybeTextRole.artist:
-        return _drawArtist(alignment, vhs, textColor: textColor);
+        return _drawArtist(alignment, vhs, textColor: textColor,
+            alignArtistInk: alignment.x.abs() > .5);
       case _VybeTextRole.title:
         return _drawTitle(alignment, vhs);
       case _VybeTextRole.album:
@@ -7331,7 +7333,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   TextStyle _albumLabelTextStyle(double size) => TextStyle(
         fontSize: size,
-        fontWeight: FontWeight.w400,
+        fontWeight: FontWeight.w700,
         letterSpacing: size * 0.14,
         fontStyle: FontStyle.italic,
         color: Colors.white,
@@ -7345,105 +7347,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   String get _albumDisplayName =>
       model.displayAlbumTitle.toUpperCase();
 
-  // Compact high-contrast album label; never stretch the black backing
-  // across the entire metadata panel.
-  // Angular neon treatment belongs to the ALBUM NAME label, not the cover.
   Widget _drawAlbum({required Alignment alignment, Alignment? flushFrame,
       double? sizeOverride}) {
-    final labelSize = sizeOverride ?? _albumFontSize(0);
-    final albumStyle = _albumLabelTextStyle(labelSize);
-    return LayoutBuilder(builder: (context, bounds) {
-      final screen = MediaQuery.sizeOf(context);
-      final available = bounds.maxWidth.isFinite
-          ? math.max(1.0, bounds.maxWidth)
-          : math.max(1.0, screen.width * .86);
-      // Frame is content-driven, but never collapses into a tiny badge.
-      // Reserve the diagonal wings AND a clear inset on both sides BEFORE
-      // deciding whether the album title needs to scroll. Short and medium
-      // names must be fully visible at the original font size.
-      final painter = TextPainter(
-        text: TextSpan(text: _albumDisplayName, style: albumStyle),
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-        maxLines: 1,
-      )..layout();
-      final letteringWidth = painter.width + labelSize * .45;
-      final painterHeight = painter.height;
-      painter.dispose();
-      // The outer frame alignment comes from the theme's desired edge.
-      // "flushFrame" is not merely decorative: it must align the OUTER
-      // frame too, while the inner text clearance stays independent.
-      final frameAlignment = flushFrame ?? alignment;
-      final flushLeft = frameAlignment == Alignment.centerLeft;
-      final flushRight = frameAlignment == Alignment.centerRight;
-      // Mirror the real frame's angled geometry. A visual inset belongs
-      // INSIDE the shape; it must never move its screen-side outer edge.
-      // SongTitleMarquee has painter.height + 8 (minimum 24) before our
-      // vertical padding. Use that same height for the diagonal cut.
-      final frameHeight = math.max(painterHeight + 8.0, 24.0) +
-          labelSize * .48;
-      final safeGap = math.max(labelSize * .75, frameHeight * .25);
-      final cut = frameHeight * .64;
-      final offset = frameHeight * .26;
-      final edgeMargin = math.max(1.5, frameHeight * .05);
-      final maximalWing = frameHeight * 1.05;
-      final naturalLeftInset =
-          (flushLeft ? offset + edgeMargin : maximalWing) + cut + safeGap;
-      final naturalRightInset =
-          (flushRight ? offset + edgeMargin : maximalWing) + cut + safeGap;
-      final desiredWidth = letteringWidth +
-          naturalLeftInset + naturalRightInset;
-      // Music Video portrait: the framed album label must line up with the
-      // enlarged 94%-screen-width album cover with a little side padding.
-      // The metadata slot is 90% wide, leaving ~2% on each side of the
-      // actual cover. Keep this width FIXED, even for a very short album.
-      // All landscape and non-Music-Video themes retain their old sizing.
-      final fullPortraitVideoBadge =
-          settings.theme == AppSettings.tMusicVideo && _textPortrait;
-      final minimumFraction =
-          settings.theme == AppSettings.tCoverflow && _textPortrait
-              ? .92 : .78;
-      // Muzine landscape uses the centered plaque as the visible right
-      // boundary of its corner-anchored metadata group. A compact 78%
-      // plaque would create a second, unwanted horizontal inset.
-      final fullLandscapeMuzineBadge =
-          settings.theme == AppSettings.tEditorial && !_textPortrait;
-      final badgeWidth = fullPortraitVideoBadge || fullLandscapeMuzineBadge
-          ? available
-          : math.max(1.0, math.min(available,
-              math.max(available * minimumFraction, desiredWidth))).toDouble();
-      final shape = _VybeAlbumFrameGeometry(
-          Size(badgeWidth, frameHeight),
-          flushLeft: flushLeft, flushRight: flushRight);
-      // Always place BOTH ends of the marquee beyond the diagonal strokes
-      // plus a visible gap, even when the album name has to pan.
-      final leftInset = shape.left + shape.cut + safeGap;
-      final rightInset = badgeWidth - (shape.right - shape.cut) + safeGap;
-      return Align(
-        alignment: frameAlignment,
-        child: SizedBox(
-          width: badgeWidth,
-          child: CustomPaint(
-            painter: _VybeAlbumLabelFrame(_palette.a,
-                flushRight: flushRight, flushLeft: flushLeft),
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                  leftInset, labelSize * .24,
-                  rightInset, labelSize * .24),
-              child: ClipRect(
-                child: SongTitleMarquee(
-                  title: _albumDisplayName,
-                  style: albumStyle,
-                  alignment: Alignment.center,
-                  animation: _tick,
-                  elapsedSeconds: () => _time,
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    });
+    return AlbumFrame(
+      design: settings.albumFrame,
+      colors: albumFrameColors(settings.useVybePalette, model.art?.sceneLightingPalette),
+      alignment: flushFrame ?? alignment,
+      style: _albumLabelTextStyle(sizeOverride ?? _albumFontSize(0)),
+      title: _albumDisplayName, animation: _tick, elapsedSeconds: () => _time,
+    );
   }
 
   // Compatibility wrappers: old layout calls now all converge on the same
@@ -7672,7 +7584,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         if (!alignArtistInk || !model.active) {
           return child;
         }
-        // Big Fan landscape anchors the visible wordmark to the song and
+        // Edge layouts anchor the visible wordmark to the song and
         // plaque. Preserve the shader's transparent border for glow and
         // extrusion. Keep the scrolling viewport on its original edges.
         final fx = settings.artistLogoFx != 0;
@@ -8747,92 +8659,6 @@ class _CinematicWavePainter extends CustomPainter {
   @override
   bool shouldRepaint(_CinematicWavePainter old) =>
       old.color != color || old.gain != gain || old.style != style;
-}
-
-/// Single source of truth for the angled album-label frame geometry.
-/// Shared by its painter and the padded text viewport, so a change to the
-/// diagonal shape cannot silently cause lettering to touch the frame.
-class _VybeAlbumFrameGeometry {
-  final double left;
-  final double right;
-  final double cut;
-  final double offset;
-
-  _VybeAlbumFrameGeometry(Size size,
-      {required bool flushLeft, required bool flushRight})
-      : cut = size.height * .64,
-        offset = size.height * .26,
-        left = flushLeft
-            ? size.height * .26 + math.max(1.5, size.height * .05)
-            : math.min(size.height * 1.05, size.width * .13),
-        right = flushRight
-            ? size.width - size.height * .26 -
-                math.max(1.5, size.height * .05)
-            : size.width -
-                math.min(size.height * 1.05, size.width * .13);
-}
-
-class _VybeAlbumLabelFrame extends CustomPainter {
-  final Color accent;
-  final bool flushRight;
-  final bool flushLeft;
-  const _VybeAlbumLabelFrame(this.accent,
-      {this.flushRight = false, this.flushLeft = false});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width, h = size.height;
-    // Reference: steep parallelogram with two *separate*, parallel
-    // diagonal accent strokes. No horizontal joining bars on the wings.
-    final geometry = _VybeAlbumFrameGeometry(size,
-        flushLeft: flushLeft, flushRight: flushRight);
-    final cut = geometry.cut;
-    final offset = geometry.offset;
-    final left = geometry.left;
-    final right = geometry.right;
-    final top = h * .08;
-    final bottom = h * .90;
-    final frame = Path()
-      ..moveTo(left + cut, top)
-      ..lineTo(right, top)
-      ..lineTo(right - cut, bottom)
-      ..lineTo(left, bottom)
-      ..close();
-
-    final fill = Paint()..color = Colors.black.withOpacity(.92);
-    canvas.drawPath(frame, fill);
-
-    final strokeWidth = math.max(1.4, h * .045);
-    final line = Paint()
-      ..color = accent
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.square
-      ..strokeJoin = StrokeJoin.miter;
-    final glow = Paint()
-      ..color = accent.withOpacity(.65)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = math.max(2.2, h * .11)
-      ..strokeCap = StrokeCap.square
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
-
-    // Accent slashes run alongside the two slanted frame edges, with a
-    // deliberate narrow gap; they do not touch the frame or each other.
-    final wings = Path()
-      ..moveTo(left + cut - offset, top)
-      ..lineTo(left - offset, bottom)
-      ..moveTo(right + offset, top)
-      ..lineTo(right - cut + offset, bottom);
-    canvas.drawPath(frame, glow);
-    canvas.drawPath(wings, glow);
-    canvas.drawPath(frame, line);
-    canvas.drawPath(wings, line);
-  }
-
-  @override
-  bool shouldRepaint(covariant _VybeAlbumLabelFrame old) =>
-      old.accent != accent || old.flushRight != flushRight ||
-      old.flushLeft != flushLeft;
 }
 
 /// Restricts neon underpainting to the lower tips of brush lettering.

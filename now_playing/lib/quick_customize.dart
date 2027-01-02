@@ -537,7 +537,7 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                     );
                   }),
                   const Divider(height: 14, color: Colors.white24),
-                  const Text('ARTIST LOGO FX',
+                  const Text('ARTIST & ALBUM',
                     style: TextStyle(fontSize: 12,
                       fontWeight: FontWeight.w700, letterSpacing: 1.3,
                       color: Color(0xFFFF6BB5))),
@@ -561,6 +561,26 @@ class _QuickCustomizeSheetState extends State<QuickCustomizeSheet> {
                       onChanged: (i) {
                         if (i == null) return;
                         s.update(() => s.artistLogoFx = i);
+                      },
+                    )),
+                  ]),
+                  Row(children: [
+                    const SizedBox(width: 98,
+                      child: Text('Album frame', style: TextStyle(fontSize: 13))),
+                    Expanded(child: DropdownButton<int>(
+                      value: s.albumFrame,
+                      isExpanded: true,
+                      itemHeight: widget.headUnit ? 60 : 48,
+                      dropdownColor: const Color(0xFF1B1F2D),
+                      items: [
+                        for (var i = 0; i < AppSettings.albumFrameNames.length; i++)
+                          DropdownMenuItem<int>(value: i,
+                            child: Text(AppSettings.albumFrameNames[i],
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 14))),
+                      ],
+                      onChanged: (i) {
+                        if (i != null) s.update(() => s.albumFrame = i);
                       },
                     )),
                   ]),

@@ -1,5 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/services.dart';
+import 'package:flutter/material.dart';
+import 'package:now_playing/album_frame.dart';
+import 'package:now_playing/palette.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:now_playing/settings.dart';
 
@@ -106,6 +109,65 @@ void main() {
     expect(restored.bgBlur, 13);
     expect(restored.userProfiles.map((p) => p.name), containsAll(['Default', 'Evening']));
     expect(restored.userProfiles.any((p) => p.name == 'Partner'), false);
+  });
+
+  test('album frame defaults, per-theme selection and restart', () async {
+    final s = AppSettings();
+    await s.load();
+    final original = s.theme;
+    expect(s.albumFrame, 0);
+    expect(AppSettings.albumFrameNames.length, 6);
+    s.update(() => s.albumFrame = 5);
+    await s.save();
+    s.update(() => s.theme = original == 10 ? 0 : 10);
+    expect(s.albumFrame, 0);
+    s.update(() => s.albumFrame = 2);
+    await s.save();
+    final restored = AppSettings();
+    await restored.load();
+    expect(restored.albumFrame, 2);
+    restored.update(() => restored.theme = original);
+    expect(restored.albumFrame, 5);
+    await restored.save();
+  });
+
+  test('album frame colors switch from synthwave to actual artwork', () {
+    const cover = ArtPalette(Colors.red, Colors.red, Colors.red);
+    expect(albumFrameColors(true, cover), albumFrameColors(true, null));
+    expect(albumFrameColors(true, null).toSet().length, 4);
+    expect(albumFrameColors(false, cover).toSet().length, 1);
+    for (final color in albumFrameColors(false, null)) {
+      expect(color.red, color.green);
+      expect(color.blue, color.green);
+    }
+  });
+
+  testWidgets('all album frames align the text viewport and handle long titles',
+      (tester) async {
+    const slot = ValueKey('album-slot');
+    for (final align in [Alignment.centerLeft, Alignment.center, Alignment.centerRight]) {
+      for (int i = 0; i < AppSettings.albumFrameNames.length; i++) {
+        for (final title in ['MICROWORLDS', 'A VERY LONG ALBUM NAME ' * 6]) {
+          await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(
+            child: SizedBox(key: slot, width: 240, child: AlbumFrame(
+              design: i, alignment: align, colors: albumFrameColors(i.isEven, null),
+              style: const TextStyle(fontSize: 14, color: Colors.white),
+              title: title, animation: const AlwaysStoppedAnimation<double>(0),
+              elapsedSeconds: () => 0.0,
+            )),
+          ))));
+          expect(tester.takeException(), isNull);
+          final outer = tester.getRect(find.byKey(slot));
+          final text = tester.getRect(find.text(title));
+          if (title == 'MICROWORLDS') {
+            expect(align.withinRect(text).dx,
+                closeTo(align.withinRect(outer).dx, .1));
+          } else {
+            expect(find.byType(ShaderMask), findsOneWidget);
+          }
+        }
+      }
+    }
   });
 
   test('Deftone is the only artist font without changing clearlogo or finish', () async {

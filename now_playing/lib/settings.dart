@@ -143,6 +143,11 @@ class AppSettings extends ChangeNotifier {
   static const int defaultArtistFont = 2;
   int get artistFont => defaultArtistFont;
   String get artistFontFamily => 'VYBEDeftoneStylus';
+  static const albumFrameNames = <String>[
+    'Open Corners', 'Turbo Stripes', 'Neon Glass',
+    'Signal Bars', 'Laser Underline', 'Arcade Chrome',
+  ];
+  int albumFrame = 0;
   int artistLogoFx = 0;
   double artistLogoDepth = 0.65;
   double artistLogoEdge = 0.75;
@@ -583,6 +588,7 @@ class AppSettings extends ChangeNotifier {
     'artistLogoScale': artistLogoScale,
     'artistFont': artistFont,
     'artistFontDefaultV2': true,
+    'albumFrame': albumFrame,
     'artistLogoFx': artistLogoFx,
     'artistLogoDepth': artistLogoDepth,
     'artistLogoEdge': artistLogoEdge,
@@ -685,6 +691,7 @@ class AppSettings extends ChangeNotifier {
     genreMatchIntensity = number('genreMatchIntensity', .65, 0.0, 1.0);
     useArtistClearLogo = flag('useArtistClearLogo', true);
     artistLogoScale = number('artistLogoScale', 1.0, 0.5, 2.0);
+    albumFrame = integer('albumFrame', 0, 0, albumFrameNames.length - 1);
     artistLogoFx = integer('artistLogoFx', 0, 0, artistLogoFxNames.length - 1);
     artistLogoDepth = number('artistLogoDepth', .65, 0.0, 1.0);
     artistLogoEdge = number('artistLogoEdge', .75, 0.0, 1.0);
@@ -955,6 +962,8 @@ class AppSettings extends ChangeNotifier {
     genreMatchIntensity = (p.getDouble('genreMatchIntensity') ?? .65).clamp(0.0, 1.0).toDouble();
     useArtistClearLogo = p.getBool('useArtistClearLogo') ?? true;
     artistLogoScale = (p.getDouble('artistLogoScale') ?? 1.0).clamp(0.5, 2.0).toDouble();
+    albumFrame = (p.getInt('albumFrame') ?? 0)
+        .clamp(0, albumFrameNames.length - 1).toInt();
     artistLogoFx = (p.getInt('artistLogoFx') ?? 0)
         .clamp(0, artistLogoFxNames.length - 1).toInt();
     artistLogoDepth = (p.getDouble('artistLogoDepth') ?? .65)
@@ -1205,6 +1214,7 @@ class AppSettings extends ChangeNotifier {
     await p.setDouble('artistLogoScale', artistLogoScale);
     await p.setInt('artistFont', artistFont);
     await p.setBool('artistFontDefaultV2', true);
+    await p.setInt('albumFrame', albumFrame);
     await p.setInt('artistLogoFx', artistLogoFx);
     await p.setDouble('artistLogoDepth', artistLogoDepth);
     await p.setDouble('artistLogoEdge', artistLogoEdge);

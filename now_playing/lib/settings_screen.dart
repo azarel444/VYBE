@@ -523,13 +523,15 @@ class SettingsScreen extends StatelessWidget {
     final isFanartTheme = s.theme == AppSettings.tCinematic ||
         s.theme == AppSettings.tEditorial;
     return [
-      _section('Artist Logo FX'),
+      _section('Artist & Album'),
       const Text('Choose a finish for the Deftone Stylus wordmark. '
           'Clearlogos remain enabled when selected; the finish applies to the '
           'fallback artist name.'),
       _choices('Artist wordmark material',
         ['Original', ...AppSettings.artistLogoFxNames.skip(1)], s.artistLogoFx,
         (i) => s.update(() => s.artistLogoFx = i)),
+      _choices('Album frame', AppSettings.albumFrameNames, s.albumFrame,
+          (i) => s.update(() => s.albumFrame = i)),
       if (s.artistLogoFx > 0) ...[
         _slider('Relief / emboss depth',
           '${(s.artistLogoDepth * 100).round()}%',
