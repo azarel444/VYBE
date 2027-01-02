@@ -357,6 +357,7 @@ class AppSettings extends ChangeNotifier {
   // Preserve both Focused orientations and the Drive presentation, while
   // keeping connection, navigation and performance settings device-wide.
   Map<String, dynamic> _captureProfileVisuals() => {
+    'artistLogoScale': artistLogoScale,
     'visualizer': visualizer,
     'diagonalWaveStyle': diagonalWaveStyle,
     'cinematicWaveStyle': cinematicWaveStyle,
@@ -380,6 +381,7 @@ class AppSettings extends ChangeNotifier {
     double number(String key, double fallback, double lo, double hi) =>
         v[key] is num ? (v[key] as num).toDouble().clamp(lo, hi).toDouble() : fallback;
     bool flag(String key, bool fallback) => v[key] is bool ? v[key] as bool : fallback;
+    artistLogoScale = number('artistLogoScale', 1.0, 0.0, 1.0);
     visualizer = flag('visualizer', true);
     diagonalWaveStyle = integer('diagonalWaveStyle', 0, 0, 2);
     cinematicWaveStyle = integer('cinematicWaveStyle', 1, 0, 2);
@@ -428,9 +430,12 @@ class AppSettings extends ChangeNotifier {
     _activeUserProfile = id;
     final selected = record['theme'];
     theme = selected is int && pickable.contains(selected) ? selected : 0;
-    _applyProfileVisuals(Map<String, dynamic>.from(record['visual'] as Map));
-    _loadAppearances(p, stored: _decodeAppearances(jsonEncode(record['appearances'])));
+    final visual = Map<String, dynamic>.from(record['visual'] as Map);
+    _applyProfileVisuals(visual);
+    _loadAppearances(p, stored: _decodeAppearances(jsonEncode(record['appearances'])),
+        migrateLogo: visual['artistLogoScale'] is! num);
     _profileVisualBaseline = _captureProfileVisuals();
+    if (visual['artistLogoScale'] is! num) _profileVisualBaseline.remove('artistLogoScale');
     _profileThemeBaseline = _persistedTheme;
   }
 
@@ -585,7 +590,6 @@ class AppSettings extends ChangeNotifier {
     'genreMatchAlbumColors': genreMatchAlbumColors,
     'genreMatchIntensity': genreMatchIntensity,
     'useArtistClearLogo': useArtistClearLogo,
-    'artistLogoScale': artistLogoScale,
     'artistFont': artistFont,
     'artistFontDefaultV2': true,
     'albumFrame': albumFrame,
@@ -690,7 +694,6 @@ class AppSettings extends ChangeNotifier {
     genreMatchAlbumColors = flag('genreMatchAlbumColors', false);
     genreMatchIntensity = number('genreMatchIntensity', .65, 0.0, 1.0);
     useArtistClearLogo = flag('useArtistClearLogo', true);
-    artistLogoScale = number('artistLogoScale', 1.0, 0.0, 1.0);
     albumFrame = integer('albumFrame', 0, 0, albumFrameNames.length - 1);
     artistLogoFx = integer('artistLogoFx', 0, 0, artistLogoFxNames.length - 1);
     artistLogoDepth = number('artistLogoDepth', .65, 0.0, 1.0);
@@ -856,16 +859,22 @@ class AppSettings extends ChangeNotifier {
 
   // Migrate once: the user's previous global appearance becomes their active
   // theme's initial profile. Other themes start with independent defaults.
-  bool _loadAppearances(SharedPreferences preferences, {Map<int, Map<String, dynamic>>? stored}) {
+  bool _loadAppearances(SharedPreferences preferences, {Map<int, Map<String, dynamic>>? stored, bool migrateLogo = true}) {
     _appearanceProfiles
       ..clear()
       ..addAll(stored ?? _decodeAppearances(
           preferences.getString(_appearanceProfilesKey)));
     _dirtyAppearanceThemes.clear();
+    // Carry the active theme's size into this profile once.
+    final oldScale = _appearanceProfiles[theme]?['artistLogoScale'];
+    if (migrateLogo && oldScale is num) {
+      artistLogoScale = oldScale.clamp(0.0, 1.0).toDouble();
+    }
     // Migrate all saved theme appearances to the one supported artist font.
     // Preserve Clearlogo, finish, and every unrelated preference.
     for (final entry in _appearanceProfiles.entries) {
       final profile = entry.value;
+      if (profile.remove('artistLogoScale') != null) _dirtyAppearanceThemes.add(entry.key);
       if (profile['artistFont'] != defaultArtistFont ||
           profile['artistFontDefaultV2'] != true) {
         profile['artistFont'] = defaultArtistFont;

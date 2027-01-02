@@ -133,12 +133,12 @@ class CoverflowScene extends StatelessWidget {
       // Give two-line Riot names room, but never let their box intrude
       // into the cover's actual upper edge.
       final portraitHeaderHeight = math.max(1.0,
-          math.min(h * .27, upperCoverEdge - safeTop - h * .032));
+          upperCoverEdge - safeTop - h * .032);
       final portraitHeaderTop = math.max(
           safeTop, (upperCoverEdge - portraitHeaderHeight) * .5);
       final landscapeHeaderTop = h * .002;
       final landscapeHeaderHeight = math.max(1.0,
-          math.min(h * .30, upperCoverEdge - landscapeHeaderTop - h * .015));
+          upperCoverEdge - landscapeHeaderTop - h * .015);
       final side = queue.where((e) =>
           e.slot != 0 && e.slot.abs() <= (portrait ? 2 : 3)).toList()
         ..sort((a, b) => b.slot.abs().compareTo(a.slot.abs()));

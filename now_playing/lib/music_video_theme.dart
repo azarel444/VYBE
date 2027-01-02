@@ -1521,10 +1521,12 @@ document.head.appendChild(tag);
           ? (widget.artwork ?? widget.fallbackArtwork)
           : (widget.fallbackArtwork ?? widget.artwork);
       // Size the header once. The shared artist renderer applies the slider.
-      final logoWidth = portrait ? w * .90 : w * .39;
-      final logoHeight = portrait ? h * .181 : h * .29;
-      final logoLeft = portrait ? (w - logoWidth) * .5 : w * .024;
+      final logoLeft = portrait ? w * .05 : w * .024;
       final logoTop = portrait ? h * .026 : h * .045;
+      final logoWidth = portrait ? w - 2 * logoLeft : math.max(0.0, infoLeft - logoLeft);
+      final logoHeight = widget.clearLogo == null
+          ? (portrait ? h * .181 : h * .29)
+          : math.max(0.0, artTop - logoTop);
       // Only the region BELOW the bottom edge of the progress bar is
       // solid black. Above it the shadow slowly dissolves into the video
       // by the top of the record (landscape) / album (portrait).
@@ -2083,9 +2085,10 @@ class MusicVideoThemePreview extends StatelessWidget {
         Positioned(
           left: portrait ? w * .05 : w * .024,
           right: portrait ? w * .05 : null,
-          width: portrait ? null : w * .39,
+          width: portrait ? null : math.max(0.0, infoLeft - w * .024),
           top: portrait ? h * .026 : h * .045,
-          height: portrait ? h * .18 : h * .29,
+          height: clearLogo == null ? (portrait ? h * .18 : h * .29)
+              : math.max(0.0, top - (portrait ? h * .026 : h * .045)),
           child: Align(
             alignment: portrait ? Alignment.topCenter : Alignment.topLeft,
             child: clearLogo != null

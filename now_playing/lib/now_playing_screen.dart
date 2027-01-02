@@ -3183,11 +3183,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       if (portrait) ...[
         // Full-width artist branding, followed by vertically stacked metadata.
         Positioned(left: w * .08, right: w * .08, bottom: h * .046,
+          top: _hasArtistLogo ? h * (_hasLyrics ? .67 : .345) : null,
           child: Column(crossAxisAlignment: CrossAxisAlignment.center,
             mainAxisSize: MainAxisSize.min, children: [
               // Use exactly the same artist/clearlogo rendering and font
               // ratio as Bigfan; only their artwork compositions differ.
-              _artist(0, Alignment.center, false),
+              _flexBrand(_artist(0, Alignment.center, false)),
               SizedBox(height: h * .006),
               _metadataText(_VybeTextRole.title, Alignment.center),
               if (_showAlbumLabel) ...[
@@ -3205,18 +3206,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         // left divider and the title disconnected at the far right.
         Positioned(right: landscapeMetadataInset, top: landscapeMetadataInset,
           width: landscapeMetadataWidth,
+          bottom: _hasArtistLogo ? h * (_hasLyrics ? .57 : .22) : null,
           child: readable(Column(
             mainAxisSize: MainAxisSize.min,
             // Anchor the entire centered metadata group in the upper corner.
             // Do not right-align individual logo, title or album text.
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              if (settings.useArtistClearLogo &&
-                  _clearLogoBytes != null && model.active)
-                SizedBox(width: w * .44, height: h * .19,
-                  child: _scaledClearLogo(alignment: Alignment.center))
-              else
-                _artist(h * .085, Alignment.center, false),
+              _flexBrand(_artist(h * .085, Alignment.center, false)),
               SizedBox(height: h * .009),
               _metadataText(_VybeTextRole.title, Alignment.center),
               if (_showAlbumLabel) ...[
@@ -3331,27 +3328,28 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       if (portrait) ...[
         if (_hasLyrics) Positioned(
           left: w * 0.07, right: w * 0.07,
-          top: h * 0.32, height: h * 0.17,
+          top: _hasArtistLogo ? 0.0 : h * 0.32, height: h * 0.17,
           child: _lyricBlock(h, Alignment.center, vhs: false)),
         // Big Fan portrait: stack the album cover above centered metadata.
         // The waveform remains independently anchored at the bottom.
         Positioned(left: w * .08, right: w * .08,
-          bottom: h * .205,
+          top: _hasArtistLogo ? (_hasLyrics ? h * .17 : 0.0) : null,
+          bottom: _hasArtistLogo ? h * .035 + (settings.visualizer ? waveHeight : 0) : h * .205,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             GestureDetector(key: _artKey, onTap: _openPlayer,
               // Approximately as wide as the prominent artist wordmark.
               child: _artCard(math.min(w * .64, h * .34))),
             SizedBox(height: h * .014),
-            SizedBox(width: w * .84,
+            _flexBrand(SizedBox(width: w * .84,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                _artist(0, Alignment.center, false),
+                _flexBrand(_artist(0, Alignment.center, false)),
                 SizedBox(height: h * .008),
                 _title(h * _portraitFeatureTitleRatio, Alignment.center, false),
                 if (_showAlbumLabel) ...[
                   SizedBox(height: h * .006),
                   _metadataText(_VybeTextRole.album, Alignment.center),
                 ],
-              ])),
+              ]))),
           ])),
         Positioned(left: w * 0.02, right: w * 0.02,
           bottom: h * 0.035, height: waveHeight, child: wave),
@@ -3363,6 +3361,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         Positioned(
           left: swap ? w * .025 : w * .02,
           right: swap ? w * .02 : w * .025,
+          top: _hasArtistLogo ? (_hasLyrics ? h * .61 : 0.0) : null,
           bottom: h * .035,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -3372,15 +3371,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Bottom-align clearlogos within the existing slot.
-                  // Preserve the title, album plaque and cover anchors;
-                  // only the visible artist lettering moves downward.
-                  Transform.translate(
-                    offset: Offset(0, settings.useArtistClearLogo &&
-                        _clearLogoBytes != null && model.active ? 0 : h * .009),
-                    child: _drawArtist(textAlign, false, singleLine: true,
-                        bottomAlignLogo: true, alignArtistInk: true),
-                  ),
+                  if (_hasArtistLogo)
+                    Flexible(child: _scaledClearLogo(alignment: Alignment(textAlign.x, 1)))
+                  else
+                    Transform.translate(offset: Offset(0, h * .009),
+                      child: _drawArtist(textAlign, false, singleLine: true, alignArtistInk: true)),
                   SizedBox(height: h * .004),
                   Stack(
                     children: [
@@ -3950,11 +3945,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 : null),
       ]),
     );
-    final hasArtistLogo = model.active && settings.useArtistClearLogo &&
-        _clearLogoBytes != null;
+    final hasArtistLogo = _hasArtistLogo;
+    final headerTop = hasArtistLogo ? MediaQuery.viewPaddingOf(context).top
+        : h * (portrait ? .05 : .025);
     final artistHeader = SizedBox(
-      width: w * (portrait ? .94 : .88),
-      height: h * (portrait ? .20 : .25),
+      width: hasArtistLogo ? w : w * (portrait ? .94 : .88),
+      height: hasArtistLogo
+          ? math.max(0.0, h * (portrait ? .265 : .32) - headerTop)
+          : h * (portrait ? .20 : .25),
       child: Center(child: _metadataText(_VybeTextRole.artist, Alignment.center)),
     );
 
@@ -3965,9 +3963,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         _focusedBottomBlend(h),
         Positioned(
           left: 0, right: 0,
-          // Header is .20h high and artwork begins at .265h. Moving a
-          // clearlogo to .045h keeps its full box above the cover (.245h).
-          top: h * (hasArtistLogo ? .045 : .050),
+          top: headerTop,
           child: Center(child: artistHeader)),
         Positioned(
           left: 0, right: 0, top: h * 0.265,
@@ -3996,7 +3992,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     // Paint the text last so it remains legible over the reflection.
     final centered = Stack(clipBehavior: Clip.none, children: [
       _focusedBottomBlend(h),
-      Positioned(top: h * .025, left: 0, right: 0,
+      Positioned(top: headerTop, left: 0, right: 0,
         child: Center(child: artistHeader)),
       Positioned(
         top: h * 0.32, left: 0, right: 0,
@@ -4059,8 +4055,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 Positioned(
                   left: 0,
                   right: 0,
-                  top: artTop,
-                  height: math.max(1.0, artBottom - barsMax - artTop),
+                  top: _hasArtistLogo ? 0 : artTop,
+                  height: _hasArtistLogo ? (settings.visualizer ? artBottom - barsMax : h)
+                      : math.max(1.0, artBottom - barsMax - artTop),
                   child: Center(
                     // Give Riot lettering a finite width so long names wrap
                     // rather than laying out wider than the metadata panel.
@@ -4070,7 +4067,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: textCrossAlignment,
                         children: [
-                          _artist(u * 0.087, textAlignment, vhs),
+                          _flexBrand(_artist(u * 0.087, textAlignment, vhs)),
                           SizedBox(height: u * 0.009),
                           _fixedTitle(u * 0.044, textAlignment),
                           if (_showAlbumLabel) ...[
@@ -4154,7 +4151,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     // Keep portrait metadata readable and artist-first,
                     // consistent with the other portrait artwork themes.
                     // Scale only the artwork, never the text column.
-                    _artist(h * 0.071, Alignment.center, vhs),
+                    _flexBrand(_artist(h * 0.071, Alignment.center, vhs)),
                     SizedBox(height: h * 0.009),
                     _fixedTitle(h * 0.037, Alignment.center),
                     if (showAlbum) ...[
@@ -4235,8 +4232,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       final safeTop = math.max(
         MediaQuery.of(context).viewPadding.top + 6.0, h * .018).toDouble();
       final bottomInset = h * .008;
-      final hasLogo = settings.useArtistClearLogo &&
-          _clearLogoBytes != null && model.active;
+      final hasLogo = _hasArtistLogo;
       // Drive reserves a fixed artist band above the record. Its Riot
       // lettering fits within this band in at most two stationary lines;
       // the text is scaled, not scrolled, and never grows into artwork.
@@ -4263,14 +4259,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           padding: EdgeInsets.only(top: safeTop, bottom: bottomInset),
           child: Column(mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              // Clip the artist/logo to its own reserved band. Even a
-              // three-word Riot artist must never appear underneath art.
-              SizedBox(width: w * .86, height: brandingHeight,
-                child: ClipRect(
-                  child: hasLogo
-                      ? _scaledClearLogo()
-                      : _drivePortraitArtist(w * .86, brandingHeight),
-                )),
+              if (hasLogo)
+                Flexible(child: _scaledClearLogo())
+              else
+                SizedBox(width: w * .86, height: brandingHeight,
+                  child: ClipRect(child: _drivePortraitArtist(w * .86, brandingHeight))),
               SizedBox(height: brandArtGap),
               _driveArtwork(artSide),
               SizedBox(height: artSongGap),
@@ -4312,7 +4305,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final panel = Positioned(
       left: swap ? hole.right + m : 0,
       width: panelW,
-      top: h * 0.11,
+      top: _hasArtistLogo ? 0.0 : h * 0.11,
       bottom: reserve,
       child: Center(
         child: SizedBox(
@@ -4320,11 +4313,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Stable artist-first hierarchy, even while logo is loading.
-                SizedBox(width: infoW * .9, height: h * .25,
-                  child: settings.useArtistClearLogo && _clearLogoBytes != null && model.active
-                    ? _scaledClearLogo()
-                    : Center(child: _artist(h * 0.082, Alignment.center, false))),
+                if (_hasArtistLogo)
+                  Flexible(child: _scaledClearLogo())
+                else
+                  SizedBox(width: infoW * .9, height: h * .25,
+                    child: Center(child: _artist(h * 0.082, Alignment.center, false))),
                 SizedBox(height: h * .008),
                 _title(h * 0.05, Alignment.center, false),
                 if (_showAlbumLabel) ...[
@@ -5247,7 +5240,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       final cy = rcy - r;
       final maxLen = d * 0.16;
       // Metadata must remain below the actual record, not the disc boundary.
-      final metadataTop = vinylTop + d + h * 0.065;
+      final metadataTop = vinylTop + d + (_hasArtistLogo ? 0.0 : h * 0.065);
       return Stack(
         children: [
           ..._discStack(w / 2, cy, r, d, w, math.pi / 2),
@@ -5275,7 +5268,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _artist(h * 0.073, Alignment.center, false),
+                      _flexBrand(_artist(h * 0.073, Alignment.center, false)),
                       SizedBox(height: h * 0.009),
                       _title(h * 0.037, Alignment.center, false),
                       if (_showAlbumLabel) ...[
@@ -5335,7 +5328,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              _artist(h * 0.090, Alignment.center, false),
+              _flexBrand(_artist(h * 0.090, Alignment.center, false)),
               SizedBox(height: h * 0.012),
               _title(h * 0.085, Alignment.center, false),
               if (_showAlbumLabel) ...[
@@ -5462,7 +5455,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     children: [
                       _fanCards(s),
                       SizedBox(height: h * 0.025),
-                      _artist(h * 0.073, Alignment.center, false),
+                      _flexBrand(_artist(h * 0.073, Alignment.center, false)),
                       SizedBox(height: h * 0.009),
                       _title(h * 0.037, Alignment.center, false),
                       if (_showAlbumLabel) ...[
@@ -5514,7 +5507,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              _artist(h * 0.090, Alignment.center, false),
+              _flexBrand(_artist(h * 0.090, Alignment.center, false)),
               SizedBox(height: h * 0.012),
               _title(h * 0.085, Alignment.center, false),
               if (_showAlbumLabel) ...[
@@ -5656,8 +5649,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       // different portrait aspect ratios without overlapping the artwork.
       final coverTop = mid.dy - s / 2;
       final coverBottom = mid.dy + s / 2;
-      final artistTop = h * .025;
-      final artistHeight = math.max(h * .08,
+      final artistTop = _hasArtistLogo ? MediaQuery.viewPaddingOf(context).top : h * .025;
+      final artistHeight = _hasArtistLogo ? math.max(0.0, coverTop - artistTop) : math.max(h * .08,
           coverTop - artistTop - h * .025).toDouble();
       final titleTop = math.max(coverBottom + h * .015, h * .605)
           .clamp(0.0, h * .72).toDouble();
@@ -5752,7 +5745,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             // width. The marquee only pans after genuinely filling it.
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _artist(h * 0.090, Alignment.center, false),
+              _flexBrand(_artist(h * 0.090, Alignment.center, false)),
               SizedBox(height: h * 0.012),
               _title(h * 0.085, Alignment.center, false),
               if (_showAlbumLabel) ...[
@@ -6057,7 +6050,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     if (narrow) {
       final ringEdge = artR * 1.72;
       // The theme is now clock-free; use the available upper space.
-      final infoTop = h * 0.03;
+      final infoTop = _hasArtistLogo ? 0.0 : h * 0.03;
       layers.add(
         Positioned(
           left: w * 0.06,
@@ -6071,7 +6064,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _artist(h * 0.073, Alignment.center, false),
+                    _flexBrand(_artist(h * 0.073, Alignment.center, false)),
                     SizedBox(height: h * 0.009),
                     _title(h * 0.037, Alignment.center, false),
                     if (_showAlbumLabel) ...[
@@ -6122,7 +6115,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              _artist(h * 0.080, Alignment.center, false),
+              _flexBrand(_artist(h * 0.080, Alignment.center, false)),
               SizedBox(height: h * 0.014),
               _title(h * 0.06, Alignment.center, false),
               if (_showAlbumLabel) ...[
@@ -6155,8 +6148,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: cross,
       children: [
-        _artist(artistSize, center ? Alignment.center : Alignment.centerRight,
-          false, textColor: _readableText(.82)),
+        _flexBrand(_artist(artistSize, center ? Alignment.center : Alignment.centerRight,
+          false, textColor: _readableText(.82))),
         _metadataText(_VybeTextRole.title,
             center ? Alignment.center : Alignment.centerRight),
         SizedBox(height: h * 0.008),
@@ -6295,7 +6288,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _typoInfo(h, center: true),
+                      _flexBrand(_typoInfo(h, center: true)),
                       SizedBox(height: h * 0.016),
                       const SizedBox(
                         height: 3,
@@ -7363,18 +7356,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       animation: _tick, elapsedSeconds: () => _time));
   }
 
-  double get _clearLogoAspect {
-    final bytes = _clearLogoBytes;
-    // Clearlogos are normally PNG; inspect IHDR without decoding a second image.
-    if (bytes != null && bytes.length >= 24 && bytes[0] == 137 &&
-        bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71) {
-      final data = ByteData.sublistView(bytes);
-      final width = data.getUint32(16);
-      final height = data.getUint32(20);
-      if (width > 0 && height > 0) return width / height;
-    }
-    return 2.0;
-  }
+  bool get _hasArtistLogo => settings.useArtistClearLogo &&
+      _clearLogoBytes != null && model.active && !model.isSpotifyAdvertisement;
+
+  // Let Flex measure labels, artwork and lyrics before handing the remaining
+  // space to the logo. Text-only artist rows keep their intrinsic layout.
+  Widget _flexBrand(Widget child) => _hasArtistLogo ? Flexible(child: child) : child;
 
   Widget _scaledClearLogo({Alignment alignment = Alignment.center}) =>
       ClearLogoBox(bytes: _clearLogoBytes!, alignment: alignment,
@@ -7388,7 +7375,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   Widget _drawArtist(Alignment a, bool vhs,
       {Color? textColor, bool singleLine = false,
        double? sizeOverride, bool wrapWithoutMarquee = false,
-       bool bottomAlignLogo = false, bool alignArtistInk = false}) {
+       bool alignArtistInk = false}) {
     final fontSize = sizeOverride ?? _artistFontSize(0);
     if (model.isSpotifyAdvertisement) {
       // Spotify publishes "Advertisement 2 of 3" as an artist string.
@@ -7416,30 +7403,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         ),
       );
     }
-    if (settings.useArtistClearLogo && _clearLogoBytes != null && model.active) {
-      return _shaded(LayoutBuilder(builder: (context, box) {
-        final screen = MediaQuery.sizeOf(context);
-        final maxWidth = box.maxWidth.isFinite
-            ? box.maxWidth
-            : screen.width * .90;
-        final compactLogo = _clearLogoAspect < 1.55;
-        final baseHeight = wrapWithoutMarquee
-            ? fontSize * 1.65
-            : math.min(screen.height * .25,
-                math.max(screen.height * .14, fontSize * 3.0));
-        final naturalHeight = compactLogo
-            ? math.min(screen.height * .32, baseHeight * 1.68)
-            : baseHeight;
-        final maxHeight = box.maxHeight.isFinite
-            ? box.maxHeight
-            : naturalHeight;
-        return SizedBox(
-          width: math.max(1.0, maxWidth),
-          height: math.max(1.0, maxHeight),
-          child: _scaledClearLogo(
-            alignment: bottomAlignLogo ? Alignment(a.x, 1.0) : a),
-        );
-      }));
+    if (_hasArtistLogo) {
+      return _scaledClearLogo(alignment: a);
     }
     Widget lineWidget(String line) =>
       (vhs || _vhsOn) && settings.artistLogoFx == 0

@@ -243,8 +243,31 @@ void main() {
     await restored.load();
     expect(restored.artistLogoScale, 0.0);
     restored.update(() => restored.theme = 10);
-    expect(restored.artistLogoScale, .75);
+    expect(restored.artistLogoScale, 0.0);
+    restored.update(() => restored.artistLogoScale = .6);
+    restored.update(() => restored.theme = 0);
+    expect(restored.artistLogoScale, .6);
     await restored.save();
+  });
+
+  testWidgets('logos use all space after fixed metadata and artwork', (tester) async {
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+    for (final reserved in [110.0, 235.0]) {
+      for (final scale in [.5, 1.0]) {
+        await tester.pumpWidget(MaterialApp(home: Center(child: SizedBox(
+          width: 640, height: 540,
+          child: Column(children: [
+            Flexible(child: ClearLogoBox(bytes: png, scale: scale)),
+            SizedBox(height: reserved),
+          ]),
+        ))));
+        final slot = tester.getSize(find.byType(ClearLogoBox));
+        expect(slot.height, 540 - reserved);
+        final image = tester.getSize(find.byType(Image));
+        expect(image.height, (slot.height - 2 * ClearLogoBox.inset(slot)) * scale);
+      }
+    }
   });
 
   testWidgets('logo scale uses the padded box once at every anchor', (tester) async {
